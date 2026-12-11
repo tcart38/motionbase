@@ -4,6 +4,16 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.9.1]
+
+### Added
+- Agent API and MCP can import: `POST /import/urls` (up to 500 URLs via yt-dlp, background job, skips URLs already imported), `POST /import/folder` (folder on the server inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`; copy or hard-link, idempotent), `GET /import/jobs[/{id}]` with per-item status and errors. MCP tools `motionbase_import_urls`, `motionbase_import_folder`, `motionbase_import_job`. Migration 7 adds `files.source_url`. New env vars `IMPORT_DIR`, `IMPORT_ALLOWED_DIRS`.
+
+### Fixed
+- The scanner failed every scan on a file that was flagged missing and later reappeared (UNIQUE path); it is now restored.
+
+## [0.9.0]
+
 ### Added
 - Media groups (migration 6, additive): several clips become ONE grouped entry in the Library, e.g. the items of a multi-item LinkedIn post. Library: a stacked card with a "N clips" badge and the group title; select cards and use Group / Ungroup, card menu Rename group / Ungroup; delete, move, favorite, tag and mark reviewed on a group card act on all its clips (toasts say clips, with Undo). Player: a thumbnail strip with "Item 3 of 6", previous/next buttons and Alt+Left / Alt+Right to move within the group, Next skips the rest of the group, the Info tab shows the group name (inline rename) with Remove from group and Ungroup, and History shows grouping events. Existing multi-item imports (`[<post id>-<n>] ... (<n> of <total>)`) are grouped automatically by the migration. LinkedIn multi-item imports now create the group. Inbox, Trash, agent API, exports and `GET /api/files` without `collapse=1` still list every file.
 - API: `GET /api/files?collapse=1` (one row per group, `group=<id>` for its members, `group_id`/`group_title`/`group_size`/`group_position` on files), `GET /api/files/{id}/next?collapse=1`, `POST /api/groups`, `GET|PATCH /api/groups/{id}`, `POST /api/groups/{id}/add|remove|ungroup`, and `expand_groups: true` on `POST /api/files/bulk` and `/api/files/trash` (both now also return `file_ids`). History events `grouped`, `ungrouped`, `group_renamed`. Agent file objects carry `group_id`, `group_title`, `group_position`, `group_size`. Export (CSV and JSON) adds `group_title` and `group_position`; restore re-creates groups from them (`groups_created` in the result).
@@ -27,8 +37,6 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - Settings writes, cookies upload, permanent delete (purge), agent-activity revert and import-from-disk-structure are admin-only when login is on.
 - The scan timer no longer keeps the Node process alive by itself.
 - Sidebar: explicit collapse/expand button replaces the draggable-looking edge rail.
-
-## [0.9.0]
 
 ### Added
 - Agent API at `/api/agent/v1` with hashed bearer tokens, frames and contact sheets, atomic dry-runnable bulk updates, queue leases and an activity log with revert. Documented in `docs/AGENT_API.md` with an OpenAPI spec.

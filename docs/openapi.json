@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MotionBase Agent API",
-    "version": "0.9.0",
+    "version": "0.9.1",
     "description": "Token-authenticated API for AI agents to triage, tag and organise a MotionBase library. All writes are logged and can be reverted from the UI."
   },
   "servers": [
@@ -928,6 +928,136 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/import/urls": {
+      "post": {
+        "summary": "Queue URLs for download (yt-dlp) as a background job; duplicates by source URL are skipped",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "urls"
+                ],
+                "properties": {
+                  "urls": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job (poll /import/jobs/{id})"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/import/folder": {
+      "post": {
+        "summary": "Import a folder on the server (must be inside MEDIA_DIR or IMPORT_DIR / IMPORT_ALLOWED_DIRS)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "path"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "copy",
+                      "link"
+                    ],
+                    "default": "copy"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job (poll /import/jobs/{id})"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Folder not in an allowed location"
+          },
+          "404": {
+            "description": "Not a directory"
+          }
+        }
+      }
+    },
+    "/import/jobs": {
+      "get": {
+        "summary": "Recent import jobs (no items)",
+        "responses": {
+          "200": {
+            "description": "Jobs"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/import/jobs/{id}": {
+      "get": {
+        "summary": "Import job with per-item status (pending, downloading, copying, imported, duplicate, in_place, failed)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "only_problems",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Only failed items"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Unknown job"
           }
         }
       }

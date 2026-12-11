@@ -28,12 +28,18 @@ export function getScanState() {
   return { isScanning, lastScanResult }
 }
 
+// Run a scan, waiting out any scan already in progress, so files added just before the call are indexed on return.
+export async function runScanAndWait() {
+  while (isScanning) await new Promise((r) => setTimeout(r, 250))
+  return runScan()
+}
+
 export async function runScan() {
   if (isScanning) return { skipped: true, reason: 'Scan already in progress' }
 
   isScanning = true
   for (const [k, c] of pendingClaims) if (Date.now() - c.at > CLAIM_TTL_MS) pendingClaims.delete(k)
-  const result = { added: 0, missing: 0, errors: [] }
+  const result = { added: 0, missing: 0, restored: 0, errors: [] }
 
   try {
     await fs.mkdir(config.thumbnailsDir, { recursive: true })
@@ -42,6 +48,9 @@ export async function runScan() {
 
     const dbFiles = db.prepare('SELECT id, filepath FROM files WHERE is_missing = 0').all()
     const dbMap = new Map(dbFiles.map((f) => [f.filepath, f.id]))
+
+    // Files flagged missing that are back on disk: restore instead of re-inserting (UNIQUE filepath would fail)
+    const missingMap = new Map(db.prepare('SELECT id, filepath FROM files WHERE is_missing = 1').all().map((f) => [f.filepath, f.id]))
 
     const diskFiles = await walkDirectory(config.mediaDir)
     const diskSet = new Set(diskFiles.map((f) => f.filepath))
@@ -57,6 +66,11 @@ export async function runScan() {
     // Process new files
     for (const fileInfo of diskFiles) {
       if (dbMap.has(fileInfo.filepath)) continue
+      if (missingMap.has(fileInfo.filepath)) {
+        db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(missingMap.get(fileInfo.filepath))
+        result.restored++
+        continue
+      }
       try {
         await processFile(db, fileInfo)
         result.added++

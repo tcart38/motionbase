@@ -12,6 +12,9 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 | `motionbase_view_contact_sheet` | One image of evenly spaced frames + timestamps |
 | `motionbase_view_frame` | One full frame, for a closer look |
 | `motionbase_claim_files`, `motionbase_release_files` | Lease batches so parallel agents don't overlap |
+| `motionbase_import_urls` | Queue up to 500 URLs (yt-dlp) as a background job; already-imported URLs are skipped |
+| `motionbase_import_folder` | Import a folder on the server (copy/link into the library, or just index if already inside it) |
+| `motionbase_import_job` | Per-item status and errors of an import job (poll until `done`) |
 | `motionbase_update_files` | Tag / note / file / mark reviewed, up to 500 at once, all-or-nothing, `dry_run` |
 | `motionbase_create` | Create a category, tag or folder (idempotent) |
 | `motionbase_recent_activity` | What agents changed (revert in MotionBase) |
@@ -78,3 +81,12 @@ Environment: `MOTIONBASE_URL` (default `http://localhost:3001`) and `MOTIONBASE_
 ## Try it
 
 Ask your AI tool: "Triage my MotionBase inbox: read the taxonomy, then work through pending videos in batches of 8, dry-running each batch first."
+
+## Importing videos
+
+Claude can add videos two ways:
+
+- **By URL:** `motionbase_import_urls` with a list of links. Videos download one at a time and are tracked per item. Submitting the same URL again is safe (reported as `duplicate`).
+- **From a folder on the server:** the server can only read its own filesystem, so mount your videos into the container (read-only is fine) at **`/import`** (or at any path listed in `IMPORT_ALLOWED_DIRS`, comma separated), then ask Claude to call `motionbase_import_folder` with e.g. `/import/MyClips`. Files are copied into `MEDIA_DIR/imports/<folder>/` (`mode: "link"` hard-links instead when on the same filesystem). Alternatively mount the folder directly as `MEDIA_DIR` and use `motionbase_import_folder` on it (or just wait for the scan).
+
+Folders outside `MEDIA_DIR` and the import locations are refused. Imported files show up as `pending`, ready to tag. Jobs are kept in memory; after a restart, re-submit (imports skip what is already there).

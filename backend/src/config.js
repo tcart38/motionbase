@@ -20,5 +20,11 @@ export const config = {
   get frameConcurrency() { return Math.max(1, int('FRAME_CONCURRENCY', 2)) },
   // Set TRUST_PROXY=1 behind a reverse proxy so client IPs (login rate limit) come from X-Forwarded-For.
   get trustProxy() { return ['1', 'true'].includes(String(process.env.TRUST_PROXY || '').toLowerCase()) },
+  // Folders the agent API / MCP may import from (besides MEDIA_DIR). IMPORT_DIR defaults to /import; add more
+  // with IMPORT_ALLOWED_DIRS (comma-separated). Mount your videos there, read-only is fine.
+  get importDirs() {
+    return [process.env.IMPORT_DIR || '/import', ...String(process.env.IMPORT_ALLOWED_DIRS || '').split(',')]
+      .map((d) => d.trim()).filter(Boolean)
+  },
   get agentApiToken() { return process.env.AGENT_API_TOKEN || '' },
 }

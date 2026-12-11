@@ -87,6 +87,7 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `DATA_DIR`      | `/data` | Writable folder for the SQLite DB and generated thumbnails. Should be a persistent volume/appdata path. |
 | `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings). `0` disables auto-scan. |
 | `AGENT_API_TOKEN` | —     | Optional static bearer token for the [Agent API](docs/AGENT_API.md), in addition to tokens created in Settings. |
+| `IMPORT_DIR`    | `/import` | Folder the Agent API / MCP may import from (mount your videos here). Extra allowed folders: `IMPORT_ALLOWED_DIRS` (comma-separated). |
 | `TRUST_PROXY`   | —       | Set to `1` behind a reverse proxy so the login rate limit uses the real client address (`X-Forwarded-For`). |
 | `EXPORT_DIR`    | `$DATA_DIR/exports` | Where server-side [export jobs](docs/EXPORT.md) write. Must not be inside `MEDIA_DIR`. |
 | `FRAME_CONCURRENCY` | `2`   | Max simultaneous `ffmpeg` processes for agent frame/contact-sheet extraction. |
