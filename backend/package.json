@@ -1,12 +1,15 @@
 {
   "name": "motionbase-backend",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "openapi": "node scripts/generate-openapi.js"
   },
   "dependencies": {
+    "archiver": "^7.0.1",
     "better-sqlite3": "^11.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
