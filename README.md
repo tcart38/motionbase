@@ -14,7 +14,40 @@ A self-hosted library for motion and graphic design inspiration. MotionBase watc
 - **Favorites & notes** — star files and jot down freeform notes on them.
 - **URL import** — paste a video URL and MotionBase downloads it (via `yt-dlp`) straight into your media folder, then auto-scans it in.
 - **File upload** — drag-and-drop files directly into the media folder from the browser.
+- **MCP server for agents** — Claude (or any MCP client) can bulk-import by URL or folder, look at previews, and tag/review hundreds of files without the UI. See [Connecting Claude (MCP)](#connecting-claude-mcp).
 - **Light/dark mode.**
+
+## Connecting Claude (MCP)
+
+MotionBase exposes an MCP server (Streamable HTTP) at `http://<host>:<port>/mcp`.
+
+**1. (Recommended) set a token** so only you can use it: add env var `MOTIONBASE_API_TOKEN` to the container (any long random string). If unset, `/mcp` is open to anyone who can reach the port — only OK on a trusted LAN. The existing web UI/API is not token-protected, so don't expose MotionBase to the internet without a reverse proxy that adds auth.
+
+**2. Add it to Claude**
+
+- Claude Code: `claude mcp add --transport http motionbase http://<host>:<port>/mcp --header "Authorization: Bearer <token>"`
+- Claude Desktop (config JSON, uses the `mcp-remote` bridge):
+  ```json
+  { "mcpServers": { "motionbase": { "command": "npx", "args": ["-y", "mcp-remote", "http://<host>:<port>/mcp", "--header", "Authorization: Bearer <token>"] } } }
+  ```
+- claude.ai web "custom connector" calls from Anthropic's cloud, so it needs a publicly reachable URL (and doesn't support a static bearer header) — not recommended for a home server.
+
+**Tools**
+
+| Tool | Purpose |
+|------|---------|
+| `import_urls` | Queue up to 500 URLs (yt-dlp). Background job, duplicate-safe by source URL. |
+| `import_folder` | Import a folder visible to the server (copy/hard-link into `MEDIA_DIR/imports/…`, or just index if already inside `MEDIA_DIR`). |
+| `get_import_job` | Per-item status/errors for an import job. |
+| `scan_library`, `library_stats` | Re-index now; counts for total / needs review / untagged / missing. |
+| `list_files` | Compact paged listing (`status=needs_review\|untagged\|all`, `search`, `tag`, `after_id` cursor). |
+| `get_file`, `get_previews` | Details; up to 8 contact-sheet images (tiled frames) per call so Claude can *see* clips. |
+| `list_taxonomy`, `create_tags` | Existing categories/tags with counts; pre-create tags. |
+| `apply_tags`, `mark_reviewed` | Batch (≤100) tag/untag/set, notes, favorite, mark reviewed. Per-item results; case-insensitive tag matching. |
+
+Tags are written `Category/Tag` (e.g. `Brand/Nike`). **Where do the videos need to be?** The server can only see its own filesystem. Easiest: mount your video folder as `/media` — it's indexed automatically. Otherwise mount it elsewhere (e.g. `/import`) and have Claude call `import_folder` with that path, or use `import_urls`.
+
+**Suggested prompt:** *"Using MotionBase: import every video from /import, then work through the Inbox in batches of 20 — look at previews, reuse existing tags from list_taxonomy, tag each one, and mark reviewed. Report anything you were unsure about."*
 
 ## Tech stack
 
@@ -80,6 +113,7 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `MEDIA_DIR`     | `/media`| Folder to scan for video/image files. Mount your inspo folder here.  |
 | `DATA_DIR`      | `/data` | Writable folder for the SQLite DB and generated thumbnails. Should be a persistent volume/appdata path. |
 | `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings). `0` disables auto-scan. |
+| `MOTIONBASE_API_TOKEN` | —  | Bearer token required on `/mcp` (recommended). |
 | `NODE_ENV`      | —       | Set to `production` in the Docker image; enables serving the built frontend. |
 
 ### Data persistence

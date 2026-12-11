@@ -14,11 +14,18 @@ export function getScanState() {
   return { isScanning, lastScanResult }
 }
 
+// Run a scan, waiting for any scan already in progress to finish first so that
+// files added just before this call are guaranteed to be indexed on return.
+export async function runScanAndWait() {
+  while (isScanning) await new Promise((r) => setTimeout(r, 250))
+  return runScan()
+}
+
 export async function runScan() {
   if (isScanning) return { skipped: true, reason: 'Scan already in progress' }
 
   isScanning = true
-  const result = { added: 0, missing: 0, errors: [] }
+  const result = { added: 0, missing: 0, restored: 0, errors: [] }
 
   try {
     await fs.mkdir(config.thumbnailsDir, { recursive: true })
@@ -27,6 +34,10 @@ export async function runScan() {
 
     const dbFiles = db.prepare('SELECT id, filepath FROM files WHERE is_missing = 0').all()
     const dbMap = new Map(dbFiles.map((f) => [f.filepath, f.id]))
+
+    // Files previously flagged missing that have reappeared on disk
+    const missingFiles = db.prepare('SELECT id, filepath FROM files WHERE is_missing = 1').all()
+    const missingMap = new Map(missingFiles.map((f) => [f.filepath, f.id]))
 
     const diskFiles = await walkDirectory(config.mediaDir)
     const diskSet = new Set(diskFiles.map((f) => f.filepath))
@@ -42,6 +53,12 @@ export async function runScan() {
     // Process new files
     for (const fileInfo of diskFiles) {
       if (dbMap.has(fileInfo.filepath)) continue
+      if (missingMap.has(fileInfo.filepath)) {
+        // Without this, re-inserting would hit the UNIQUE(filepath) constraint forever
+        db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(missingMap.get(fileInfo.filepath))
+        result.restored++
+        continue
+      }
       try {
         await processFile(db, fileInfo)
         result.added++

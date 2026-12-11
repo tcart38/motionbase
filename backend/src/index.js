@@ -12,6 +12,7 @@ import categoriesRouter from './routes/categories.js'
 import settingsRouter from './routes/settings.js'
 import importRouter from './routes/import.js'
 import uploadRouter from './routes/upload.js'
+import { mcpHandler } from './mcp/server.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -32,6 +33,9 @@ app.use('/api/categories', categoriesRouter)
 app.use('/api/settings', settingsRouter)
 app.use('/api/import', importRouter)
 app.use('/api/upload', uploadRouter)
+
+// MCP server (Streamable HTTP) for agents like Claude — see README "Connecting Claude"
+app.all('/mcp', mcpHandler)
 
 // Serve built frontend in production (Docker)
 if (config.isProd) {

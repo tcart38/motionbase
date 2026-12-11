@@ -52,6 +52,8 @@ export function runMigrations(db) {
   try { db.exec("ALTER TABLE files ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0") } catch {}
   try { db.exec("ALTER TABLE files ADD COLUMN notes TEXT") } catch {}
   try { db.exec("ALTER TABLE files ADD COLUMN file_size INTEGER") } catch {}
+  try { db.exec("ALTER TABLE files ADD COLUMN source_url TEXT") } catch {}
+  db.exec('CREATE INDEX IF NOT EXISTS idx_files_source_url ON files(source_url)')
 
   seed(db)
 }
