@@ -4,6 +4,12 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.1]
+
+### Fixed
+- URL imports (`import_urls`, `import_list`) failed on long posts with "Filename too long": the post text was used as the file name. Downloads now use `<id>.<ext>` in the scratch folder, and the library file name is built from the title afterwards, cut to about 120 bytes at a character boundary (no half characters), with `/`, `\` and control characters removed; a name that already exists gets a ` (2)` suffix.
+- URL imports without an explicit uploader, description or post id now fill them from the yt-dlp metadata (explicit values from the call or CSV row still win). `on_duplicate: "enrich"` on an already imported URL reads the post metadata without downloading it. Dry runs report `final_filename` and `details`.
+
 ## [0.11.0]
 
 ### Added

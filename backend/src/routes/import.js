@@ -19,14 +19,16 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g
 export function importMetaDir() { return path.join(config.dataDir, 'import-meta') }
 
 // outputDir: where the video is written (default: the media folder). writeInfo: also save the post metadata.
-export function buildYtdlpArgs(url, { outputDir = config.mediaDir, writeInfo = true } = {}) {
-  const outputTemplate = `${outputDir}/[%(id)s] %(title)s.%(ext)s`
+// shortNames: write "<id>.<ext>" (the title can be a whole LinkedIn post, longer than a filename may be); the caller
+// builds the final name from the metadata. infoDir: where the metadata json goes (default DATA_DIR/import-meta).
+export function buildYtdlpArgs(url, { outputDir = config.mediaDir, writeInfo = true, shortNames = false, infoDir = importMetaDir() } = {}) {
+  const outputTemplate = shortNames ? `${outputDir}/%(id).100B.%(ext)s` : `${outputDir}/[%(id)s] %(title)s.%(ext)s`
   const cookies = getCookiesPath()
   return [
     '-m', 'yt_dlp',
     '--output', outputTemplate,
     // Save post metadata (author, caption, date...) into DATA_DIR (not the media folder), then folded into Notes.
-    ...(writeInfo ? ['--write-info-json', '--output', `infojson:${importMetaDir()}/%(id)s`] : []),
+    ...(writeInfo ? ['--write-info-json', '--output', `infojson:${infoDir}/%(id).100B`] : []),
     '--trim-filenames', '150',
     '--format', 'bestvideo+bestaudio/best',
     '--merge-output-format', 'mp4',
@@ -34,6 +36,12 @@ export function buildYtdlpArgs(url, { outputDir = config.mediaDir, writeInfo = t
     ...(existsSync(cookies) ? ['--cookies', cookies] : []),
     url,
   ]
+}
+
+// Arguments to read a URL's metadata without downloading it.
+export function buildInfoArgs(url) {
+  const cookies = getCookiesPath()
+  return ['-m', 'yt_dlp', '--skip-download', '--no-playlist', '--dump-json', '--no-warnings', ...(existsSync(cookies) ? ['--cookies', cookies] : []), url]
 }
 
 router.post('/', async (req, res) => {
