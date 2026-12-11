@@ -142,14 +142,18 @@ Similarity is a perceptual hash of 5 frames: `0.97+` is the same footage (re-enc
 
 `motionbase_import_list` takes pasted text (every http(s) URL found) or a CSV with a header (`url` or `link`, optional `uploader`/`author`, `description`/`caption`, `post_id`). Posts with several videos fail per item with `error_code: "multi_video_post"` by default; with `multi_video: "import_all"` every clip is imported and grouped as one entry (the same as the web UI).
 
-### Speech-to-text (optional)
+### Speech-to-text
 
-`motionbase_get_transcript` runs a local whisper on the server, so nothing leaves it. Install one of these in the MotionBase container and restart:
+`motionbase_get_transcript` runs whisper **locally on the server**, so nothing leaves it. The Docker image bundles [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (CPU only) and the `base-q5_1` model (multilingual, about 60 MB), preconfigured through `WHISPER_CPP_BIN` and `WHISPER_MODEL`. Nothing to install. Transcripts are cached per file, so each clip is transcribed once.
 
-| Backend | Install | Settings |
-|---|---|---|
-| faster-whisper | `pip install faster-whisper` | `WHISPER_MODEL` (default `base`) |
-| openai-whisper | `pip install openai-whisper` | `WHISPER_MODEL` (default `base`) |
-| whisper.cpp | build `whisper-cli` and download a ggml model | `WHISPER_CPP_BIN`, `WHISPER_MODEL` (path to the model) |
+Choosing the model (a build argument; any `ggml-<name>.bin` from the whisper.cpp model repository):
 
-`TRANSCRIBE_BACKEND` forces one, `TRANSCRIBE_MAX_SECONDS` (default 1800) caps the audio that is transcribed. Without a backend the tool answers `available: false` with these instructions. Clips with no audio stream are reported as `no_audio`. Results are cached per file.
+```bash
+docker build --build-arg WHISPER_MODEL=small-q5_1 -t motionbase .   # more accurate, about 190 MB, slower
+docker build --build-arg WHISPER_MODEL=tiny.en -t motionbase .       # fastest, English only, about 75 MB
+docker build --build-arg WHISPER_MODEL=none -t motionbase .          # leave transcription out
+```
+
+Or keep the default image and mount your own model: `-v ./ggml-small.bin:/opt/whisper/model.bin:ro`, or point `WHISPER_MODEL` at another path.
+
+Other backends for non-Docker installs (auto-detected when `WHISPER_CPP_BIN` is not set): `pip install faster-whisper` or `pip install openai-whisper`, with `WHISPER_MODEL` set to a model name such as `base` or `small`. (faster-whisper is not used in the Alpine-based image because its dependency ctranslate2 has no musl build.) `TRANSCRIBE_BACKEND` (`whisper.cpp`, `faster-whisper`, `whisper`) forces one, `TRANSCRIBE_MAX_SECONDS` (default 1800) caps the audio that is transcribed. Without a backend the tool answers `available: false` with these instructions, and clips with no audio stream are reported as `no_audio`.

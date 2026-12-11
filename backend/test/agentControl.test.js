@@ -357,3 +357,36 @@ test('import from a pasted list or CSV, and multi-video posts', { skip: !hasFfmp
     assert.equal((await ctx.post(`${A}/import/urls`, { urls: ['http://x'], multi_video: 'maybe' }, H)).status, 400)
   } finally { hooks.download = origDl; hooks.fetchPage = origPage; hooks.downloadPost = origPost }
 })
+
+test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simulated; see docs for real-install status)', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
+  const p = path.join(ctx.mediaDir, 'cpp.mp4')
+  spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=3', '-pix_fmt', 'yuv420p', '-shortest', p])
+  const id = addFile(ctx, 'cpp.mp4', { filepath: p, duration: 3 })
+  const { hooks, resetDetection } = await import('../src/services/transcribe.js')
+  const orig = hooks.run, env = { bin: process.env.WHISPER_CPP_BIN, model: process.env.WHISPER_MODEL }
+  process.env.WHISPER_CPP_BIN = '/usr/local/bin/whisper-cli'; process.env.WHISPER_MODEL = '/opt/whisper/model.bin'
+  let called
+  hooks.run = async (cmd, args, o) => {
+    if (cmd === '/usr/local/bin/whisper-cli') {
+      if (args.includes('-oj')) {
+        called = args
+        writeFileSync(args[args.indexOf('-of') + 1] + '.json', JSON.stringify({ result: { language: 'en' }, transcription: [{ offsets: { from: 0, to: 1500 }, text: ' Hello world.' }, { offsets: { from: 1500, to: 2800 }, text: ' Second part.' }] }))
+      }
+      return { stdout: '' }
+    }
+    if (cmd === 'python3') throw new Error('absent')
+    return orig(cmd, args, o)
+  }
+  resetDetection()
+  try {
+    const r = (await ctx.get(`${A}/files/${id}/transcript`, H)).data
+    assert.equal(r.status, 'ok'); assert.equal(r.text, 'Hello world. Second part.'); assert.equal(r.language, 'en')
+    assert.deepEqual(r.segments[1], { start: 1.5, end: 2.8, text: 'Second part.' })
+    assert.match(r.model, /^whisper\.cpp:/)
+    assert.deepEqual(called.slice(0, 4), ['-m', '/opt/whisper/model.bin', '-f', called[3]])
+    assert.match(called[3], /audio\.wav$/)
+  } finally {
+    hooks.run = orig; resetDetection()
+    for (const [k, v] of [['WHISPER_CPP_BIN', env.bin], ['WHISPER_MODEL', env.model]]) v === undefined ? delete process.env[k] : (process.env[k] = v)
+  }
+})

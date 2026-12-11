@@ -11,7 +11,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - Safety: destructive operations need `confirm: true` (otherwise they return a preview with `needs_confirm`), every applied write has an `activity_id`, and delete/merge/rename/taxonomy/folder/style-guide changes are undoable through a journal of inverse steps (migration 9: `agent_activity.undo_json`).
 - Flag for human review: updates take `flag: {reason, confidence}` instead of guessing; flagged files wait in the Inbox, appear as `status=flagged` and in the health check; History shows the reason.
 - `GET /files/{id}/contact-sheet.jpg` accepts `start` and `end` to view a time range.
-- Optional local speech-to-text (faster-whisper, openai-whisper or whisper.cpp), cached per file (table `transcripts`).
+- Local speech-to-text, cached per file (table `transcripts`): the Docker image bundles whisper.cpp and the `base-q5_1` model (build args `WHISPER_MODEL`, `WHISPER_CPP_VERSION`; `WHISPER_MODEL=none` leaves it out). faster-whisper and openai-whisper are also supported outside Docker.
 - `import_urls`/`import/list`: `multi_video: "import_all"` imports every clip of a multi-video post as one group.
 - Category and tag order (`position`) controlled by agents; the agent taxonomy honours it.
 
