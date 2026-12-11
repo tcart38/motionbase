@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to MotionBase are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+All notable changes to MotionBase are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/). MotionBase is pre-1.0 (0.x): the API, database and settings may still change between minor versions. The first stable release will be 1.0.0.
 
 ## [Unreleased]
 
@@ -28,7 +28,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - The scan timer no longer keeps the Node process alive by itself.
 - Sidebar: explicit collapse/expand button replaces the draggable-looking edge rail.
 
-## [2.0.0]
+## [0.9.0]
 
 ### Added
 - Agent API at `/api/agent/v1` with hashed bearer tokens, frames and contact sheets, atomic dry-runnable bulk updates, queue leases and an activity log with revert. Documented in `docs/AGENT_API.md` with an OpenAPI spec.
@@ -57,4 +57,4 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [1.2.0]
 
-Earlier releases (1.0.0 to 1.2.0): library, tagging, player, URL import and upload, GHCR image and Unraid install. See the git history.
+Earlier releases (tagged 1.0.0 to 1.2.0, before the switch to pre-1.0 numbering): library, tagging, player, URL import and upload, GHCR image and Unraid install. See the git history.
