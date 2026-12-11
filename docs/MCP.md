@@ -1,6 +1,6 @@
 # MotionBase MCP server
 
-MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md) and has the same limits: it cannot delete or rename files.
+MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md). An agent can run a library end to end: look at and listen to clips, categorize in batches, import, de-duplicate, rename, merge, delete (always the soft kind) and restructure the taxonomy and folders. Every write is logged and undoable, and destructive tools only apply with `confirm: true`.
 
 ## Tools
 
@@ -19,7 +19,19 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 | `motionbase_import_job` | Per-item status and errors of an import job (poll until `done`) |
 | `motionbase_update_files` | Tag / note / file / mark reviewed and set `uploader`, `upload_source`, `source_url`, `description`, `source_post_id`; up to 500 at once, all-or-nothing, `dry_run` |
 | `motionbase_create` | Create a category, tag or folder (idempotent) |
-| `motionbase_recent_activity` | What agents changed (revert in MotionBase) |
+| `motionbase_recent_activity`, `motionbase_undo` | What agents changed; undo one of your own changes by `activity_id` |
+| `motionbase_next_batch` | Claim the next batch **and** get taxonomy, style guide, examples and workflow rules in one call (`images: true` adds a contact sheet per file) |
+| `motionbase_style_guide` | Read or write the library's naming rules, stored in MotionBase |
+| `motionbase_view_contact_sheet` with `start` / `end` | Zoom into a time range of a clip |
+| `motionbase_get_transcript` | Speech-to-text of a clip from a local whisper (optional, cached) |
+| `motionbase_delete_files` | Soft delete (Trash), needs `confirm: true` |
+| `motionbase_rename_file` | Rename on disk and in the library |
+| `motionbase_merge_files` | Fold duplicates into a keeper (tags, notes, source fields), needs `confirm: true` |
+| `motionbase_edit_taxonomy` | Rename / update / move / merge / delete / reorder categories and tags |
+| `motionbase_edit_folder` | Rename, move, delete folders |
+| `motionbase_bulk_update` | Apply changes to everything matching a filter, `dry_run` count first |
+| `motionbase_import_list` | Import from pasted text or a CSV |
+| `motionbase_health`, `motionbase_export` | Health check; metadata backup (JSON/CSV) |
 
 ## Two ways to connect
 
@@ -102,3 +114,42 @@ A safe loop for bringing a list of posts in without creating duplicates:
 3. `motionbase_find_duplicates` settles copies that are already in the library (repeat while `complete` is false: fingerprints are computed on demand, 50 per call by default). `motionbase_match_candidates` compares one URL or file with the library.
 
 Similarity is a perceptual hash of 5 frames: `0.97+` is the same footage (re-encoded, resized), `0.9+` is the default duplicate threshold, trimmed or cropped cuts score lower, so check `duration_diff` and look at both videos before deleting anything. Fingerprinting needs ffmpeg. Dry runs and `match_candidates` with a URL download the video to `MEDIA_DIR/.import-tmp` and delete it again.
+
+## Letting an agent run the library
+
+### Safety model
+
+- **Preview first.** Every write takes `dry_run: true`. Destructive ones (`delete_files`, `merge_files`, merge/delete actions of `edit_taxonomy`, `edit_folder` delete, and `bulk_update` over 25 files) do nothing without `confirm: true`: the call returns the same preview with `needs_confirm: true`. Agents cannot purge: deleting only moves files to the Trash and nothing is removed from disk.
+- **Logged and undoable.** Every applied write returns an `activity_id` and appears in `motionbase_recent_activity`. `motionbase_undo` reverses it (soft deletes, merges, renames on disk, taxonomy and folder edits, style guide, tags, notes, flags). A token can only undo its own changes; the user can revert any entry in the web UI. Reads are not logged.
+- **System categories** (Aspect Ratio) cannot be changed by agents.
+
+### The categorize loop
+
+1. `motionbase_style_guide` once, to set the conventions with the user (naming, when to create a tag).
+2. `motionbase_next_batch` with `images: true`: files, taxonomy, style guide, a few reviewed examples and the rules, in one call.
+3. Look closer when needed: `motionbase_view_contact_sheet` with `start`/`end`; `motionbase_get_transcript` for talking clips.
+4. `motionbase_update_files` with `dry_run: true`, then for real. **When unsure, do not guess**: set `flag: {reason, confidence}` instead of `mark_reviewed`. Flagged files appear in the web UI's Inbox as waiting for a human (History shows the reason), in `status: "flagged"` lists and in `motionbase_health`. A person marking the file reviewed clears the flag.
+5. Repeat `motionbase_next_batch`.
+
+### Clean-up
+
+- Duplicates: `motionbase_find_duplicates` -> check -> `motionbase_merge_files` (keeper chosen for you via `suggested_keeper`).
+- Taxonomy drift: `motionbase_taxonomy` -> `motionbase_edit_taxonomy` (merge `Comedie` into `Comedy`, move a tag to another category, reorder).
+- Mass changes: `motionbase_bulk_update` with a filter, e.g. everything with `has_source: false` and `duration_max: 30`.
+- `motionbase_health` lists files missing from disk, failed imports, files without thumbnails, unused tags and empty folders; `motionbase_export` saves a metadata backup.
+
+### Intake
+
+`motionbase_import_list` takes pasted text (every http(s) URL found) or a CSV with a header (`url` or `link`, optional `uploader`/`author`, `description`/`caption`, `post_id`). Posts with several videos fail per item with `error_code: "multi_video_post"` by default; with `multi_video: "import_all"` every clip is imported and grouped as one entry (the same as the web UI).
+
+### Speech-to-text (optional)
+
+`motionbase_get_transcript` runs a local whisper on the server, so nothing leaves it. Install one of these in the MotionBase container and restart:
+
+| Backend | Install | Settings |
+|---|---|---|
+| faster-whisper | `pip install faster-whisper` | `WHISPER_MODEL` (default `base`) |
+| openai-whisper | `pip install openai-whisper` | `WHISPER_MODEL` (default `base`) |
+| whisper.cpp | build `whisper-cli` and download a ggml model | `WHISPER_CPP_BIN`, `WHISPER_MODEL` (path to the model) |
+
+`TRANSCRIBE_BACKEND` forces one, `TRANSCRIBE_MAX_SECONDS` (default 1800) caps the audio that is transcribed. Without a backend the tool answers `available: false` with these instructions. Clips with no audio stream are reported as `no_audio`. Results are cached per file.

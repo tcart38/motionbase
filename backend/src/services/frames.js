@@ -141,17 +141,31 @@ export function sheetLayout(file, count, cols) {
   return { count: n, cols: c, rows, tileW: even(w), tileH: even(h) }
 }
 
-// A single JPEG grid of evenly spaced frames. Returns { path, times }.
-export async function getContactSheet(file, { count, cols }) {
+// Validate and clamp a { start, end } range (seconds) against the file's duration.
+export function resolveRange(file, start, end) {
+  if (start === undefined && end === undefined) return null
+  if (file.file_type === 'image') throw new HttpError(400, 'start/end only apply to videos')
+  const dur = file.duration || 0
+  const s = start === undefined ? 0 : Number(start), e = end === undefined ? dur : Number(end)
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0) throw new HttpError(400, 'start and end must be non-negative numbers of seconds')
+  if (dur && s >= dur) throw new HttpError(400, `start is past the end of the video (${dur}s)`)
+  const end2 = dur ? Math.min(e, dur) : e
+  if (end2 - s < 0.1) throw new HttpError(400, 'end must be at least 0.1 s after start')
+  return { start: +s.toFixed(3), end: +end2.toFixed(3) }
+}
+
+// A single JPEG grid of evenly spaced frames (of the whole video, or of range = { start, end }). Returns { path, times }.
+export async function getContactSheet(file, { count, cols, range = null }) {
   const st = await sourceStat(file)
   const L = sheetLayout(file, count, cols)
-  const times = getFrameTimes(file, L.count)
+  const times = range ? frameTimes(range.end - range.start, L.count).map((t) => +(t + range.start).toFixed(3)) : getFrameTimes(file, L.count)
   const dir = path.join(config.framesDir, String(file.id))
-  const sheet = path.join(dir, `sheet_${L.count}_${L.cols}.jpg`)
+  const rk = range ? `_r${Math.round(range.start * 1000)}-${Math.round(range.end * 1000)}` : ''
+  const sheet = path.join(dir, `sheet_${L.count}_${L.cols}${rk}.jpg`)
   if (await fresh(sheet, st)) return { path: sheet, times, layout: L }
 
   await once(sheet, async () => {
-    const tilePath = (i) => path.join(dir, `s_${L.count}_${L.tileW}x${L.tileH}_${i}.jpg`)
+    const tilePath = (i) => path.join(dir, `s_${L.count}_${L.tileW}x${L.tileH}${rk}_${i}.jpg`)
     for (let i = 0; i < L.count; i++) {
       await render(tilePath(i), st, [
         ...inputArgs(file, times[i]), '-frames:v', '1',
@@ -161,7 +175,7 @@ export async function getContactSheet(file, { count, cols }) {
     const tmp = sheet.replace(/\.jpg$/, '.part.jpg')
     await runFfmpeg([
       '-start_number', '0', '-framerate', '1',
-      '-i', path.join(dir, `s_${L.count}_${L.tileW}x${L.tileH}_%d.jpg`),
+      '-i', path.join(dir, `s_${L.count}_${L.tileW}x${L.tileH}${rk}_%d.jpg`),
       '-vf', `tile=${L.cols}x${L.rows}`, '-frames:v', '1', '-q:v', '3', tmp,
     ])
     await fs.rename(tmp, sheet)

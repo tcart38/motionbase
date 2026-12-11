@@ -102,6 +102,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     needs_review: 'f.agent_reviewed_at IS NOT NULL AND f.reviewed_at IS NULL',
     agent_reviewed: 'f.agent_reviewed_at IS NOT NULL',
     reviewed: 'f.reviewed_at IS NOT NULL',
+    flagged: 'f.flagged_at IS NOT NULL AND f.reviewed_at IS NULL',
   }
   const statusCondition = STATUS[status] || null
 

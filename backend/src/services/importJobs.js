@@ -9,7 +9,8 @@ import { actorFromAgent } from './history.js'
 import { applyImportMeta } from './importMeta.js'
 import { runBatch } from './agentUpdates.js'
 import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from './fingerprint.js'
-import { isLinkedInUrl, fetchPage, extractLinkedInPost } from './linkedinPost.js'
+import { isLinkedInUrl, fetchPage, extractLinkedInPost, downloadLinkedInItems } from './linkedinPost.js'
+import { groupImportedFiles, postGroupTitle } from './groups.js'
 import { claimUpload, listMediaFiles, runScanAndWait } from './scanner.js'
 import { buildYtdlpArgs, importMetaDir } from '../routes/import.js'
 
@@ -67,6 +68,59 @@ export function listJobs() {
   return [...jobs.values()].reverse().map((j) => ({ ...summarize(j), items: undefined }))
 }
 
+// Failed items of the jobs still in memory (newest first), for the health check.
+export function recentFailures(limit = 50) {
+  const out = []
+  for (const j of [...jobs.values()].reverse()) for (const it of j.items) if (it.status === 'failed') out.push({ job_id: j.id, kind: j.kind, input: it.input, error: it.error, error_code: it.error_code ?? null })
+  return out.slice(0, limit)
+}
+
+// ---- pasted lists / CSV -----------------------------------------------------------------------------------
+
+function parseCsv(text) {
+  const delim = (text.split(/\r?\n/, 1)[0].match(/\t/g) || []).length > (text.split(/\r?\n/, 1)[0].match(/,/g) || []).length ? '\t' : ','
+  const rows = []; let row = [], cell = '', q = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++ } else if (c === '"') q = false; else cell += c }
+    else if (c === '"') q = true
+    else if (c === delim) { row.push(cell); cell = '' }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = '' }
+    else cell += c
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row) }
+  return rows.filter((r) => r.some((x) => x.trim()))
+}
+const ALIASES = { url: ['url', 'link', 'post_url', 'href', 'source_url'], uploader: ['uploader', 'author', 'creator', 'poster', 'name'], description: ['description', 'caption', 'text', 'title'], source_post_id: ['source_post_id', 'post_id', 'activity_id', 'id'] }
+
+// Pasted text -> [{url, uploader?, description?, source_post_id?}]. Lines mode finds every http(s) URL in the text;
+// CSV mode (header row with a url/link column; comma or tab separated) also reads uploader/author, description/caption, post_id.
+export function parseImportList(text, format = 'auto') {
+  if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'text must be a non-empty string')
+  if (!['auto', 'lines', 'csv'].includes(format)) throw new HttpError(400, 'format must be auto, lines or csv')
+  const warnings = []
+  let items = []
+  const rows = format === 'lines' ? null : parseCsv(text.replace(/^\uFEFF/, ''))
+  const header = rows?.[0]?.map((h) => h.trim().toLowerCase().replace(/[\s-]+/g, '_'))
+  const col = (k) => header?.findIndex((h) => ALIASES[k].includes(h)) ?? -1
+  if (rows && col('url') >= 0) {
+    for (const [i, r] of rows.slice(1).entries()) {
+      const get = (k) => (col(k) >= 0 ? (r[col(k)] ?? '').trim() : '')
+      const url = get('url')
+      if (!/^https?:\/\//i.test(url)) { warnings.push(`row ${i + 2}: no http(s) url, skipped`); continue }
+      const it = { url }
+      for (const k of ['uploader', 'description', 'source_post_id']) if (get(k)) it[k] = get(k)
+      items.push(it)
+    }
+  } else if (format === 'csv') throw new HttpError(400, 'CSV needs a header row with a url (or link) column')
+  else {
+    items = [...new Set((text.match(/https?:\/\/[^\s<>"')\]]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))].map((url) => ({ url }))
+  }
+  if (!items.length) throw new HttpError(400, 'No http(s) URLs found in the text')
+  if (items.length > MAX_URLS) throw new HttpError(400, `Found ${items.length} URLs; at most ${MAX_URLS} per call. Split the list.`)
+  return { items, warnings }
+}
+
 // ---- URLs -------------------------------------------------------------------------------------------------
 
 function download(url, { outputDir, writeInfo } = {}) {
@@ -90,7 +144,7 @@ function download(url, { outputDir, writeInfo } = {}) {
 }
 
 // Network / process seams, replaceable in tests.
-export const hooks = { download, fetchPage }
+export const hooks = { download, fetchPage, downloadPost: downloadLinkedInItems }
 
 export const ON_DUPLICATE = ['skip', 'enrich', 'import_anyway']
 const MAX_FIELD = { uploader: 200, description: 20000, source_post_id: 200 }
@@ -219,17 +273,14 @@ async function processUrlItem(job, it, { db, by, agent }) {
 
   // LinkedIn: one fetch tells us whether this is a multi-video post (not importable here) and the post id.
   const post = await linkedInPost(url)
+  let multiN = 0
   if (post) {
     const n = post.items.length
-    if (n > 1) {
-      it.status = 'failed'; it.error_code = 'multi_video_post'; it.media_count = n
-      it.error = `This LinkedIn post has ${n} videos/clips. import_urls only imports single-video posts, so it was not downloaded. Import it from the MotionBase web UI (Add > From URL), which downloads every clip and groups them, or submit each clip's direct media URL.`
-      return
-    }
     if (n === 1 && post.items[0].kind === 'image') {
       it.status = 'failed'; it.error_code = 'not_a_video'; it.error = 'This LinkedIn post contains an image or animated GIF, not a video; import it from the MotionBase web UI.'
       return
     }
+    if (n > 1) multiN = n
     if (!meta.source_post_id && post.post?.postId) it.meta = { ...meta, source_post_id: post.post.postId }
   }
   const m = it.meta || meta
@@ -237,6 +288,32 @@ async function processUrlItem(job, it, { db, by, agent }) {
   if (onDup !== 'import_anyway' && it.status === 'pending') {
     const exact = findExisting(db, url, m.source_post_id)
     if (exact) return handleDuplicate(exact, exact.basis, 1)
+  }
+
+  if (multiN) {
+    it.media_count = multiN
+    if (job.multi_video !== 'import_all') {
+      it.status = 'failed'; it.error_code = 'multi_video_post'
+      it.error = `This LinkedIn post has ${multiN} videos/clips. import_urls skips multi-video posts unless multi_video: "import_all" is set (then all clips are imported and grouped as one entry), or import it from the MotionBase web UI (Add > From URL).`
+      return
+    }
+    if (dryRun) { it.status = 'would_import'; it.would = 'import_group'; it.note = `Multi-video post: would import ${multiN} clips as one group`; return }
+    it.status = 'downloading'
+    const before = new Set(await listMediaFiles().catch(() => []))
+    const files = await hooks.downloadPost({ items: post.items, post: post.post, finalUrl: post.finalUrl, mediaDir: config.mediaDir, tmpDir: path.join(config.dataDir, 'import-tmp'), send: () => {} })
+    if (!files.length) { it.status = 'failed'; it.error = 'No videos could be downloaded from this post'; return }
+    for (const f of await listMediaFiles()) if (!before.has(f)) claimUpload(f, { source: 'import', by, detail: { url } })
+    await runScanAndWait()
+    for (const f of files) db.prepare("UPDATE files SET notes = ? WHERE filename = ? AND (notes IS NULL OR TRIM(notes) = '')").run(f.notes, f.filename)
+    const rows = files.map((f) => db.prepare('SELECT id FROM files WHERE filename = ? ORDER BY id DESC').get(f.filename)).filter(Boolean)
+    if (!rows.length) { it.status = 'failed'; it.error = 'Downloaded but could not be indexed'; return }
+    try { it.group_id = groupImportedFiles(db, files.map((f) => f.filename), { title: postGroupTitle(post.post), by, userId: agent?.userId ?? null }) } catch (e) { it.note = `Could not group the clips (${e.message})` }
+    for (const r of rows) {
+      db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name, ?), description = COALESCE(?, description),
+        source_post_id = COALESCE(?, source_post_id) WHERE id = ?`).run(url, m.uploader ?? null, post.post?.author ?? null, m.description ?? null, m.source_post_id ?? null, r.id)
+    }
+    it.file_ids = rows.map((r) => r.id); it.file_id = rows[0].id; it.status = 'imported'
+    return
   }
 
   // Download to scratch space, fingerprint, compare with the library, then either drop it or move it in.
@@ -288,14 +365,15 @@ async function processUrlItem(job, it, { db, by, agent }) {
  */
 export function startUrlImport(input, agent) {
   const body = Array.isArray(input) ? { urls: input } : input || {}
-  const { dry_run = false, on_duplicate = 'skip', min_similarity = DEFAULT_MIN_SIMILARITY } = body
+  const { dry_run = false, on_duplicate = 'skip', min_similarity = DEFAULT_MIN_SIMILARITY, multi_video = 'error' } = body
+  if (!['error', 'import_all'].includes(multi_video)) throw new HttpError(400, 'multi_video must be "error" or "import_all"')
   if (typeof dry_run !== 'boolean') throw new HttpError(400, 'dry_run must be a boolean')
   if (!ON_DUPLICATE.includes(on_duplicate)) throw new HttpError(400, `on_duplicate must be one of ${ON_DUPLICATE.join(', ')}`)
   if (typeof min_similarity !== 'number' || min_similarity < 0.5 || min_similarity > 1) throw new HttpError(400, 'min_similarity must be a number between 0.5 and 1')
   const entries = normalizeUrlItems(body)
   const db = getDb()
   const by = actorFromAgent(agent)
-  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity })
+  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video })
   job.items.forEach((it, i) => { if (Object.keys(entries[i].meta).length) it.meta = entries[i].meta })
 
   for (const it of job.items) {

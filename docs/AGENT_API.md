@@ -179,6 +179,30 @@ URL imports take `urls` (strings) and/or `items` (objects with `url` and optiona
 - `on_duplicate`: `skip` (default), `enrich` (fill the existing file's **empty** `uploader`, `description`, `source_post_id`, `source_url` from the item; never overwrites; logged in the activity log, see `activity_id` and `enrich_fields`) or `import_anyway` (no duplicate checks; imports a second copy).
 - Posts with several videos (LinkedIn) are not downloaded: that item fails with `error_code: "multi_video_post"` and `media_count`, while the other items continue. Import those from the web UI, which downloads every clip and groups them.
 
+### Control: delete, rename, merge, taxonomy, folders, bulk, flag
+
+All of these take `dry_run` and return `{action, applied, dry_run, needs_confirm, activity_id, ...}`. **Destructive** ones apply only with `"confirm": true`; without it they return the preview with `needs_confirm: true` and change nothing. Applied changes are logged in `/activity` with a journal of inverse steps; `POST /activity/{id}/undo` reverses a change made with your own token.
+
+| Endpoint | Body | Notes |
+|---|---|---|
+| `POST /files/delete` | `{file_ids, expand_groups?, confirm}` | Soft delete to the Trash; nothing leaves the disk; no purge for agents. |
+| `POST /files/{id}/rename` | `{filename}` | Renames on disk; keeps the extension if omitted; 409 if the name exists. |
+| `POST /files/merge` | `{keep_id, merge_ids, confirm}` | Tags added to the keeper (its single-select choices win), notes appended under "Merged from", empty source fields and favorite carried over; merged files go to the Trash. |
+| `POST /files/bulk-update` | `{filter, changes, create_missing?, dry_run?, confirm?}` | `filter` takes the list filters (status, folder, subfolders, tags, search, favorites, uploader, has_source, source_post_id, duration_min, duration_max); at least one. `changes` are the update fields. Max 2000 matches; more than 25 need `confirm`. The preview returns `matched`, `sample_file_ids`, `preview`. |
+| `POST /taxonomy/edit` | `{action, ...}` | Actions `rename_category`, `update_category` (description, selection), `rename_tag`, `update_tag`, `move_tag` (`to_category`), `merge_tags` (`into_tag`, `into_category?`), `merge_categories` (`into_category`), `delete_tag`, `delete_category`, `reorder_categories`, `reorder_tags` (`order`). merge_* and delete_* need `confirm`. Single-select categories are protected: a move or merge that would leave a file with two tags is refused (422). |
+| `POST /folders/edit` | `{action: rename\|move\|delete, folder, new_name?, to?, position?}` | `folder`/`to` are a path or an id (`to` null = top level). Delete moves contents up one level and needs `confirm`. |
+| `GET` / `PUT /style-guide` | `{text, mode?: replace\|append}` | Conventions the agent reads; also in `GET /taxonomy` and `/queue/next-batch`. |
+
+**Flag for human review**: any update takes `"flag": {"reason": "...", "confidence": 0.4}` (not together with `mark_reviewed`); `"flag": null` clears it. A flagged file leaves the pending queue, shows as waiting for a human (Inbox, `status=flagged`, `flag` on the file object, `/health`), and a person marking it reviewed clears the flag.
+
+**Next batch**: `POST /queue/next-batch` (`limit` 8, `status`, `lease_seconds`, `owner`, `examples` 3) claims files like `/queue/claim` and also returns `taxonomy`, `style_guide`, `examples` (recently reviewed files), `remaining` and `workflow`.
+
+**Hearing and seeing**: `GET /files/{id}/contact-sheet.jpg` takes `start` and `end` (seconds) to tile frames of just that range. `GET /files/{id}/transcript` (`start`, `end`, `refresh`) returns `{available, status, text, segments, language}` from a local whisper (optional, cached; see MCP.md); `status` is `ok`, `no_speech_detected` or `no_audio`, and `available: false` with a `reason` when no backend is installed.
+
+**Intake**: `POST /import/list` `{text, format?: auto|lines|csv, ...import options}` parses pasted URLs or a CSV (`url`/`link`, `uploader`/`author`, `description`/`caption`, `post_id`) and starts a URL import (`parsed`, `warnings` in the response). `/import/urls` also takes `multi_video: "import_all"` (default `"error"`) for posts with several videos.
+
+**Housekeeping**: `GET /health` (issues with severity, count and sample; tool availability; disk space), `POST /export` `{format: json|csv, include_trash?, save?}` (metadata only, inline up to 4 MB or saved to the server's export folder).
+
 ### Activity and undo
 
 ```bash

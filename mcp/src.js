@@ -36,7 +36,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     return res.json()
   }
 
-  const server = new McpServer({ name: 'motionbase', version: '0.10.0' })
+  const server = new McpServer({ name: 'motionbase', version: '0.11.0' })
   const tool = (name, description, shape, handler) =>
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
@@ -53,7 +53,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   tool('motionbase_list_files',
     'List videos (every clip separately; clips of one media group carry group_id/group_title/group_position, tag each one). status: pending (untouched), untagged, needs_review (AI-reviewed, awaiting the user), reviewed, all. Paginated: pass next_cursor back as cursor. For big sweeps use compact:true (one line per video) or export:"csv", with page_size up to 1000 and fields to choose the columns.',
     {
-      status: z.enum(['pending', 'untagged', 'needs_review', 'reviewed', 'agent_reviewed', 'all']).optional(),
+      status: z.enum(['pending', 'untagged', 'needs_review', 'reviewed', 'agent_reviewed', 'flagged', 'all']).optional(),
       folder: z.string().optional().describe('Folder id, folder path like "Brands/Acme", or "none" for unfiled'),
       search: z.string().optional().describe('Matches filename or notes'),
       tags: z.string().optional().describe('Comma-separated tag ids'),
@@ -62,7 +62,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       source_post_id: z.string().optional(),
       duration_min: z.number().min(0).optional().describe('Seconds'),
       duration_max: z.number().min(0).optional().describe('Seconds'),
-      fields: z.string().optional().describe('Comma-separated fields to return (id is always included), e.g. "id,filename,duration,uploader,source_url". Also the columns for compact and export. Available: id, filename, path, file_type, duration, width, height, fps, aspect_ratio, file_size, date_added, is_missing, is_favorite, notes, description, uploader, uploader_account, upload_source, source_url, source_post_id, group_id, group_title, group_position, group_size, folder_id, folder_path, tags, tags_by_category, review, review_status, lease, urls'),
+      fields: z.string().optional().describe('Comma-separated fields to return (id is always included), e.g. "id,filename,duration,uploader,source_url". Also the columns for compact and export. Available: id, filename, path, file_type, duration, width, height, fps, aspect_ratio, file_size, date_added, is_missing, is_favorite, notes, description, uploader, uploader_account, upload_source, source_url, source_post_id, flag, group_id, group_title, group_position, group_size, folder_id, folder_path, tags, tags_by_category, review, review_status, lease, urls'),
       compact: z.boolean().optional().describe('Return {columns, lines[]}: one "a | b | c" line per video instead of full objects'),
       export: z.enum(['csv']).optional().describe('Return the page as CSV text (default page_size 1000)'),
       page_size: z.number().int().min(1).max(1000).optional().describe('Default 50'),
@@ -84,10 +84,12 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     { id: z.number().int() }, async ({ id }) => text(await call('GET', `/files/${id}`)))
 
   tool('motionbase_view_contact_sheet',
-    'See a video: returns ONE image tiling evenly spaced frames (reading order, left to right, top to bottom) plus the timestamp of each tile. Use this to decide what a video is.',
-    { id: z.number().int(), count: z.number().int().min(1).max(16).optional().describe('Frames, default 9'), cols: z.number().int().min(1).max(8).optional() },
-    async ({ id, count, cols }) => {
-      const r = await call('GET', `/files/${id}/contact-sheet.jpg`, { query: { count: count ?? 9, cols }, binary: true })
+    'See a video: returns ONE image tiling evenly spaced frames (reading order, left to right, top to bottom) plus the timestamp of each tile. Use this to decide what a video is. Pass start/end (seconds) to look closely at a time range: e.g. a first pass over the whole clip, then count 12 over 20-30 s.',
+    { id: z.number().int(), count: z.number().int().min(1).max(16).optional().describe('Frames, default 9'), cols: z.number().int().min(1).max(8).optional(),
+      start: z.number().min(0).optional().describe('Only look at this time range: start in seconds (default 0)'),
+      end: z.number().min(0).optional().describe('Range end in seconds (default end of video). Zoom into a moment by narrowing start/end') },
+    async ({ id, count, cols, start, end }) => {
+      const r = await call('GET', `/files/${id}/contact-sheet.jpg`, { query: { count: count ?? 9, cols, start, end }, binary: true })
       const times = r.headers.get('x-frame-times')
       return { content: [
         { type: 'image', data: r.data.toString('base64'), mimeType: r.type.split(';')[0] },
@@ -112,8 +114,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     { file_ids: z.array(z.number().int()).optional() },
     async (a) => text(await call('POST', '/queue/release', { body: a })))
 
-  const update = z.object({
-    file_id: z.number().int(),
+  const changeShape = {
     set_category_tags: z.record(z.string(), z.array(z.string())).optional().describe('{"Video Type": ["Explainer"]} replaces only that category (empty array clears)'),
     add_tags: z.array(z.object({ category: z.string(), name: z.string() })).optional(),
     remove_tags: z.array(z.object({ category: z.string(), name: z.string() })).optional(),
@@ -130,7 +131,9 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     source_url: z.string().nullable().optional().describe('http(s) URL the video came from'),
     description: z.string().nullable().optional().describe('Original caption / description of the source post'),
     source_post_id: z.string().nullable().optional().describe('Id of the source post'),
-  })
+    flag: z.object({ reason: z.string(), confidence: z.number().min(0).max(1).optional() }).nullable().optional().describe('Unsure? Do not guess: flag it for a human with a reason (and confidence 0-1) instead of mark_reviewed. null clears the flag'),
+  }
+  const update = z.object({ file_id: z.number().int(), ...changeShape })
   tool('motionbase_update_files',
     'Tag, annotate, file, set source details (uploader, upload_source, source_url, description, source_post_id) and mark reviewed up to 500 videos in one all-or-nothing call. ALWAYS run once with dry_run:true first and check the result. Returns an activity_id the user can use to undo.',
     { updates: z.array(update).min(1).max(500), create_missing: z.boolean().optional().describe('Create unknown categories/tags/folders instead of failing'), dry_run: z.boolean().optional() },
@@ -161,6 +164,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       dry_run: z.boolean().optional(),
       on_duplicate: z.enum(['skip', 'enrich', 'import_anyway']).optional(),
       min_similarity: z.number().min(0.5).max(1).optional().describe('Content match threshold, default 0.9'),
+      multi_video: z.enum(['error', 'import_all']).optional().describe('Posts with several videos: fail that item with a clear error (default) or import all clips as one group'),
     },
     async (a) => text(await call('POST', '/import/urls', { body: a })))
 
@@ -194,7 +198,122 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     { job_id: z.string().optional(), only_problems: z.boolean().optional().describe('Only list failed items') },
     async ({ job_id, only_problems }) => text(await call('GET', job_id ? `/import/jobs/${encodeURIComponent(job_id)}` : '/import/jobs', { query: { only_problems } })))
 
-  tool('motionbase_recent_activity', 'Recent changes agents made (ids can be reverted by the user in MotionBase).',
+
+  // ---- intake -------------------------------------------------------------------------------------------------
+
+  tool('motionbase_import_list',
+    'Import from pasted text or a CSV. Lines mode finds every http(s) URL in the text. CSV mode (first row is a header with a url or link column; optional uploader/author, description/caption, post_id columns; comma or tab) attaches per-row details. Same options and job as motionbase_import_urls: run with dry_run:true first, poll motionbase_import_job. Returns parsed (count) and warnings for rows that were skipped.',
+    {
+      text: z.string().describe('The pasted list or CSV'), format: z.enum(['auto', 'lines', 'csv']).optional(),
+      dry_run: z.boolean().optional(), on_duplicate: z.enum(['skip', 'enrich', 'import_anyway']).optional(),
+      min_similarity: z.number().min(0.5).max(1).optional(), multi_video: z.enum(['error', 'import_all']).optional(),
+    },
+    async (a) => text(await call('POST', '/import/list', { body: a })))
+
+  // ---- seeing and hearing -------------------------------------------------------------------------------------------
+
+  tool('motionbase_get_transcript',
+    'What is said in a video: speech-to-text from a LOCAL whisper on the MotionBase server (optional; if not installed, available is false and reason says how to set it up). Cached after the first call. status: ok, no_speech_detected, no_audio. start/end (seconds) return only that part. Use it for clips with talking where frames alone do not tell you the topic.',
+    { id: z.number().int(), start: z.number().min(0).optional(), end: z.number().min(0).optional(), refresh: z.boolean().optional().describe('Transcribe again') },
+    async ({ id, ...q }) => text(await call('GET', `/files/${id}/transcript`, { query: q })))
+
+  // ---- control: records, taxonomy, folders ----------------------------------------------------------------------------
+
+  const safety = { confirm: z.boolean().optional().describe('Required to apply a destructive change. Without it nothing changes and you get a preview with needs_confirm: true'), dry_run: z.boolean().optional() }
+  const undoNote = ' Every applied change is logged with an activity_id; motionbase_undo reverses it.'
+
+  tool('motionbase_delete_files',
+    'Delete videos: a SOFT delete (moved to the Trash, nothing removed from disk, restorable). Destructive, so it only applies with confirm:true; without it you get a preview. expand_groups also deletes the other clips of the same post group.' + undoNote,
+    { file_ids: z.array(z.number().int()).min(1).max(500), expand_groups: z.boolean().optional(), ...safety },
+    async (a) => text(await call('POST', '/files/delete', { body: a })))
+
+  tool('motionbase_rename_file',
+    'Rename a video file on disk and in the library (keeps the extension if you leave it out; refuses names that already exist).' + undoNote,
+    { id: z.number().int(), filename: z.string(), dry_run: z.boolean().optional() },
+    async ({ id, ...b }) => text(await call('POST', `/files/${id}/rename`, { body: b })))
+
+  tool('motionbase_merge_files',
+    'Fold duplicate videos into a keeper: tags are added to the keeper (its single-select choices win), notes are appended with a "Merged from" header, empty source fields (uploader, description, source_url, post id) and favorite are carried over, and the merged files go to the Trash. Pair with motionbase_find_duplicates. Destructive: needs confirm:true (preview otherwise).' + undoNote,
+    { keep_id: z.number().int(), merge_ids: z.array(z.number().int()).min(1).max(50), ...safety },
+    async (a) => text(await call('POST', '/files/merge', { body: a })))
+
+  tool('motionbase_edit_taxonomy',
+    'Edit categories and tags. Actions: rename_category {category,new_name}; update_category {category,description?,selection?}; rename_tag {category,tag,new_name}; update_tag {category,tag,description}; move_tag {category,tag,to_category}; merge_tags {category,tag,into_tag,into_category?} (files with the old tag get the target tag); merge_categories {category,into_category}; delete_tag {category,tag}; delete_category {category}; reorder_categories {order:[names]}; reorder_tags {category,order:[names]}. System categories (Aspect Ratio) are read-only. merge_* and delete_* are destructive and need confirm:true (preview otherwise).' + undoNote,
+    {
+      action: z.enum(['rename_category', 'update_category', 'rename_tag', 'update_tag', 'move_tag', 'merge_tags', 'merge_categories', 'delete_tag', 'delete_category', 'reorder_categories', 'reorder_tags']),
+      category: z.string().optional(), tag: z.string().optional(), new_name: z.string().optional(), description: z.string().nullable().optional(),
+      selection: z.enum(['single', 'multi']).optional(), to_category: z.string().optional(), into_category: z.string().optional(), into_tag: z.string().optional(),
+      order: z.array(z.string()).optional(), ...safety,
+    },
+    async (a) => text(await call('POST', '/taxonomy/edit', { body: a })))
+
+  tool('motionbase_edit_folder',
+    'Rename, move or delete a folder. rename {folder,new_name}; move {folder,to (path or id; omit for top level),position?}; delete {folder}: media is never deleted, its files and subfolders move up one level (needs confirm:true). To move FILES into a folder use motionbase_update_files / motionbase_bulk_update with folder_path.' + undoNote,
+    { action: z.enum(['rename', 'move', 'delete']), folder: z.union([z.string(), z.number().int()]), new_name: z.string().optional(), to: z.union([z.string(), z.number().int()]).nullable().optional(), position: z.number().int().optional(), ...safety },
+    async (a) => text(await call('POST', '/folders/edit', { body: a })))
+
+  tool('motionbase_bulk_update',
+    'Apply the same changes to every video matching a filter (up to 2000), e.g. "add tag X to everything with has_source:false and duration_max:30". ALWAYS dry_run:true first: it returns matched (the count), a sample and what would change. More than 25 matches need confirm:true to apply.' + undoNote,
+    {
+      filter: z.object({
+        status: z.enum(['pending', 'untagged', 'needs_review', 'reviewed', 'agent_reviewed', 'flagged', 'all']).optional(),
+        folder: z.string().optional(), subfolders: z.string().optional(), tags: z.string().optional().describe('Comma-separated tag ids'), search: z.string().optional(), favorites: z.string().optional(),
+        uploader: z.string().optional(), has_source: z.boolean().optional(), source_post_id: z.string().optional(), duration_min: z.number().optional(), duration_max: z.number().optional(),
+      }).describe('Same filters as motionbase_list_files; at least one is required'),
+      changes: z.object(changeShape).describe('The change to apply to each match (same fields as one update in motionbase_update_files, without file_id)'),
+      create_missing: z.boolean().optional(), ...safety,
+    },
+    async (a) => text(await call('POST', '/files/bulk-update', { body: a })))
+
+  tool('motionbase_undo',
+    'Undo one of your own logged changes by activity_id (from any write tool or motionbase_recent_activity): restores tags, notes, folders, deleted/merged files, taxonomy edits, renames. Later edits to the same things are overwritten.',
+    { activity_id: z.number().int() },
+    async ({ activity_id }) => text(await call('POST', `/activity/${activity_id}/undo`, { body: {} })))
+
+  // ---- autonomy ----------------------------------------------------------------------------------------------------
+
+  tool('motionbase_next_batch',
+    'Start of the categorize loop in ONE call: claims the next batch of videos and returns them with the taxonomy, the style guide, a few already-reviewed examples and the workflow rules. With images:true each file also comes back as a contact-sheet image so you can decide straight away. Then tag with motionbase_update_files (dry_run first); when unsure use flag instead of guessing; call this again for the next batch.',
+    {
+      limit: z.number().int().min(1).max(100).optional().describe('Default 8'), status: z.enum(['pending', 'untagged', 'needs_review']).optional(),
+      lease_seconds: z.number().int().min(30).max(3600).optional(), owner: z.string().optional(), examples: z.number().int().min(0).max(10).optional(),
+      images: z.boolean().optional().describe('Include one contact sheet image per file (first 6 files)'),
+    },
+    async ({ images, ...body }) => {
+      const data = await call('POST', '/queue/next-batch', { body })
+      const out = [{ type: 'text', text: JSON.stringify(data, null, 2) }]
+      if (images) {
+        for (const f of data.files.slice(0, 6)) {
+          try {
+            const r = await call('GET', `/files/${f.id}/contact-sheet.jpg`, { query: { count: 9 }, binary: true })
+            out.push({ type: 'text', text: `File ${f.id} (${f.filename}), tile timestamps: ${r.headers.get('x-frame-times') || ''}` })
+            out.push({ type: 'image', data: r.data.toString('base64'), mimeType: r.type.split(';')[0] })
+          } catch (err) { out.push({ type: 'text', text: `File ${f.id}: no image (${err.message})` }) }
+        }
+      }
+      return { content: out }
+    })
+
+  tool('motionbase_style_guide',
+    "The library's naming rules and conventions, stored in MotionBase (also returned by motionbase_taxonomy and motionbase_next_batch). Call without text to read it. With text, replace it (or mode:'append'). Write down what the user tells you: tag naming, when to create a tag, what counts as each category." + undoNote,
+    { text: z.string().optional(), mode: z.enum(['replace', 'append']).optional(), dry_run: z.boolean().optional() },
+    async ({ text: t, ...rest }) => text(t === undefined ? await call('GET', '/style-guide') : await call('PUT', '/style-guide', { body: { text: t, ...rest } })))
+
+  // ---- housekeeping --------------------------------------------------------------------------------------------------
+
+  tool('motionbase_health',
+    'Health check: files missing from disk, failed imports, videos without thumbnail or duration, unreadable-for-duplicates, flagged-for-review items, unused tags, empty folders, Trash size, and whether ffmpeg, yt-dlp and transcription are available, plus free disk space. Each issue has a severity, a count and a sample.',
+    {}, async () => text(await call('GET', '/health')))
+
+  tool('motionbase_export',
+    'Back up the library metadata (tags, notes, folders, source details; no media files, never the database or tokens) as JSON or CSV. Returned inline up to 4 MB, or save:true writes it to the MotionBase server\'s export folder and returns the path.',
+    { format: z.enum(['json', 'csv']).optional(), include_trash: z.boolean().optional(), save: z.boolean().optional() },
+    async (a) => {
+      const r = await call('POST', '/export', { body: a })
+      return r.saved ? text(r) : { content: [{ type: 'text', text: r.content }, { type: 'text', text: `${r.format}, ${r.bytes} bytes` }] }
+    })
+
+  tool('motionbase_recent_activity', 'Recent changes agents made, newest first. revertable ones can be undone with motionbase_undo (your own) or by the user in MotionBase.',
     { limit: z.number().int().min(1).max(100).optional() },
     async (a) => text(await call('GET', '/activity', { query: a })))
 

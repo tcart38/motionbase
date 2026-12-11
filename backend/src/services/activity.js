@@ -2,12 +2,14 @@ import { HttpError } from './errors.js'
 import { getPathMap } from './folders.js'
 import { recordEvent } from './history.js'
 import { audit } from './auth.js'
+import { applyUndo } from './journal.js'
 
 // Everything an agent write can change on a file; used for undo.
 export function snapshotFile(db, fileId, pathMap = getPathMap(db)) {
   const f = db.prepare(`
     SELECT id, notes, folder_id, is_favorite, needs_tagging, reviewed_at, reviewed_by, agent_reviewed_at,
-      uploader_name, upload_source, source_url, description, source_post_id
+      uploader_name, upload_source, source_url, description, source_post_id,
+      flagged_at, flag_reason, flag_confidence
     FROM files WHERE id = ?
   `).get(fileId)
   if (!f) return null
@@ -19,13 +21,15 @@ export function snapshotFile(db, fileId, pathMap = getPathMap(db)) {
   return { ...f, folder_path: f.folder_id ? pathMap.get(f.folder_id) ?? null : null, tags }
 }
 
-export function logActivity(db, { agent, action, fileIds = [], before = null, after = null }) {
+export function logActivity(db, { agent, action, fileIds = [], before = null, after = null, undo = null, detail = null }) {
   const { lastInsertRowid } = db.prepare(`
-    INSERT INTO agent_activity (token_id, agent_name, action, file_ids, before_json, after_json)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO agent_activity (token_id, agent_name, action, file_ids, before_json, after_json, undo_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(
     agent?.tokenId ?? null, agent?.name ?? null, action, JSON.stringify(fileIds),
-    before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null
+    before ? JSON.stringify(before) : null,
+    after ? JSON.stringify(after) : detail ? JSON.stringify(detail) : null,
+    undo && !undo.empty ? undo.toJSON() : null
   )
   return Number(lastInsertRowid)
 }
@@ -35,7 +39,7 @@ function summarize(row) {
   return {
     id: row.id, token_id: row.token_id, agent_name: row.agent_name, action: row.action,
     file_ids, file_count: file_ids.length, created_at: row.created_at, reverted_at: row.reverted_at,
-    revertable: !!row.before_json && !row.reverted_at,
+    revertable: !!(row.before_json || row.undo_json) && !row.reverted_at,
   }
 }
 
@@ -68,10 +72,12 @@ export function revertActivity(db, id, { by } = {}) {
   return db.transaction(() => {
     const row = db.prepare('SELECT * FROM agent_activity WHERE id = ?').get(id)
     if (!row) throw new HttpError(404, 'Not found')
-    if (!row.before_json) throw new HttpError(422, 'This activity entry cannot be reverted')
+    if (!row.before_json && !row.undo_json) throw new HttpError(422, 'This activity entry cannot be reverted')
     if (row.reverted_at) throw new HttpError(409, 'Already reverted')
 
-    const before = JSON.parse(row.before_json)
+    // Journalled operations (delete, merge, rename, taxonomy, folders, settings) are undone step by step.
+    if (row.undo_json) applyUndo(db, row.undo_json)
+    const before = row.before_json ? JSON.parse(row.before_json) : {}
     const tagExists = db.prepare('SELECT 1 FROM tags WHERE id = ?')
     let restored = 0
     for (const [fileId, snap] of Object.entries(before)) {
@@ -88,6 +94,7 @@ export function revertActivity(db, id, { by } = {}) {
         db.prepare('UPDATE files SET uploader_name = ?, upload_source = ?, source_url = ?, description = ?, source_post_id = ? WHERE id = ?')
           .run(snap.uploader_name, snap.upload_source, snap.source_url, snap.description, snap.source_post_id, fileId)
       }
+      if ('flagged_at' in snap) db.prepare('UPDATE files SET flagged_at = ?, flag_reason = ?, flag_confidence = ? WHERE id = ?').run(snap.flagged_at, snap.flag_reason, snap.flag_confidence, fileId)
       db.prepare('DELETE FROM file_tags WHERE file_id = ?').run(fileId)
       const ins = db.prepare('INSERT OR IGNORE INTO file_tags (file_id, tag_id, source) VALUES (?, ?, ?)')
       for (const t of snap.tags) if (tagExists.get(t.id)) ins.run(fileId, t.id, t.source)

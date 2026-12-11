@@ -106,6 +106,9 @@ function summarize(e, uploaded) {
     case 'ungrouped': return <>{d.reason === 'too_small' ? 'Group dissolved' : 'Removed from the group'}{d.title ? <> <b>{d.title}</b></> : null}</>
     case 'group_renamed': return <>Group renamed from <b>{d.from}</b> to <b>{d.to}</b></>
     case 'source_changed': return <>Source details updated ({Object.keys(d).map((k) => k.replace('uploader_name', 'uploader').replaceAll('_', ' ')).join(', ')})</>
+    case 'flagged': return <>Flagged for review by the agent: {d.reason}{d.confidence != null ? <> (confidence {Math.round(d.confidence * 100)}%)</> : null}</>
+    case 'unflagged': return <>Flag removed</>
+    case 'merged': return <>Merged in {d.merged?.length ?? 0} duplicate{d.merged?.length === 1 ? '' : 's'}: {(d.merged || []).map((m) => m.filename).join(', ')}</>
     case 'trashed': return <>Moved to Trash</>
     case 'restored': return <>Restored from Trash</>
     case 'agent_update': return <>Reviewed by the agent{d.awaiting_confirmation ? ', waiting for your confirmation' : ''}</>

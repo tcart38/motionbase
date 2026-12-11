@@ -1,6 +1,6 @@
 {
   "name": "motionbase-mcp",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "MCP server that lets any MCP-capable AI tool triage a MotionBase library through its Agent API",
   "type": "module",
   "bin": {

@@ -11,13 +11,18 @@ import { getTree, getPathMap, findByPath, ensurePath, getFolder } from '../servi
 import { runBatch, requiresConfirmation, MAX_BATCH } from '../services/agentUpdates.js'
 import { listActivity, getActivity, logActivity } from '../services/activity.js'
 import {
-  ffmpegAvailable, clampInt, getFrame, getContactSheet, getFrameTimes, effectiveCount,
+  ffmpegAvailable, clampInt, getFrame, getContactSheet, getFrameTimes, effectiveCount, resolveRange,
   MAX_FRAMES, MAX_WIDTH,
 } from '../services/frames.js'
+import { actorFromAgent } from '../services/history.js'
 import { buildOpenApi } from '../agent/openapi.js'
-import { startUrlImport, startFolderImport, getJob, listJobs, downloadAndProbe, allowedRoots } from '../services/importJobs.js'
+import { startUrlImport, startFolderImport, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
 import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
 import { csvRow } from '../services/exporter.js'
+import { healthCheck, exportMetadata } from '../services/housekeeping.js'
+import { deleteFiles, renameFile, mergeFiles, editTaxonomy, editFolder, getStyleGuide, setStyleGuide, runOp } from '../services/agentOps.js'
+import { revertActivity } from '../services/activity.js'
+import { getTranscript } from '../services/transcribe.js'
 import { promises as fsp } from 'fs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -27,7 +32,7 @@ const router = Router()
 // Express 4 does not catch rejected promises from async handlers.
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
 export const BASE = '/api/agent/v1'
-const STATUSES = ['pending', 'untagged', 'needs_review', 'agent_reviewed', 'reviewed', 'all']
+const STATUSES = ['pending', 'untagged', 'needs_review', 'agent_reviewed', 'reviewed', 'flagged', 'all']
 
 // ---- public discovery -------------------------------------------------------
 
@@ -43,6 +48,9 @@ router.get('/', (req, res) => {
       'GET /status', 'GET /taxonomy',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',
+      'POST /files/delete', 'POST /files/merge', 'POST /files/{id}/rename', 'POST /files/bulk-update', 'GET /files/{id}/transcript',
+      'POST /taxonomy/edit', 'POST /folders/edit', 'GET|PUT /style-guide', 'POST /queue/next-batch',
+      'POST /activity/{id}/undo', 'GET /health', 'POST /export', 'POST /import/list',
       'GET /files/{id}/frames', 'GET /files/{id}/frames/{i}.jpg',
       'GET /files/{id}/contact-sheet.jpg', 'GET /files/{id}/thumbnail.jpg',
       'POST /files/bulk', 'POST /files/apply', 'POST /files/review',
@@ -120,6 +128,7 @@ function serializeFiles(db, rows) {
       upload_source: f.upload_source ?? null,
       source_url: f.source_url ?? null,
       source_post_id: f.source_post_id ?? null,
+      flag: f.flagged_at ? { reason: f.flag_reason, confidence: f.flag_confidence, at: f.flagged_at } : null,
       group_id: f.group_id ?? null,
       group_title: f.group_id ? groups.get(f.group_id)?.title ?? null : null,
       group_position: f.group_id ? f.group_position ?? null : null,
@@ -169,16 +178,15 @@ router.get('/status', wrap(async (req, res) => {
   })
 }))
 
-router.get('/taxonomy', (req, res) => {
-  const db = getDb()
-  const cats = db.prepare('SELECT * FROM tag_categories ORDER BY name COLLATE NOCASE').all()
+export function buildTaxonomy(db) {
+  const cats = db.prepare('SELECT * FROM tag_categories ORDER BY position IS NULL, position, name COLLATE NOCASE').all()
   const tags = db.prepare(`
     SELECT t.id, t.category_id, t.name, t.description, COUNT(ft.file_id) AS file_count
-    FROM tags t LEFT JOIN file_tags ft ON ft.tag_id = t.id GROUP BY t.id ORDER BY t.name COLLATE NOCASE
+    FROM tags t LEFT JOIN file_tags ft ON ft.tag_id = t.id GROUP BY t.id ORDER BY t.position IS NULL, t.position, t.name COLLATE NOCASE
   `).all()
   const pathMap = getPathMap(db)
   const { folders, unfiled_count } = getTree(db)
-  res.json({
+  return {
     categories: cats.map((c) => ({
       id: c.id, name: c.name, description: c.description, selection: c.selection,
       is_system: !!c.is_system, // system categories are read-only for agents
@@ -189,7 +197,12 @@ router.get('/taxonomy', (req, res) => {
       file_count: f.file_count, total_count: f.total_count,
     })),
     unfiled_count,
-  })
+  }
+}
+
+router.get('/taxonomy', (req, res) => {
+  const db = getDb()
+  res.json({ ...buildTaxonomy(db), style_guide: getStyleGuide(db) })
 })
 
 // ---- files -------------------------------------------------------------------
@@ -205,7 +218,7 @@ function resolveFolderParam(db, folder) {
 export const FILE_FIELDS = [
   'id', 'filename', 'path', 'file_type', 'duration', 'width', 'height', 'fps', 'aspect_ratio', 'file_size', 'date_added',
   'is_missing', 'is_favorite', 'notes', 'description', 'uploader', 'uploader_account', 'upload_source', 'source_url',
-  'source_post_id', 'group_id', 'group_title', 'group_position', 'group_size', 'folder_id', 'folder_path',
+  'source_post_id', 'flag', 'group_id', 'group_title', 'group_position', 'group_size', 'folder_id', 'folder_path',
   'tags', 'tags_by_category', 'review', 'lease', 'urls',
 ]
 const COMPACT_FIELDS = ['id', 'filename', 'duration', 'file_size', 'uploader', 'source_url', 'source_post_id', 'folder_path', 'tags_by_category']
@@ -240,22 +253,30 @@ function flat(file, field) {
   return v ?? ''
 }
 
+// WHERE clause for the file filters shared by GET /files and bulk-update (query string or JSON object).
+export const FILTER_KEYS = ['status', 'folder', 'subfolders', 'tags', 'search', 'favorites', 'uploader', 'has_source', 'source_post_id', 'duration_min', 'duration_max']
+function filterFromParams(db, p) {
+  const { status = 'all', folder, subfolders = '1', tags = '', search = '', favorites = '', uploader = '' } = p
+  if (!STATUSES.includes(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`)
+  return buildFileFilter(db, {
+    status: status === 'all' ? '' : status,
+    folder: resolveFolderParam(db, folder === undefined ? undefined : String(folder)), subfolders: String(subfolders), tags: String(tags), search: String(search),
+    favorites: String(favorites), uploader: String(uploader),
+    hasSource: p.has_source ?? '', sourcePostId: p.source_post_id ?? '',
+    durationMin: num('duration_min', p.duration_min), durationMax: num('duration_max', p.duration_max),
+  })
+}
+
 router.get('/files', (req, res) => {
   const db = getDb()
-  const { status = 'all', folder, subfolders = '1', tags = '', search = '', favorites = '', uploader = '', cursor } = req.query
-  if (!STATUSES.includes(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`)
+  const { cursor } = req.query
   const exportFmt = req.query.export
   if (exportFmt !== undefined && exportFmt !== 'csv') throw new HttpError(400, 'export must be "csv"')
   const compact = truthy(req.query.compact)
   const fields = parseFields(req.query.fields)
   const limit = clampInt(req.query.page_size ?? req.query.limit, exportFmt ? MAX_PAGE : 50, 1, MAX_PAGE)
 
-  const { where, params } = buildFileFilter(db, {
-    status: status === 'all' ? '' : status,
-    folder: resolveFolderParam(db, folder), subfolders, tags, search, favorites, uploader,
-    hasSource: req.query.has_source ?? '', sourcePostId: req.query.source_post_id ?? '',
-    durationMin: num('duration_min', req.query.duration_min), durationMax: num('duration_max', req.query.duration_max),
-  })
+  const { where, params } = filterFromParams(db, req.query)
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM files f WHERE ${where}`).get(...params)
   const after = cursor ? clampInt(cursor, 0, 0, Number.MAX_SAFE_INTEGER) : 0
   const rows = db.prepare(
@@ -354,7 +375,7 @@ router.post('/files/bulk', (req, res) => {
 const CHANGE_FIELDS = [
   'add_tag_ids', 'remove_tag_ids', 'set_tag_ids', 'add_tags', 'remove_tags', 'set_category_tags',
   'notes', 'notes_mode', 'folder_id', 'folder_path', 'favorite', 'mark_reviewed',
-  'uploader', 'upload_source', 'source_url', 'description', 'source_post_id',
+  'uploader', 'upload_source', 'source_url', 'description', 'source_post_id', 'flag',
 ]
 
 // Apply one identical change to many files: { file_ids, ...change fields, create_missing, dry_run }
@@ -436,7 +457,8 @@ router.get('/files/:id/contact-sheet.jpg', wrap(async (req, res) => {
   const file = requireFile(db, parseId(req.params.id))
   const count = clampInt(req.query.count, 9, 1, MAX_FRAMES)
   const cols = clampInt(req.query.cols, 3, 1, MAX_FRAMES)
-  const { path: p, times, layout } = await getContactSheet(file, { count, cols })
+  const range = resolveRange(file, req.query.start, req.query.end)
+  const { path: p, times, layout } = await getContactSheet(file, { count, cols, range })
   sendJpeg(res, p, {
     'X-Frame-Times': times.join(','),
     'X-Sheet-Layout': `${layout.cols}x${layout.rows}`,
@@ -520,13 +542,12 @@ router.post('/folders', (req, res) => {
 // ---- queue / leases ----------------------------------------------------------
 
 // Claim a batch of files for processing. Leases are advisory and expire on their own.
-router.post('/queue/claim', (req, res) => {
-  const db = getDb()
-  const { status = 'pending', owner } = req.body || {}
+function claimFiles(db, agent, body) {
+  const { status = 'pending', owner } = body || {}
   if (!STATUSES.includes(status) || status === 'all') throw new HttpError(400, `status must be one of ${STATUSES.filter((s) => s !== 'all').join(', ')}`)
-  const limit = clampInt(req.body?.limit, 10, 1, 100)
-  const leaseSeconds = clampInt(req.body?.lease_seconds, 900, 30, 3600)
-  const who = typeof owner === 'string' && owner.trim() ? owner.trim().slice(0, 80) : req.agent.name
+  const limit = clampInt(body?.limit, 10, 1, 100)
+  const leaseSeconds = clampInt(body?.lease_seconds, 900, 30, 3600)
+  const who = typeof owner === 'string' && owner.trim() ? owner.trim().slice(0, 80) : agent.name
 
   const now = new Date()
   const until = new Date(now.getTime() + leaseSeconds * 1000).toISOString()
@@ -541,7 +562,39 @@ router.post('/queue/claim', (req, res) => {
     for (const f of picked) { upd.run(who, until, f.id); f.lease_owner = who; f.lease_until = until }
     return picked
   })()
-  res.json({ owner: who, lease_until: rows.length ? until : null, lease_seconds: leaseSeconds, files: serializeFiles(db, rows) })
+  return { owner: who, lease_until: rows.length ? until : null, lease_seconds: leaseSeconds, files: serializeFiles(db, rows) }
+}
+
+router.post('/queue/claim', (req, res) => {
+  res.json(claimFiles(getDb(), req.agent, req.body))
+})
+
+// Claim + everything needed to categorize in ONE call: the files, the taxonomy, the style guide, a few already
+// reviewed files as examples, and the rules of the workflow.
+router.post('/queue/next-batch', (req, res) => {
+  const db = getDb()
+  const claim = claimFiles(db, req.agent, { limit: 8, ...req.body })
+  const nEx = clampInt(req.body?.examples, 3, 0, 10)
+  const examples = nEx ? serializeFiles(db, db.prepare(`
+    SELECT f.* FROM files f WHERE f.reviewed_at IS NOT NULL AND f.deleted_at IS NULL AND f.is_missing = 0
+      AND EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id JOIN tag_categories c ON c.id = t.category_id WHERE ft.file_id = f.id AND c.is_system = 0)
+    ORDER BY f.reviewed_at DESC LIMIT ?`).all(nEx)).map((f) => ({ id: f.id, filename: f.filename, notes: f.notes?.slice(0, 300) ?? null, tags_by_category: f.tags_by_category })) : []
+  const count = (status) => { const { where, params } = buildFileFilter(db, { status }); return db.prepare(`SELECT COUNT(*) AS n FROM files f WHERE ${where}`).get(...params).n }
+  res.json({
+    ...claim,
+    claimed: claim.files.length,
+    remaining: { pending: count('pending'), flagged: count('flagged') },
+    taxonomy: buildTaxonomy(db),
+    style_guide: getStyleGuide(db),
+    examples,
+    workflow: [
+      'Look at each file (motionbase_view_contact_sheet; motionbase_get_transcript when someone talks).',
+      'Prefer existing tags; follow the style guide when creating new ones.',
+      'motionbase_update_files with dry_run:true, then for real; mark_reviewed only when confident.',
+      'When unsure, do NOT guess: set flag {reason, confidence} so a human reviews it.',
+      'Release files you do not finish (motionbase_release_files), then call next_batch again.',
+    ],
+  })
 })
 
 // Release leases held by this owner: { file_ids? (default: all), owner? }
@@ -572,10 +625,86 @@ router.get('/activity', (req, res) => {
   res.json(listActivity(db, req.query))
 })
 
+// ---- records, taxonomy and folder control (all previewable, destructive ones need confirm, all undoable) ---------------
+
+router.post('/files/delete', (req, res) => res.json(deleteFiles(getDb(), req.agent, req.body || {})))
+router.post('/files/merge', (req, res) => res.json(mergeFiles(getDb(), req.agent, req.body || {})))
+router.post('/files/:id/rename', (req, res) => {
+  const db = getDb()
+  const id = parseId(req.params.id)
+  requireFile(db, id)
+  const out = renameFile(db, req.agent, { file_id: id, filename: req.body?.filename, dry_run: req.body?.dry_run ?? false })
+  res.json(out.applied ? { ...out, file: fileById(db, id) } : out)
+})
+router.post('/taxonomy/edit', (req, res) => res.json(editTaxonomy(getDb(), req.agent, req.body || {})))
+router.post('/folders/edit', (req, res) => res.json(editFolder(getDb(), req.agent, req.body || {})))
+
+router.get('/style-guide', (req, res) => res.json({ style_guide: getStyleGuide(getDb()) }))
+router.put('/style-guide', (req, res) => res.json(setStyleGuide(getDb(), req.agent, req.body || {})))
+
+// Apply the same changes to every file matching a filter: { filter, changes, create_missing?, dry_run?, confirm? }.
+// Always preview first: dry_run returns the count and a sample. More than BULK_CONFIRM_OVER matches need confirm: true.
+const BULK_MAX = 2000
+const BULK_CONFIRM_OVER = 25
+router.post('/files/bulk-update', (req, res) => {
+  const db = getDb()
+  const { filter, changes, create_missing = false, dry_run = false, confirm = false } = req.body || {}
+  if (!filter || typeof filter !== 'object' || Array.isArray(filter)) throw new HttpError(400, `filter must be an object with at least one of: ${FILTER_KEYS.join(', ')}`)
+  const badF = Object.keys(filter).filter((k) => !FILTER_KEYS.includes(k))
+  if (badF.length || !Object.keys(filter).length) throw new HttpError(400, `Unknown or missing filter field(s) ${badF.join(', ')}. Available: ${FILTER_KEYS.join(', ')}`)
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new HttpError(400, 'changes must be a non-empty object')
+  const badC = Object.keys(changes).filter((k) => !CHANGE_FIELDS.includes(k))
+  if (badC.length) throw new HttpError(400, `Unknown change field(s): ${badC.join(', ')}`)
+  if (typeof dry_run !== 'boolean' || typeof confirm !== 'boolean') throw new HttpError(400, 'dry_run and confirm must be booleans')
+
+  const { where, params } = filterFromParams(db, filter)
+  const ids = db.prepare(`SELECT f.id FROM files f WHERE ${where} ORDER BY f.id LIMIT ?`).all(...params, BULK_MAX + 1).map((r) => r.id)
+  if (ids.length > BULK_MAX) throw new HttpError(413, `The filter matches more than ${BULK_MAX} files; narrow it (folder, tags, duration...) or run it in slices`)
+  if (!ids.length) return res.json({ matched: 0, applied: false, dry_run, needs_confirm: false, message: 'No files match the filter' })
+  const needsConfirm = !dry_run && !confirm && ids.length > BULK_CONFIRM_OVER
+  const preview = dry_run || needsConfirm
+  const updates = ids.map((file_id) => ({ file_id, ...changes }))
+  const { status, body } = runBatch(db, { updates, create_missing, dry_run: preview }, { agent: req.agent, action: 'files.bulk_update', maxBatch: BULK_MAX })
+  if (status !== 200) return res.status(status).json({ ...body, matched: ids.length })
+  const { results, ...rest } = body
+  res.json({
+    matched: ids.length, sample_file_ids: ids.slice(0, 20), needs_confirm: needsConfirm,
+    ...(needsConfirm ? { message: `This changes ${ids.length} files (more than ${BULK_CONFIRM_OVER}). Review the preview, then repeat with confirm: true.` } : {}),
+    ...rest, applied: preview ? 0 : rest.applied,
+    preview: { changed: results.filter((r) => r.changed).length, sample: results.filter((r) => r.changed).slice(0, 10) },
+  })
+})
+
+router.get('/files/:id/transcript', wrap(async (req, res) => {
+  const db = getDb()
+  const file = requireFile(db, parseId(req.params.id))
+  const num2 = (v) => (v === undefined || v === '' ? undefined : Number(v))
+  res.json({ file_id: file.id, ...(await getTranscript(db, file, { refresh: truthy(req.query.refresh), start: num2(req.query.start), end: num2(req.query.end) })) })
+}))
+
+// Undo one of this token's own changes (or any, for the env token). Same effect as Revert in the web UI.
+router.post('/activity/:id/undo', (req, res) => {
+  const db = getDb()
+  const row = db.prepare('SELECT token_id FROM agent_activity WHERE id = ?').get(parseId(req.params.id))
+  if (!row) throw new HttpError(404, 'Not found')
+  if (req.agent.tokenId != null && row.token_id !== req.agent.tokenId) throw new HttpError(403, 'You can only undo changes made with your own token; ask the user to revert others in MotionBase')
+  res.json(revertActivity(db, parseId(req.params.id), { by: actorFromAgent(req.agent) }))
+})
+
+router.get('/health', wrap(async (req, res) => res.json(await healthCheck(getDb()))))
+router.post('/export', wrap(async (req, res) => res.json(await exportMetadata(getDb(), req.body || {}))))
+
 // ---- import (background jobs) -------------------------------------------------------------------------------
 
 router.post('/import/urls', (req, res) => {
   res.status(202).json(startUrlImport(req.body, req.agent))
+})
+
+// Pasted text or CSV: { text, format?: auto|lines|csv, ...same options as /import/urls }
+router.post('/import/list', (req, res) => {
+  const { text, format, ...opts } = req.body || {}
+  const { items, warnings } = parseImportList(text, format)
+  res.status(202).json({ ...startUrlImport({ ...opts, items }, req.agent), parsed: items.length, warnings })
 })
 
 router.post('/import/folder', wrap(async (req, res) => {

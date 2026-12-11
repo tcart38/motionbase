@@ -4,6 +4,17 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.0]
+
+### Added
+- Agents can run a library through the Agent API / MCP, with preview, confirmation and undo. New: `POST /files/delete` (soft), `/files/{id}/rename`, `/files/merge`, `/files/bulk-update` (by filter, dry run count first), `/taxonomy/edit` (rename, update, move, merge, delete, reorder categories and tags), `/folders/edit` (rename, move, delete), `GET|PUT /style-guide`, `POST /queue/next-batch` (claim + taxonomy + style guide + examples in one call), `POST /activity/{id}/undo`, `POST /import/list` (pasted URLs or CSV), `GET /health`, `POST /export`, `GET /files/{id}/transcript`. MCP tools `motionbase_delete_files`, `rename_file`, `merge_files`, `edit_taxonomy`, `edit_folder`, `bulk_update`, `undo`, `next_batch`, `style_guide`, `get_transcript`, `import_list`, `health`, `export`.
+- Safety: destructive operations need `confirm: true` (otherwise they return a preview with `needs_confirm`), every applied write has an `activity_id`, and delete/merge/rename/taxonomy/folder/style-guide changes are undoable through a journal of inverse steps (migration 9: `agent_activity.undo_json`).
+- Flag for human review: updates take `flag: {reason, confidence}` instead of guessing; flagged files wait in the Inbox, appear as `status=flagged` and in the health check; History shows the reason.
+- `GET /files/{id}/contact-sheet.jpg` accepts `start` and `end` to view a time range.
+- Optional local speech-to-text (faster-whisper, openai-whisper or whisper.cpp), cached per file (table `transcripts`).
+- `import_urls`/`import/list`: `multi_video: "import_all"` imports every clip of a multi-video post as one group.
+- Category and tag order (`position`) controlled by agents; the agent taxonomy honours it.
+
 ## [0.10.0]
 
 ### Added
