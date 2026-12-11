@@ -35,7 +35,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     return res.json()
   }
 
-  const server = new McpServer({ name: 'motionbase', version: '2.0.0' })
+  const server = new McpServer({ name: 'motionbase', version: '0.9.0' })
   const tool = (name, description, shape, handler) =>
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
