@@ -19,7 +19,7 @@ export function orderBy(sort, order) {
 
 // Shared WHERE-clause builder for the file list and the filter-aware "next file" lookup.
 // Tag filtering is AND-across-categories, OR-within-category.
-export function buildFileFilter(db, { view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', group = '' } = {}) {
+export function buildFileFilter(db, { view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', group = '', hasSource = '', durationMin = '', durationMax = '', sourcePostId = '' } = {}) {
   const tagIds = tags ? String(tags).split(',').map(Number).filter(Boolean) : []
   const tagConditions = []
   const tagParams = []
@@ -69,12 +69,28 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
   // uploader=none -> unknown uploader (before accounts, scanned, or login off); uploader=<userId>
   let uploaderCondition = null
   const uploaderParams = []
+  // uploader=<text> -> the original author set by an agent (uploader_name) or the account's name contains the text
   if (uploader === 'none') {
-    uploaderCondition = 'f.uploaded_by IS NULL'
+    uploaderCondition = 'f.uploaded_by IS NULL AND f.uploader_name IS NULL'
   } else if (uploader !== '' && uploader != null && Number.isInteger(Number(uploader))) {
     uploaderCondition = 'f.uploaded_by = ?'
     uploaderParams.push(Number(uploader))
+  } else if (typeof uploader === 'string' && uploader.trim()) {
+    const like = `%${uploader.trim().replace(/[\\%_]/g, '\\$&')}%`
+    uploaderCondition = `(f.uploader_name LIKE ? ESCAPE '\\' OR ${UPLOADER_NAME} LIKE ? ESCAPE '\\')`
+    uploaderParams.push(like, like)
   }
+
+  // Source / duration filters (agent API). hasSource: has a source URL or a source post id.
+  const extra = []
+  const wantSource = hasSource === true || ['1', 'true'].includes(String(hasSource))
+  const wantNoSource = hasSource === false || ['0', 'false'].includes(String(hasSource))
+  const HAS = "(NULLIF(TRIM(f.source_url), '') IS NOT NULL OR NULLIF(TRIM(f.source_post_id), '') IS NOT NULL)"
+  if (wantSource) extra.push(HAS)
+  else if (wantNoSource) extra.push(`NOT ${HAS}`)
+  if (sourcePostId !== '' && sourcePostId != null) { extra.push('f.source_post_id = ?'); uploaderParams.push(String(sourcePostId)) }
+  if (durationMin !== '' && durationMin != null) { extra.push('f.duration >= ?'); uploaderParams.push(Number(durationMin)) }
+  if (durationMax !== '' && durationMax != null) { extra.push('f.duration <= ?'); uploaderParams.push(Number(durationMax)) }
 
   // "Untagged" ignores the auto-applied Aspect Ratio category (is_system = 1) —
   // a file with only its aspect ratio tag still counts as having no real tags.
@@ -101,6 +117,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     search.trim() ? '(f.filename LIKE ? OR f.notes LIKE ?)' : null,
     folderCondition,
     uploaderCondition,
+    ...extra,
     untaggedCondition,
     status === 'untagged' ? UNTAGGED_SQL : null,
     statusCondition,

@@ -21,7 +21,7 @@ Base URL: `http://<host>:<port>/api/agent/v1`
 - Auth: `Authorization: Bearer mb_...` on everything except `GET /` and `GET /openapi.json`.
 - Errors: `{"error": "message"}` with a 4xx/5xx status. Validation failures of batch writes: `422 {"error": "...", "errors": [{"index": 0, "file_id": 12, "errors": ["..."]}]}`.
 - Timestamps are UTC (`YYYY-MM-DD HH:MM:SS` from SQLite, ISO-8601 for leases).
-- Pagination: `limit` (max 200) and an opaque-ish `cursor` (the `next_cursor` of the previous page; ordered by file id ascending). `next_cursor` is `null` on the last page.
+- Pagination: `limit` (max 1000; `page_size` is an alias) and an opaque-ish `cursor` (the `next_cursor` of the previous page; ordered by file id ascending). `next_cursor` is `null` on the last page.
 - Review `status` values: `pending` (not touched by anyone), `needs_review` (agent-reviewed, awaiting human confirmation), `reviewed`. Filter-only extras: `untagged` (no non-system tags), `agent_reviewed` (any agent-reviewed file), `all`.
 - Creation endpoints are idempotent: `created: false` when the thing already existed (names match case-insensitively).
 
@@ -54,7 +54,36 @@ curl -H "$AUTH" "$MB/files?cursor=120&limit=50"
 curl -H "$AUTH" $MB/files/42
 ```
 
-Query: `status`, `folder` (id, path or `none`), `subfolders` (`1` default, `0` = that folder only), `tags` (comma-separated tag ids), `search` (filename or notes), `favorites=1`, `uploader` (user id, or `none` for unknown), `limit`, `cursor`. A file contains `group_id`, `group_title`, `group_position` and `group_size` (clips that belong to one media group, e.g. the items of a multi-item post; all `null` for ungrouped clips; the list is NOT collapsed, so every clip is returned and should be tagged on its own), `uploader` (display name of whoever added it, or `null`), `upload_source` (`user`, `import`, `scan` or `null`), `tags` (with `source`), `tags_by_category`, `folder_path`, `notes`, `review` and `urls`.
+Query: `status`, `folder` (id, path or `none`), `subfolders` (`1` default, `0` = that folder only), `tags` (comma-separated tag ids), `search` (filename or notes), `favorites=1`, `limit` / `page_size` (default 50, max 1000), `cursor`, and:
+
+| Param | Meaning |
+|---|---|
+| `uploader` | A user id (the account that added it), `none` (nobody known: no account and no uploader name), or text matched (contains, case-insensitive) against the uploader name: the original author if one was set, else the account name. |
+| `has_source` | `true`: has a `source_url` or `source_post_id`; `false`: has neither. |
+| `source_post_id` | Exact match. |
+| `duration_min`, `duration_max` | Seconds. |
+| `fields` | Comma-separated file fields to return (`id` is always included), e.g. `fields=id,filename,duration,uploader,source_url`. Unknown names are a 400. |
+| `compact=1` | One line per file instead of objects: `{"format":"compact","columns":[...],"separator":" | ","lines":["12 | clip.mp4 | 31.2 | ..."],"total":..,"next_cursor":..}`. Columns default to `id, filename, duration, file_size, uploader, source_url, source_post_id, folder_path, tags_by_category`; `fields` overrides them. |
+| `export=csv` | `text/csv` for the page (default `page_size` 1000, columns from `fields` or a default set), formula-injection-safe. Headers `X-Total-Count` and `X-Next-Cursor` (empty on the last page): pass the cursor back for the next page. |
+
+```bash
+curl -H "$AUTH" "$MB/files?has_source=false&uploader=linkedin&page_size=1000&compact=1"
+curl -H "$AUTH" "$MB/files?export=csv&fields=id,filename,uploader,source_url,tags_by_category" -o files.csv
+```
+
+A file contains `group_id`, `group_title`, `group_position` and `group_size` (clips that belong to one media group, e.g. the items of a multi-item post; all `null` for ungrouped clips; the list is NOT collapsed, so every clip is returned and should be tagged on its own), `uploader` (the original author when one was set, otherwise the display name of whoever added it, or `null`), `uploader_account` (the account that added it), `upload_source` (`user`, `import`, `scan` or `null`), `source_url`, `source_post_id`, `description`, `tags` (with `source`), `tags_by_category`, `folder_path`, `notes`, `review` and `urls`.
+
+### Finding duplicates
+
+Duplicates are found by **content**: a file's fingerprint is a perceptual hash of 5 evenly spaced frames, stored after it is first computed (needs ffmpeg). Two videos match when their durations are within 1 s or 3 % and the frames that can be compared are similar (`similarity` 0-1; 0.9 is the default threshold, 0.97 and up is the same footage re-encoded or resized). Blank frames (fades, black intros) are ignored.
+
+```bash
+curl -H "$AUTH" "$MB/duplicates?min_similarity=0.9&max_compute=50"           # groups of existing videos
+curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/match -d '{"url": "https://..."}'   # nearest library videos
+```
+
+- `GET /duplicates` (`folder`, `min_similarity` 0.5-1, `max_compute`): `{"groups": [{"match": "identical|same_footage|similar", "min_similarity", "suggested_keeper", "files": [...]}], "videos_scanned", "pending_fingerprints", "complete"}`. At most `max_compute` (default 50) missing fingerprints are computed per call; repeat while `complete` is `false`. Read-only. `suggested_keeper` is the most tagged copy, then the oldest.
+- `POST /match` with exactly one of `url` (downloaded to scratch space and not imported), `path` (a file on the server inside `MEDIA_DIR` or the import folders) or `file_id`; optional `limit` (5), `min_similarity` (0), `duration_window` (0.25 = candidates within 25 % of the duration; widen to find trimmed cuts), `max_compute`. Returns `{"source", "matches": [{"file_id", "similarity", "duration_diff", "same_size", ...}], "likely_duplicate", "complete"}`.
 
 ### Looking at a clip
 
@@ -81,6 +110,7 @@ All update objects accept any of:
 | `notes`, `notes_mode` | `replace` (default) or `append` (adds a blank line then the text). `null` clears. |
 | `folder_id` / `folder_path` | Move into a folder; `folder_id: null` unfiles. Not both. |
 | `favorite` | boolean |
+| `uploader`, `upload_source`, `source_url`, `description`, `source_post_id` | Source details: the original author (e.g. the LinkedIn poster), `user` / `import` / `scan`, the http(s) URL, the post's caption, the post id. `null` or `""` clears. Recorded in the file's History and restored by Undo. |
 | `mark_reviewed` | See confirmation mode above; also releases the file's lease. |
 
 Request-level flags: `create_missing` (create unknown categories, tags and folders instead of failing) and `dry_run`.
@@ -132,12 +162,22 @@ curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/queue/release -d
 
 ```bash
 curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/import/urls -d '{"urls": ["https://..."]}'   # 202 + job
+curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/import/urls -d '{
+  "items": [{"url": "https://...", "uploader": "Ada Lovelace", "description": "caption", "source_post_id": "7012345"}],
+  "dry_run": true, "on_duplicate": "skip"}'
 curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/import/folder -d '{"path": "/import/clips", "mode": "copy"}'
 curl -H "$AUTH" $MB/import/jobs/JOB_ID          # per-item status; poll until "done": true (?only_problems=1)
 curl -H "$AUTH" $MB/import/jobs
 ```
 
-Both run in the background, one job at a time. Item statuses: `imported`, `duplicate` (URL or file already in the library), `in_place` (folder already inside `MEDIA_DIR`), `failed` (with `error`). Folders must be inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`. Jobs are in memory; re-submitting after a restart is safe.
+Both run in the background, one job at a time. Item statuses: `imported`, `duplicate` (URL or file already in the library), `would_import` (dry runs only), `in_place` (folder already inside `MEDIA_DIR`), `failed` (with `error`). Folders must be inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`. Jobs are in memory; re-submitting after a restart is safe.
+
+URL imports take `urls` (strings) and/or `items` (objects with `url` and optional `uploader`, `description`, `source_post_id`, saved on the new file), 500 in total, plus:
+
+- `dry_run: true` downloads each video to scratch space (`MEDIA_DIR/.import-tmp`, removed afterwards) and reports what would happen without importing anything or changing any file.
+- A **duplicate** is an existing file with the same `source_url` or `source_post_id` (no download needed) or, after downloading, the same content (close duration plus a similar perceptual fingerprint, threshold `min_similarity`, default 0.9). Such items get `status: "duplicate"`, `duplicate_of` (file id), `duplicate_basis` (`source_url`, `source_post_id`, `content` or `path`), `similarity` and `would` (`skip` or `enrich`).
+- `on_duplicate`: `skip` (default), `enrich` (fill the existing file's **empty** `uploader`, `description`, `source_post_id`, `source_url` from the item; never overwrites; logged in the activity log, see `activity_id` and `enrich_fields`) or `import_anyway` (no duplicate checks; imports a second copy).
+- Posts with several videos (LinkedIn) are not downloaded: that item fails with `error_code: "multi_video_post"` and `media_count`, while the other items continue. Import those from the web UI, which downloads every clip and groups them.
 
 ### Activity and undo
 

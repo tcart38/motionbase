@@ -105,6 +105,7 @@ function summarize(e, uploaded) {
     case 'grouped': return <>Added to the group <b>{d.title}</b></>
     case 'ungrouped': return <>{d.reason === 'too_small' ? 'Group dissolved' : 'Removed from the group'}{d.title ? <> <b>{d.title}</b></> : null}</>
     case 'group_renamed': return <>Group renamed from <b>{d.from}</b> to <b>{d.to}</b></>
+    case 'source_changed': return <>Source details updated ({Object.keys(d).map((k) => k.replace('uploader_name', 'uploader').replaceAll('_', ' ')).join(', ')})</>
     case 'trashed': return <>Moved to Trash</>
     case 'restored': return <>Restored from Trash</>
     case 'agent_update': return <>Reviewed by the agent{d.awaiting_confirmation ? ', waiting for your confirmation' : ''}</>

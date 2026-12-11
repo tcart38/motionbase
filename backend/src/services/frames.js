@@ -68,6 +68,17 @@ async function runFfmpeg(args) {
   }
 }
 
+// Run ffmpeg and return stdout as a Buffer (raw pixels for fingerprinting). Shares the concurrency limit.
+export async function ffmpegRaw(args, { timeout = 60000 } = {}) {
+  if (!(await ffmpegAvailable())) throw new HttpError(503, 'ffmpeg is not available on this server')
+  try {
+    const { stdout } = await limited(() => execFileAsync('ffmpeg', ['-nostdin', '-v', 'error', ...args], { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, timeout }))
+    return stdout
+  } catch (err) {
+    throw new HttpError(422, 'Could not read frames (ffmpeg failed): ' + String(err.stderr || err.message).slice(0, 300))
+  }
+}
+
 async function fresh(out, srcStat) {
   try {
     return (await fs.stat(out)).mtimeMs >= srcStat.mtimeMs

@@ -4,6 +4,17 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.10.0]
+
+### Added
+- MCP / Agent API for importing and cleaning up a library from a list of posts. `GET /files` (`motionbase_list_files`): `fields`, `compact=1` (one line per video), `export=csv`, `page_size`/`limit` up to 1000 (was 200), filters `has_source`, `source_post_id`, `duration_min`, `duration_max`, and `uploader` now also matches the uploader name by text.
+- `PATCH /files/{id}`, `/files/bulk`, `/files/apply` (`motionbase_update_files`) can set `uploader` (original author), `upload_source`, `source_url`, `description` and `source_post_id`, with `dry_run`, a `source_changed` History entry and Undo. Migration 8 adds `files.uploader_name`, `description`, `source_post_id` and a cached `fingerprint`. File objects gain `description`, `source_url`, `source_post_id` and `uploader_account`; `uploader` is now the original author when one was set, otherwise the account name as before.
+- `POST /import/urls` (`motionbase_import_urls`): per-item `items: [{url, uploader, description, source_post_id}]`, `dry_run`, `on_duplicate: skip | enrich | import_anyway` and `min_similarity`. Duplicates are matched by source URL / post id and by content after download (duration plus a perceptual hash of 5 frames), reported as `duplicate_of`, `duplicate_basis`, `similarity`. Posts with several videos fail per item with `error_code: "multi_video_post"`. Downloads now go through `MEDIA_DIR/.import-tmp` before entering the library.
+- `GET /duplicates` (`motionbase_find_duplicates`): groups existing videos by content with a suggested keeper. `POST /match` (`motionbase_match_candidates`): nearest library videos, with similarity scores, to a URL, a server file or a library file.
+
+### Changed
+- `uploader=none` in the file list now means no account and no uploader name.
+
 ## [0.9.1]
 
 ### Added

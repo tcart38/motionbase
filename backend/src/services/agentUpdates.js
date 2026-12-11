@@ -14,9 +14,29 @@ const ALLOWED = new Set([
   'file_id', 'add_tag_ids', 'remove_tag_ids', 'set_tag_ids', 'add_tags', 'remove_tags',
   'set_category_tags', 'notes', 'notes_mode', 'folder_id', 'folder_path',
   'favorite', 'is_favorite', 'mark_reviewed',
+  'uploader', 'upload_source', 'source_url', 'description', 'source_post_id',
 ])
 
 const ROLLBACK = Symbol('rollback')
+
+export const UPLOAD_SOURCES = ['user', 'import', 'scan']
+
+// Source metadata an agent may set (null or '' clears). Input key -> column. Returns { value } or { error }.
+export const SOURCE_FIELDS = {
+  uploader: { column: 'uploader_name', check: (v) => (typeof v === 'string' && v.length <= 200) || 'must be a string of at most 200 characters' },
+  upload_source: { column: 'upload_source', check: (v) => UPLOAD_SOURCES.includes(v) || `must be one of ${UPLOAD_SOURCES.join(', ')}` },
+  source_url: { column: 'source_url', check: (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) && v.length <= 2000) || 'must be an http(s) URL' },
+  description: { column: 'description', check: (v) => (typeof v === 'string' && v.length <= MAX_NOTES) || `must be a string of at most ${MAX_NOTES} characters` },
+  source_post_id: { column: 'source_post_id', check: (v) => (typeof v === 'string' && v.length <= 200) || 'must be a string of at most 200 characters' },
+}
+export function parseSourceField(key, raw) {
+  const def = SOURCE_FIELDS[key]
+  let v = typeof raw === 'number' && key === 'source_post_id' ? String(raw) : raw
+  if (v === null || (typeof v === 'string' && !v.trim())) return { value: null }
+  if (typeof v === 'string' && key !== 'description') v = v.trim()
+  const ok = def.check(v)
+  return ok === true ? { value: v } : { error: `${key} ${ok}` }
+}
 
 export function getSetting(db, key, def = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
@@ -148,6 +168,12 @@ function resolveItem(db, item, idx, tax, state) {
     if (typeof fav !== 'boolean') err('favorite must be a boolean')
     else changes.is_favorite = fav
   }
+  for (const key of Object.keys(SOURCE_FIELDS)) {
+    if (item[key] === undefined) continue
+    const r = parseSourceField(key, item[key])
+    if (r.error) err(r.error)
+    else (changes.source ||= {})[SOURCE_FIELDS[key].column] = r.value
+  }
   if (item.mark_reviewed !== undefined) {
     if (typeof item.mark_reviewed !== 'boolean') err('mark_reviewed must be a boolean')
     else if (item.mark_reviewed) changes.mark_reviewed = true
@@ -218,8 +244,11 @@ function summarizeChange(before, after) {
   if (before.folder_path !== after.folder_path) s.folder = { from: before.folder_path, to: after.folder_path }
   if (before.notes !== after.notes) s.notes_changed = true
   if (before.is_favorite !== after.is_favorite) s.favorite = !!after.is_favorite
+  const src = {}
+  for (const { column } of Object.values(SOURCE_FIELDS)) if ((before[column] ?? null) !== (after[column] ?? null)) src[column] = { from: before[column] ?? null, to: after[column] ?? null }
+  if (Object.keys(src).length) s.source_changed = src
   if (before.reviewed_at !== after.reviewed_at || before.agent_reviewed_at !== after.agent_reviewed_at) s.reviewed = true
-  const changed = added.length || removed.length || s.folder || s.notes_changed || s.favorite !== undefined || s.reviewed
+  const changed = added.length || removed.length || s.folder || s.notes_changed || s.favorite !== undefined || s.reviewed || s.source_changed
   return { changed: !!changed, ...s }
 }
 

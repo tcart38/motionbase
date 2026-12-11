@@ -1,6 +1,6 @@
 # MotionBase MCP server
 
-MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md) and has the same limits: it cannot delete or rename anything.
+MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md) and has the same limits: it cannot delete or rename files.
 
 ## Tools
 
@@ -8,14 +8,16 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 |---|---|
 | `motionbase_status` | Counts of pending / needs-review / reviewed videos |
 | `motionbase_taxonomy` | Categories (with descriptions, single/multi), tags, folders. Read first |
-| `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos |
+| `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos. `list_files` takes `fields`, `compact` (one line per video), `export: "csv"`, `page_size` up to 1000 and filters `has_source`, `uploader`, `source_post_id`, `duration_min`, `duration_max` |
 | `motionbase_view_contact_sheet` | One image of evenly spaced frames + timestamps |
 | `motionbase_view_frame` | One full frame, for a closer look |
 | `motionbase_claim_files`, `motionbase_release_files` | Lease batches so parallel agents don't overlap |
-| `motionbase_import_urls` | Queue up to 500 URLs (yt-dlp) as a background job; already-imported URLs are skipped |
+| `motionbase_import_urls` | Queue up to 500 URLs (yt-dlp) as a background job, optionally per item with `uploader`, `description`, `source_post_id`. `dry_run` reports `duplicate_of` per item (source URL / post id, or content match); `on_duplicate`: `skip`, `enrich`, `import_anyway` |
+| `motionbase_find_duplicates` | Group videos already in the library that are the same content (perceptual hash of a few frames + duration) with a suggested keeper |
+| `motionbase_match_candidates` | Given a `url`, a server `path` or a `file_id`, return the nearest library videos with similarity scores |
 | `motionbase_import_folder` | Import a folder on the server (copy/link into the library, or just index if already inside it) |
 | `motionbase_import_job` | Per-item status and errors of an import job (poll until `done`) |
-| `motionbase_update_files` | Tag / note / file / mark reviewed, up to 500 at once, all-or-nothing, `dry_run` |
+| `motionbase_update_files` | Tag / note / file / mark reviewed and set `uploader`, `upload_source`, `source_url`, `description`, `source_post_id`; up to 500 at once, all-or-nothing, `dry_run` |
 | `motionbase_create` | Create a category, tag or folder (idempotent) |
 | `motionbase_recent_activity` | What agents changed (revert in MotionBase) |
 
@@ -90,3 +92,13 @@ Claude can add videos two ways:
 - **From a folder on the server:** the server can only read its own filesystem, so mount your videos into the container (read-only is fine) at **`/import`** (or at any path listed in `IMPORT_ALLOWED_DIRS`, comma separated), then ask Claude to call `motionbase_import_folder` with e.g. `/import/MyClips`. Files are copied into `MEDIA_DIR/imports/<folder>/` (`mode: "link"` hard-links instead when on the same filesystem). Alternatively mount the folder directly as `MEDIA_DIR` and use `motionbase_import_folder` on it (or just wait for the scan).
 
 Folders outside `MEDIA_DIR` and the import locations are refused. Imported files show up as `pending`, ready to tag. Jobs are kept in memory; after a restart, re-submit (imports skip what is already there).
+
+### Import, de-duplicate and enrich (LinkedIn and similar)
+
+A safe loop for bringing a list of posts in without creating duplicates:
+
+1. `motionbase_import_urls` with `items: [{url, uploader, description, source_post_id}]` and `dry_run: true`. Poll `motionbase_import_job`: each item says `would_import`, or `duplicate` with `duplicate_of` (file id), `duplicate_basis` and `similarity`, or `failed` (for example `error_code: "multi_video_post"`).
+2. Run it again without `dry_run`. `on_duplicate: "enrich"` fills the existing video's empty source fields instead of skipping (reported with `activity_id`, undoable); `import_anyway` imports a second copy.
+3. `motionbase_find_duplicates` settles copies that are already in the library (repeat while `complete` is false: fingerprints are computed on demand, 50 per call by default). `motionbase_match_candidates` compares one URL or file with the library.
+
+Similarity is a perceptual hash of 5 frames: `0.97+` is the same footage (re-encoded, resized), `0.9+` is the default duplicate threshold, trimmed or cropped cuts score lower, so check `duration_diff` and look at both videos before deleting anything. Fingerprinting needs ffmpeg. Dry runs and `match_candidates` with a URL download the video to `MEDIA_DIR/.import-tmp` and delete it again.

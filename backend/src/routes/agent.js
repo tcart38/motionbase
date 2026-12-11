@@ -15,7 +15,10 @@ import {
   MAX_FRAMES, MAX_WIDTH,
 } from '../services/frames.js'
 import { buildOpenApi } from '../agent/openapi.js'
-import { startUrlImport, startFolderImport, getJob, listJobs } from '../services/importJobs.js'
+import { startUrlImport, startFolderImport, getJob, listJobs, downloadAndProbe, allowedRoots } from '../services/importJobs.js'
+import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
+import { csvRow } from '../services/exporter.js'
+import { promises as fsp } from 'fs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const { version } = JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8'))
@@ -39,6 +42,7 @@ router.get('/', (req, res) => {
     endpoints: [
       'GET /status', 'GET /taxonomy',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
+      'GET /duplicates', 'POST /match',
       'GET /files/{id}/frames', 'GET /files/{id}/frames/{i}.jpg',
       'GET /files/{id}/contact-sheet.jpg', 'GET /files/{id}/thumbnail.jpg',
       'POST /files/bulk', 'POST /files/apply', 'POST /files/review',
@@ -109,8 +113,13 @@ function serializeFiles(db, rows) {
       is_missing: !!f.is_missing,
       is_favorite: !!f.is_favorite,
       notes: f.notes,
-      uploader: f.uploaded_by ? uploaders.get(f.uploaded_by)?.display_name ?? null : null,
+      description: f.description ?? null,
+      // the original author when one was set (e.g. the LinkedIn poster), otherwise the account that added the file
+      uploader: f.uploader_name ?? (f.uploaded_by ? uploaders.get(f.uploaded_by)?.display_name ?? null : null),
+      uploader_account: f.uploaded_by ? uploaders.get(f.uploaded_by)?.display_name ?? null : null,
       upload_source: f.upload_source ?? null,
+      source_url: f.source_url ?? null,
+      source_post_id: f.source_post_id ?? null,
       group_id: f.group_id ?? null,
       group_title: f.group_id ? groups.get(f.group_id)?.title ?? null : null,
       group_position: f.group_id ? f.group_position ?? null : null,
@@ -193,15 +202,59 @@ function resolveFolderParam(db, folder) {
   return String(f.id)
 }
 
+export const FILE_FIELDS = [
+  'id', 'filename', 'path', 'file_type', 'duration', 'width', 'height', 'fps', 'aspect_ratio', 'file_size', 'date_added',
+  'is_missing', 'is_favorite', 'notes', 'description', 'uploader', 'uploader_account', 'upload_source', 'source_url',
+  'source_post_id', 'group_id', 'group_title', 'group_position', 'group_size', 'folder_id', 'folder_path',
+  'tags', 'tags_by_category', 'review', 'lease', 'urls',
+]
+const COMPACT_FIELDS = ['id', 'filename', 'duration', 'file_size', 'uploader', 'source_url', 'source_post_id', 'folder_path', 'tags_by_category']
+const CSV_FIELDS = [
+  'id', 'filename', 'path', 'duration', 'width', 'height', 'file_size', 'date_added', 'uploader', 'upload_source', 'source_url',
+  'source_post_id', 'description', 'notes', 'folder_path', 'review_status', 'tags_by_category',
+]
+const MAX_PAGE = 1000
+
+function parseFields(v) {
+  if (v === undefined || v === '') return null
+  const list = (Array.isArray(v) ? v : String(v).split(',')).map((x) => String(x).trim()).filter(Boolean)
+  const bad = list.filter((f) => !FILE_FIELDS.includes(f) && f !== 'review_status')
+  if (bad.length) throw new HttpError(400, `Unknown field(s): ${bad.join(', ')}. Available: ${FILE_FIELDS.join(', ')}, review_status`)
+  return list
+}
+const truthy = (v) => v === true || ['1', 'true', 'yes'].includes(String(v).toLowerCase())
+const num = (name, v) => {
+  if (v === undefined || v === '') return ''
+  const n = Number(v)
+  if (!Number.isFinite(n) || n < 0) throw new HttpError(400, `${name} must be a non-negative number`)
+  return n
+}
+
+// A cell for compact lines and CSV: scalars as they are, tags as "Category: a, b; Category2: c".
+function flat(file, field) {
+  if (field === 'review_status') return file.review.status
+  const v = file[field]
+  if (field === 'tags_by_category') return Object.entries(v).map(([c, names]) => `${c}: ${names.join(', ')}`).join('; ')
+  if (field === 'tags') return v.map((t) => `${t.category}/${t.name}`).join('; ')
+  if (v && typeof v === 'object') return JSON.stringify(v)
+  return v ?? ''
+}
+
 router.get('/files', (req, res) => {
   const db = getDb()
   const { status = 'all', folder, subfolders = '1', tags = '', search = '', favorites = '', uploader = '', cursor } = req.query
   if (!STATUSES.includes(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`)
-  const limit = clampInt(req.query.limit, 50, 1, 200)
+  const exportFmt = req.query.export
+  if (exportFmt !== undefined && exportFmt !== 'csv') throw new HttpError(400, 'export must be "csv"')
+  const compact = truthy(req.query.compact)
+  const fields = parseFields(req.query.fields)
+  const limit = clampInt(req.query.page_size ?? req.query.limit, exportFmt ? MAX_PAGE : 50, 1, MAX_PAGE)
 
   const { where, params } = buildFileFilter(db, {
     status: status === 'all' ? '' : status,
     folder: resolveFolderParam(db, folder), subfolders, tags, search, favorites, uploader,
+    hasSource: req.query.has_source ?? '', sourcePostId: req.query.source_post_id ?? '',
+    durationMin: num('duration_min', req.query.duration_min), durationMax: num('duration_max', req.query.duration_max),
   })
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM files f WHERE ${where}`).get(...params)
   const after = cursor ? clampInt(cursor, 0, 0, Number.MAX_SAFE_INTEGER) : 0
@@ -209,12 +262,88 @@ router.get('/files', (req, res) => {
     `SELECT f.* FROM files f WHERE ${where} AND f.id > ? ORDER BY f.id LIMIT ?`
   ).all(...params, after, limit + 1)
   const page = rows.slice(0, limit)
-  res.json({
-    files: serializeFiles(db, page),
-    total,
-    next_cursor: rows.length > limit ? page.at(-1).id : null,
-  })
+  const next_cursor = rows.length > limit ? page.at(-1).id : null
+  const files = serializeFiles(db, page)
+  const pick = (cols) => files.map((f) => Object.fromEntries(cols.map((c) => [c, c === 'review_status' ? f.review.status : f[c]])))
+
+  if (exportFmt === 'csv') {
+    const cols = fields || CSV_FIELDS
+    res.set({ 'X-Total-Count': String(total), 'X-Next-Cursor': next_cursor == null ? '' : String(next_cursor), 'Content-Disposition': 'attachment; filename="motionbase-files.csv"' })
+    return res.type('text/csv').send(csvRow(cols) + files.map((f) => csvRow(cols.map((c) => flat(f, c)))).join(''))
+  }
+  if (compact) {
+    const cols = fields || COMPACT_FIELDS
+    return res.json({
+      format: 'compact', columns: cols, separator: ' | ',
+      lines: files.map((f) => cols.map((c) => { const v = flat(f, c); return String(v).replace(/\s*\n\s*/g, ' ').replace(/ \| /g, ' / ') }).join(' | ')),
+      total, next_cursor,
+    })
+  }
+  res.json({ files: fields ? pick([...new Set(['id', ...fields])]) : files, total, next_cursor })
 })
+
+// Groups of library videos that are the same content (perceptual fingerprint + duration). Fingerprints are computed
+// on demand and cached, at most max_compute per call: repeat while complete is false.
+router.get('/duplicates', wrap(async (req, res) => {
+  const db = getDb()
+  const minSimilarity = req.query.min_similarity === undefined ? DEFAULT_MIN_SIMILARITY : Number(req.query.min_similarity)
+  if (!(minSimilarity >= 0.5 && minSimilarity <= 1)) throw new HttpError(400, 'min_similarity must be between 0.5 and 1')
+  let folderIds = null
+  const folder = resolveFolderParam(db, req.query.folder)
+  if (folder === 'none') folderIds = []
+  else if (folder) {
+    folderIds = db.prepare(`WITH RECURSIVE d(id) AS (SELECT id FROM folders WHERE id = ? UNION ALL SELECT x.id FROM folders x JOIN d ON x.parent_id = d.id) SELECT id FROM d`)
+      .all(Number(folder)).map((r) => r.id)
+  }
+  const out = await findDuplicateGroups(db, { folderIds, minSimilarity, budget: clampInt(req.query.max_compute, 50, 0, 500) })
+  res.json({ min_similarity: minSimilarity, ...out })
+}))
+
+// Nearest library videos to a URL, a server file, or a library file: { url | path | file_id, limit?, min_similarity?, max_compute?, duration_window? }
+router.post('/match', wrap(async (req, res) => {
+  const db = getDb()
+  const { url, path: p, file_id } = req.body || {}
+  const given = [url, p, file_id].filter((v) => v !== undefined)
+  if (given.length !== 1) throw new HttpError(400, 'Give exactly one of url, path or file_id')
+  const limit = clampInt(req.body.limit, 5, 1, 50)
+  const budget = clampInt(req.body.max_compute, 50, 0, 500)
+  const minSimilarity = req.body.min_similarity === undefined ? 0 : Number(req.body.min_similarity)
+  const rel = req.body.duration_window === undefined ? 0.25 : Number(req.body.duration_window)
+  if (!(minSimilarity >= 0 && minSimilarity <= 1)) throw new HttpError(400, 'min_similarity must be between 0 and 1')
+  if (!(rel >= 0 && rel <= 1)) throw new HttpError(400, 'duration_window must be between 0 and 1 (fraction of the duration)')
+  const window = { rel, floor: 2 }
+
+  let probe, excludeId = null, remove = async () => {}, source
+  if (file_id !== undefined) {
+    const file = requireFile(db, parseId(file_id))
+    if (file.file_type !== 'video') throw new HttpError(400, 'Only videos can be matched')
+    await ensureFingerprints(db, [file], { budget: 1 })
+    const fresh = db.prepare('SELECT fingerprint FROM files WHERE id = ?').get(file.id)
+    if (!fresh.fingerprint || fresh.fingerprint.length % 16) throw new HttpError(422, 'Could not read frames from this file')
+    probe = { fingerprint: fresh.fingerprint, duration: file.duration, size: file.file_size }
+    excludeId = file.id; source = { file_id: file.id, filename: file.filename }
+  } else if (url !== undefined) {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) throw new HttpError(400, 'url must be an http(s) URL')
+    const dl = await downloadAndProbe(url.trim())
+    probe = dl; remove = dl.remove; source = { url: url.trim() }
+  } else {
+    if (typeof p !== 'string' || !p.trim()) throw new HttpError(400, 'path must be a file path on the MotionBase server')
+    const real = await fsp.realpath(path.resolve(p)).catch(() => null)
+    if (!real || !(await fsp.stat(real)).isFile()) throw new HttpError(404, `Not a file on the MotionBase server: ${p}`)
+    const roots = await allowedRoots()
+    if (!roots.some((r) => { const rel2 = path.relative(r, real); return rel2 === '' || (!rel2.startsWith('..') && !path.isAbsolute(rel2)) })) {
+      throw new HttpError(403, `File is outside the allowed import locations (${[config.mediaDir, ...config.importDirs].join(', ')})`)
+    }
+    probe = await fingerprintFile(real, { fileType: 'video' }); source = { path: real }
+  }
+  let r
+  try { r = await findMatches(db, probe, { minSimilarity, limit, budget, excludeId, window }) } finally { await remove() }
+  res.json({
+    source: { ...source, duration: probe.duration, file_size: probe.size },
+    matches: r.matches, complete: r.complete, unfingerprinted: r.unfingerprinted,
+    likely_duplicate: r.matches[0]?.similarity >= DEFAULT_MIN_SIMILARITY ? r.matches[0].file_id : null,
+  })
+}))
 
 // Batch + review routes are declared before /files/:id.
 router.post('/files/bulk', (req, res) => {
@@ -225,6 +354,7 @@ router.post('/files/bulk', (req, res) => {
 const CHANGE_FIELDS = [
   'add_tag_ids', 'remove_tag_ids', 'set_tag_ids', 'add_tags', 'remove_tags', 'set_category_tags',
   'notes', 'notes_mode', 'folder_id', 'folder_path', 'favorite', 'mark_reviewed',
+  'uploader', 'upload_source', 'source_url', 'description', 'source_post_id',
 ]
 
 // Apply one identical change to many files: { file_ids, ...change fields, create_missing, dry_run }
@@ -445,7 +575,7 @@ router.get('/activity', (req, res) => {
 // ---- import (background jobs) -------------------------------------------------------------------------------
 
 router.post('/import/urls', (req, res) => {
-  res.status(202).json(startUrlImport(req.body?.urls, req.agent))
+  res.status(202).json(startUrlImport(req.body, req.agent))
 })
 
 router.post('/import/folder', wrap(async (req, res) => {

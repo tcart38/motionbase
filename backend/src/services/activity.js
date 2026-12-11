@@ -6,7 +6,8 @@ import { audit } from './auth.js'
 // Everything an agent write can change on a file; used for undo.
 export function snapshotFile(db, fileId, pathMap = getPathMap(db)) {
   const f = db.prepare(`
-    SELECT id, notes, folder_id, is_favorite, needs_tagging, reviewed_at, reviewed_by, agent_reviewed_at
+    SELECT id, notes, folder_id, is_favorite, needs_tagging, reviewed_at, reviewed_by, agent_reviewed_at,
+      uploader_name, upload_source, source_url, description, source_post_id
     FROM files WHERE id = ?
   `).get(fileId)
   if (!f) return null
@@ -82,6 +83,11 @@ export function revertActivity(db, id, { by } = {}) {
           reviewed_at = ?, reviewed_by = ?, agent_reviewed_at = ? WHERE id = ?
       `).run(snap.notes, folderId, snap.is_favorite, snap.needs_tagging,
         snap.reviewed_at, snap.reviewed_by, snap.agent_reviewed_at, fileId)
+      // Source metadata is only in snapshots taken since 0.10.0; older entries leave it alone.
+      if ('uploader_name' in snap) {
+        db.prepare('UPDATE files SET uploader_name = ?, upload_source = ?, source_url = ?, description = ?, source_post_id = ? WHERE id = ?')
+          .run(snap.uploader_name, snap.upload_source, snap.source_url, snap.description, snap.source_post_id, fileId)
+      }
       db.prepare('DELETE FROM file_tags WHERE file_id = ?').run(fileId)
       const ins = db.prepare('INSERT OR IGNORE INTO file_tags (file_id, tag_id, source) VALUES (?, ?, ?)')
       for (const t of snap.tags) if (tagExists.get(t.id)) ins.run(fileId, t.id, t.source)

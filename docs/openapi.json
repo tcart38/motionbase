@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MotionBase Agent API",
-    "version": "0.9.1",
+    "version": "0.10.0",
     "description": "Token-authenticated API for AI agents to triage, tag and organise a MotionBase library. All writes are logged and can be reverted from the UI."
   },
   "servers": [
@@ -138,7 +138,49 @@
             "schema": {
               "type": "string"
             },
-            "description": "User id of the uploader, or \"none\" for unknown."
+            "description": "User id of the account that added it, \"none\" when nobody is known, or text matching the uploader name (original author or account name, contains, case-insensitive)."
+          },
+          {
+            "name": "has_source",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true: has a source_url or source_post_id; false: has neither."
+          },
+          {
+            "name": "source_post_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "duration_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds."
+          },
+          {
+            "name": "duration_max",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 50
+            },
+            "description": "Alias of limit."
           },
           {
             "name": "limit",
@@ -146,9 +188,36 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 200,
+              "maximum": 1000,
               "default": 50
             }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated file fields to return (id is always included). With compact=1 or export=csv: the columns."
+          },
+          {
+            "name": "compact",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "One line per file: {format, columns, lines[], total, next_cursor}."
+          },
+          {
+            "name": "export",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv"
+              ]
+            },
+            "description": "Return text/csv for the page (headers X-Total-Count, X-Next-Cursor; default page 1000)."
           },
           {
             "name": "cursor",
@@ -161,7 +230,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Page of files",
+            "description": "Page of files (JSON, compact JSON or CSV)",
             "content": {
               "application/json": {
                 "schema": {
@@ -186,6 +255,109 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/duplicates": {
+      "get": {
+        "summary": "Groups of library videos with the same content (perceptual fingerprint of a few frames + close duration)",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only videos in this folder (id or path, with subfolders)."
+          },
+          {
+            "name": "min_similarity",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1,
+              "default": 0.9
+            }
+          },
+          {
+            "name": "max_compute",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500,
+              "default": 50
+            },
+            "description": "Fingerprints to compute in this call (cached afterwards). Repeat while complete is false."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{groups: [{match, min_similarity, suggested_keeper, files[]}], videos_scanned, pending_fingerprints, complete}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/match": {
+      "post": {
+        "summary": "Nearest library videos to a URL, a file on the server, or a library file, with similarity scores",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "File on the server inside MEDIA_DIR or the import folders."
+                  },
+                  "file_id": {
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 50
+                  },
+                  "min_similarity": {
+                    "type": "number",
+                    "default": 0
+                  },
+                  "duration_window": {
+                    "type": "number",
+                    "default": 0.25,
+                    "description": "Fraction of the duration candidates may differ by."
+                  },
+                  "max_compute": {
+                    "type": "integer",
+                    "default": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{source, matches: [{file_id, similarity, duration_diff, same_size}], likely_duplicate, complete}"
+          },
+          "400": {
+            "description": "Give exactly one of url, path, file_id"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -314,6 +486,46 @@
                   "mark_reviewed": {
                     "type": "boolean",
                     "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                  },
+                  "uploader": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                  },
+                  "upload_source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "user",
+                      "import",
+                      "scan",
+                      null
+                    ]
+                  },
+                  "source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "http(s) URL the video came from."
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original caption / description of the source post."
+                  },
+                  "source_post_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Id of the source post (e.g. the LinkedIn activity id)."
                   },
                   "create_missing": {
                     "type": "boolean",
@@ -634,6 +846,46 @@
                         "mark_reviewed": {
                           "type": "boolean",
                           "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                        },
+                        "uploader": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                        },
+                        "upload_source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "user",
+                            "import",
+                            "scan",
+                            null
+                          ]
+                        },
+                        "source_url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "http(s) URL the video came from."
+                        },
+                        "description": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original caption / description of the source post."
+                        },
+                        "source_post_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Id of the source post (e.g. the LinkedIn activity id)."
                         }
                       }
                     }
@@ -772,6 +1024,46 @@
                   "mark_reviewed": {
                     "type": "boolean",
                     "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                  },
+                  "uploader": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                  },
+                  "upload_source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "user",
+                      "import",
+                      "scan",
+                      null
+                    ]
+                  },
+                  "source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "http(s) URL the video came from."
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original caption / description of the source post."
+                  },
+                  "source_post_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Id of the source post (e.g. the LinkedIn activity id)."
                   },
                   "create_missing": {
                     "type": "boolean",
@@ -934,16 +1226,13 @@
     },
     "/import/urls": {
       "post": {
-        "summary": "Queue URLs for download (yt-dlp) as a background job; duplicates by source URL are skipped",
+        "summary": "Queue URLs for download (yt-dlp) as a background job. Duplicates (same source URL / post id, or same content after download) are skipped, enriched or imported anyway per on_duplicate; dry_run reports without importing",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "urls"
-                ],
                 "properties": {
                   "urls": {
                     "type": "array",
@@ -951,6 +1240,49 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "items": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "uploader": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "source_post_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "description": "Per-item alternative to urls (both may be given, 500 in total)."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Download to scratch space and report duplicate_of / similarity per item; import nothing."
+                  },
+                  "on_duplicate": {
+                    "type": "string",
+                    "enum": [
+                      "skip",
+                      "enrich",
+                      "import_anyway"
+                    ],
+                    "default": "skip"
+                  },
+                  "min_similarity": {
+                    "type": "number",
+                    "default": 0.9
                   }
                 }
               }
@@ -1030,7 +1362,7 @@
     },
     "/import/jobs/{id}": {
       "get": {
-        "summary": "Import job with per-item status (pending, downloading, copying, imported, duplicate, in_place, failed)",
+        "summary": "Import job with per-item status (pending, downloading, copying, imported, duplicate, would_import (dry runs), in_place, failed). Duplicates carry duplicate_of, duplicate_basis (source_url, source_post_id, content, path), similarity; failures may carry error_code (multi_video_post, not_a_video)",
         "parameters": [
           {
             "name": "id",
@@ -1369,12 +1701,37 @@
           "is_favorite": {
             "type": "boolean"
           },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_post_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "uploader": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Display name of the user who added the file; null when unknown."
+            "description": "Original author when one was set, else the display name of the account that added the file; null when unknown."
+          },
+          "uploader_account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the account that added the file."
           },
           "upload_source": {
             "type": [
