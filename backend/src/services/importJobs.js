@@ -6,13 +6,13 @@ import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { HttpError } from './errors.js'
 import { actorFromAgent } from './history.js'
-import { applyImportMeta } from './importMeta.js'
+import { applyImportMeta, enrichLinkedIn } from './importMeta.js'
 import { runBatch } from './agentUpdates.js'
 import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from './fingerprint.js'
 import { isLinkedInUrl, fetchPage, extractLinkedInPost, downloadLinkedInItems } from './linkedinPost.js'
 import { groupImportedFiles, postGroupTitle } from './groups.js'
 import { claimUpload, listMediaFiles, runScanAndWait } from './scanner.js'
-import { buildYtdlpArgs, importMetaDir } from '../routes/import.js'
+import { buildYtdlpArgs, buildInfoArgs, importMetaDir } from '../routes/import.js'
 
 // Background import jobs for the agent API / MCP. Jobs live in memory (last 50); imports are idempotent
 // (URLs are de-duplicated by source_url, folder files by destination + size), so after a restart just
@@ -125,7 +125,7 @@ export function parseImportList(text, format = 'auto') {
 
 function download(url, { outputDir, writeInfo } = {}) {
   return new Promise((resolve) => {
-    const args = buildYtdlpArgs(url, { outputDir, writeInfo })
+    const args = buildYtdlpArgs(url, { outputDir, writeInfo, shortNames: true, infoDir: outputDir })
     args.splice(-1, 0, '--no-progress', '--print', 'after_move:filepath')
     const proc = spawn('python3', args)
     let out = ''; let err = ''
@@ -144,7 +144,49 @@ function download(url, { outputDir, writeInfo } = {}) {
 }
 
 // Network / process seams, replaceable in tests.
-export const hooks = { download, fetchPage, downloadPost: downloadLinkedInItems }
+// Post metadata without downloading (yt-dlp --dump-json). null when it cannot be read.
+function fetchInfo(url) {
+  return new Promise((resolve) => {
+    const proc = spawn('python3', buildInfoArgs(url))
+    let out = ''
+    proc.stdout.on('data', (d) => { out += d })
+    proc.on('error', () => resolve(null))
+    proc.on('close', (code) => { try { resolve(code === 0 ? JSON.parse(out) : null) } catch { resolve(null) } })
+  })
+}
+
+export const hooks = { download, fetchPage, fetchInfo, downloadPost: downloadLinkedInItems }
+
+// A file name stem of at most `max` BYTES (UTF-8): never cuts a character in half, strips "/", "\\", control
+// characters and leading dots, collapses whitespace.
+export function safeFilenameStem(s, max = 120) {
+  const clean = String(s ?? '').replace(/[\x00-\x1f\x7f\u2028\u2029/\\]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '')
+  let out = '', bytes = 0
+  for (const ch of clean) { const b = Buffer.byteLength(ch); if (bytes + b > max) break; out += ch; bytes += b }
+  return out.trim().replace(/[. ]+$/, '')
+}
+
+// "[<id>] <title>" within 120 bytes (the id prefix is kept: the notes import finds the file by it), plus the extension.
+export function libraryFilename(id, title, ext) {
+  const prefix = id ? `[${safeFilenameStem(id, 60)}]` : ''
+  const room = 120 - Buffer.byteLength(prefix) - 1
+  const t = room > 0 ? safeFilenameStem(title, room) : ''
+  return `${[prefix, t].filter(Boolean).join(' ') || 'video'}${ext}`
+}
+
+// uploader / description / source_post_id from a yt-dlp info dict (LinkedIn gaps filled from the post page).
+const str = (v) => (typeof v === 'string' ? v.trim() : '')
+async function metaFromInfo(info) {
+  if (!info) return {}
+  let i = info
+  try { i = await enrichLinkedIn(info) } catch {}
+  const out = {}
+  const uploader = str(i.uploader) || str(i.channel) || str(i.creator)
+  if (uploader) out.uploader = uploader.slice(0, 200)
+  if (str(i.description)) out.description = str(i.description).slice(0, 20000)
+  if (i.id != null && String(i.id).trim()) out.source_post_id = String(i.id).trim().slice(0, 200)
+  return out
+}
 
 export const ON_DUPLICATE = ['skip', 'enrich', 'import_anyway']
 const MAX_FIELD = { uploader: 200, description: 20000, source_post_id: 200 }
@@ -246,16 +288,12 @@ async function uniqueDest(dir, name) {
   throw new Error('Could not find a free file name')
 }
 
-async function removeNewMetaFiles(before) {
-  try { for (const n of await fs.readdir(importMetaDir())) if (n.endsWith('.info.json') && !before.has(n)) await fs.rm(path.join(importMetaDir(), n), { force: true }) } catch {}
-}
-
 async function processUrlItem(job, it, { db, by, agent }) {
   const { dry_run: dryRun, on_duplicate: onDup, min_similarity: minSim } = job
   const meta = it.meta || {}
   const url = it.input
 
-  const handleDuplicate = (existing, basis, similarity) => {
+  const handleDuplicate = (existing, basis, similarity, details = meta) => {
     it.status = 'duplicate'
     it.file_id = existing.id
     it.duplicate_of = existing.id
@@ -264,7 +302,7 @@ async function processUrlItem(job, it, { db, by, agent }) {
     it.would = onDup === 'enrich' ? 'enrich' : 'skip'
     it.note = basis === 'content' ? `Same content as file ${existing.id} (similarity ${similarity})` : `Already in the library as file ${existing.id} (same ${basis.replace('_', ' ')})`
     if (onDup === 'enrich') {
-      const r = enrichExisting(db, existing.id, url, meta, { agent, dryRun })
+      const r = enrichExisting(db, existing.id, url, details, { agent, dryRun })
       it.enrich_fields = r.fields
       if (r.activity_id) it.activity_id = r.activity_id
       if (r.error) it.note += `; could not enrich: ${r.error}`
@@ -287,7 +325,12 @@ async function processUrlItem(job, it, { db, by, agent }) {
 
   if (onDup !== 'import_anyway' && it.status === 'pending') {
     const exact = findExisting(db, url, m.source_post_id)
-    if (exact) return handleDuplicate(exact, exact.basis, 1)
+    if (exact) {
+      // enrich with nothing explicit to enrich from: read the post's metadata (no download)
+      let details = m
+      if (onDup === 'enrich' && (!m.uploader || !m.description || !m.source_post_id)) details = { ...(await metaFromInfo(await hooks.fetchInfo(url).catch(() => null))), ...m }
+      return handleDuplicate(exact, exact.basis, 1, details)
+    }
   }
 
   if (multiN) {
@@ -318,30 +361,40 @@ async function processUrlItem(job, it, { db, by, agent }) {
 
   // Download to scratch space, fingerprint, compare with the library, then either drop it or move it in.
   it.status = 'downloading'
-  const metaBefore = new Set(await fs.readdir(importMetaDir()).catch(() => []))
   const dir = await tmpDir()
   const cleanup = () => fs.rm(dir, { recursive: true, force: true })
   try {
-    const res = await hooks.download(url, { outputDir: dir, writeInfo: !dryRun })
-    if (!res.ok) { it.status = 'failed'; it.error = res.error; await removeNewMetaFiles(metaBefore); return }
+    const res = await hooks.download(url, { outputDir: dir, writeInfo: true })
+    if (!res.ok) { it.status = 'failed'; it.error = res.error; return }
+    // metadata yt-dlp saved next to the download; explicit values from the caller win over it
+    let infoFile = null, info = null
+    try { infoFile = (await fs.readdir(dir)).find((n) => n.endsWith('.info.json')); if (infoFile) info = JSON.parse(await fs.readFile(path.join(dir, infoFile), 'utf8')) } catch { info = null }
+    const mm = { ...(await metaFromInfo(info)), ...m }
     let fp = null
     try { fp = await fingerprintFile(res.filepath, { fileType: 'video' }) } catch (err) { it.fingerprint_error = err.message }
     if (fp) { it.duration = fp.duration; it.file_size = fp.size }
 
     if (onDup !== 'import_anyway' && fp) {
       const { matches } = await findMatches(db, fp, { minSimilarity: minSim, limit: 1 })
-      if (matches[0]) { await removeNewMetaFiles(metaBefore); return handleDuplicate({ id: matches[0].file_id }, 'content', matches[0].similarity) }
+      if (matches[0]) return handleDuplicate({ id: matches[0].file_id }, 'content', matches[0].similarity, mm)
     }
 
-    const name = path.basename(res.filepath)
+    // Final name from the title (byte-safe, at most ~120 bytes), not from the download's short name
+    const ext = path.extname(res.filepath)
+    const stem = path.basename(res.filepath, ext)
+    const name = info ? libraryFilename(info.id ?? stem, info.title, ext) : libraryFilename('', stem, ext)
+    it.final_filename = name
     const dest = path.join(config.mediaDir, name)
     const pathRow = db.prepare('SELECT id FROM files WHERE filepath = ? AND deleted_at IS NULL').get(dest)
-    if (pathRow && onDup !== 'import_anyway') { await removeNewMetaFiles(metaBefore); return handleDuplicate(pathRow, 'path', 1) }
+    if (pathRow && onDup !== 'import_anyway') return handleDuplicate(pathRow, 'path', 1, mm)
 
+    it.details = { uploader: mm.uploader ?? null, description: mm.description ? mm.description.slice(0, 200) : null, source_post_id: mm.source_post_id ?? null, source_url: url }
     if (dryRun) { it.status = 'would_import'; it.would = 'import'; return }
 
     const finalDest = await uniqueDest(config.mediaDir, name)
+    if (infoFile) await fs.copyFile(path.join(dir, infoFile), path.join(importMetaDir(), infoFile)).catch(() => {})
     await fs.rename(res.filepath, finalDest)
+    it.final_filename = path.basename(finalDest)
     claimUpload(finalDest, { source: 'import', by, detail: { url } })
     await runScanAndWait()
     try { await applyImportMeta(db, importMetaDir()) } catch {}
@@ -350,7 +403,7 @@ async function processUrlItem(job, it, { db, by, agent }) {
     it.file_id = row.id
     db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name), description = COALESCE(?, description),
       source_post_id = COALESCE(?, source_post_id), fingerprint = COALESCE(?, fingerprint) WHERE id = ?`)
-      .run(url, m.uploader ?? null, m.description ?? null, m.source_post_id ?? null, fp?.fingerprint ?? null, row.id)
+      .run(url, mm.uploader ?? null, mm.description ?? null, mm.source_post_id ?? null, fp?.fingerprint ?? null, row.id)
     it.status = 'imported'
   } finally { await cleanup() }
 }
