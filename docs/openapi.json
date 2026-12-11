@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MotionBase Agent API",
-    "version": "0.9.1",
+    "version": "0.11.0",
     "description": "Token-authenticated API for AI agents to triage, tag and organise a MotionBase library. All writes are logged and can be reverted from the UI."
   },
   "servers": [
@@ -82,6 +82,7 @@
                 "needs_review",
                 "agent_reviewed",
                 "reviewed",
+                "flagged",
                 "all"
               ],
               "default": "all"
@@ -138,7 +139,49 @@
             "schema": {
               "type": "string"
             },
-            "description": "User id of the uploader, or \"none\" for unknown."
+            "description": "User id of the account that added it, \"none\" when nobody is known, or text matching the uploader name (original author or account name, contains, case-insensitive)."
+          },
+          {
+            "name": "has_source",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "true: has a source_url or source_post_id; false: has neither."
+          },
+          {
+            "name": "source_post_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "duration_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds."
+          },
+          {
+            "name": "duration_max",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            },
+            "description": "Seconds."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 50
+            },
+            "description": "Alias of limit."
           },
           {
             "name": "limit",
@@ -146,9 +189,36 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 200,
+              "maximum": 1000,
               "default": 50
             }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated file fields to return (id is always included). With compact=1 or export=csv: the columns."
+          },
+          {
+            "name": "compact",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "One line per file: {format, columns, lines[], total, next_cursor}."
+          },
+          {
+            "name": "export",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv"
+              ]
+            },
+            "description": "Return text/csv for the page (headers X-Total-Count, X-Next-Cursor; default page 1000)."
           },
           {
             "name": "cursor",
@@ -161,7 +231,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Page of files",
+            "description": "Page of files (JSON, compact JSON or CSV)",
             "content": {
               "application/json": {
                 "schema": {
@@ -186,6 +256,914 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid parameter"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/duplicates": {
+      "get": {
+        "summary": "Groups of library videos with the same content (perceptual fingerprint of a few frames + close duration)",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only videos in this folder (id or path, with subfolders)."
+          },
+          {
+            "name": "min_similarity",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1,
+              "default": 0.9
+            }
+          },
+          {
+            "name": "max_compute",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500,
+              "default": 50
+            },
+            "description": "Fingerprints to compute in this call (cached afterwards). Repeat while complete is false."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{groups: [{match, min_similarity, suggested_keeper, files[]}], videos_scanned, pending_fingerprints, complete}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/match": {
+      "post": {
+        "summary": "Nearest library videos to a URL, a file on the server, or a library file, with similarity scores",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string",
+                    "description": "File on the server inside MEDIA_DIR or the import folders."
+                  },
+                  "file_id": {
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 50
+                  },
+                  "min_similarity": {
+                    "type": "number",
+                    "default": 0
+                  },
+                  "duration_window": {
+                    "type": "number",
+                    "default": 0.25,
+                    "description": "Fraction of the duration candidates may differ by."
+                  },
+                  "max_compute": {
+                    "type": "integer",
+                    "default": 50
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{source, matches: [{file_id, similarity, duration_diff, same_size}], likely_duplicate, complete}"
+          },
+          "400": {
+            "description": "Give exactly one of url, path, file_id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/files/delete": {
+      "post": {
+        "summary": "Soft-delete files (Trash). Destructive: needs confirm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "expand_groups": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/files/merge": {
+      "post": {
+        "summary": "Fold duplicates into a keeper (tags, notes, source fields), trash the rest. Destructive: needs confirm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "keep_id": {
+                    "type": "integer"
+                  },
+                  "merge_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/files/{id}/rename": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Rename the file on disk and in the library",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filename": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/files/bulk-update": {
+      "post": {
+        "summary": "Apply changes to every file matching a filter (max 2000; dry_run first; >25 matches need confirm)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filter": {
+                    "type": "object",
+                    "description": "status, folder, subfolders, tags, search, favorites, uploader, has_source, source_post_id, duration_min, duration_max"
+                  },
+                  "changes": {
+                    "type": "object",
+                    "properties": {
+                      "add_tag_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "remove_tag_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "set_tag_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        },
+                        "description": "Replace all non-system tags."
+                      },
+                      "add_tags": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/TagRef"
+                        },
+                        "description": "Add tags by category + name."
+                      },
+                      "remove_tags": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/TagRef"
+                        }
+                      },
+                      "set_category_tags": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        },
+                        "description": "Replace the tags in only the named categories, e.g. {\"Video Type\":[\"Explainer\"]}. An empty array clears the category."
+                      },
+                      "notes": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "notes_mode": {
+                        "type": "string",
+                        "enum": [
+                          "replace",
+                          "append"
+                        ],
+                        "default": "replace"
+                      },
+                      "folder_id": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "null unfiles the file."
+                      },
+                      "folder_path": {
+                        "type": "string",
+                        "description": "e.g. \"Brands/Acme\". Created when create_missing is true."
+                      },
+                      "favorite": {
+                        "type": "boolean"
+                      },
+                      "mark_reviewed": {
+                        "type": "boolean",
+                        "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                      },
+                      "uploader": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                      },
+                      "upload_source": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "user",
+                          "import",
+                          "scan",
+                          null
+                        ]
+                      },
+                      "source_url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "http(s) URL the video came from."
+                      },
+                      "description": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Original caption / description of the source post."
+                      },
+                      "source_post_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Id of the source post (e.g. the LinkedIn activity id)."
+                      },
+                      "flag": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "reason": {
+                            "type": "string"
+                          },
+                          "confidence": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        },
+                        "required": [
+                          "reason"
+                        ],
+                        "description": "Flag for a human to review instead of guessing (not with mark_reviewed). null clears."
+                      }
+                    }
+                  },
+                  "create_missing": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Create categories, tags and folders that do not exist."
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/files/{id}/transcript": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Speech-to-text from a local whisper (cached). available:false when none is installed",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{available, status: ok|no_speech_detected|no_audio, text, segments[], language, model, cached}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/taxonomy/edit": {
+      "post": {
+        "summary": "Rename, update, move, merge, delete, reorder categories and tags (action: rename_category, update_category, rename_tag, update_tag, move_tag, merge_tags, merge_categories, delete_tag, delete_category, reorder_categories, reorder_tags). merge_* and delete_* need confirm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "new_name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "selection": {
+                    "enum": [
+                      "single",
+                      "multi"
+                    ]
+                  },
+                  "to_category": {
+                    "type": "string"
+                  },
+                  "into_category": {
+                    "type": "string"
+                  },
+                  "into_tag": {
+                    "type": "string"
+                  },
+                  "order": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/folders/edit": {
+      "post": {
+        "summary": "Rename, move or delete a folder (action: rename, move, delete). Delete moves contents up one level and needs confirm",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "rename",
+                      "move",
+                      "delete"
+                    ]
+                  },
+                  "folder": {
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  "new_name": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": [
+                      "string",
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "position": {
+                    "type": "integer"
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/style-guide": {
+      "get": {
+        "summary": "The stored taxonomy style guide",
+        "responses": {
+          "200": {
+            "description": "{style_guide}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "put": {
+        "summary": "Set or append to the style guide (logged, undoable)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "replace",
+                      "append"
+                    ]
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Validate and preview; write nothing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result with activity_id"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/queue/next-batch": {
+      "post": {
+        "summary": "Claim the next batch AND get taxonomy, style guide, examples and workflow rules in one call",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer",
+                    "default": 8,
+                    "maximum": 100
+                  },
+                  "status": {
+                    "type": "string",
+                    "default": "pending"
+                  },
+                  "lease_seconds": {
+                    "type": "integer"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "examples": {
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{files, taxonomy, style_guide, examples, remaining, workflow, ...lease}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/activity/{id}/undo": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Undo one of this token's own logged changes",
+        "responses": {
+          "200": {
+            "description": "Reverted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Not your change"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "409": {
+            "description": "Already reverted"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health check: missing files, failed imports, files without thumbnail/duration, unused tags, tool availability, disk space",
+        "responses": {
+          "200": {
+            "description": "{ok, errors, warnings, issues[], tools, disk, counts}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/export": {
+      "post": {
+        "summary": "Export metadata as JSON or CSV (inline up to 4 MB, or save: true to the server export folder)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "format": {
+                    "enum": [
+                      "json",
+                      "csv"
+                    ]
+                  },
+                  "include_trash": {
+                    "type": "boolean"
+                  },
+                  "save": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{saved, format, bytes, content | path}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/import/list": {
+      "post": {
+        "summary": "Import from pasted text or CSV (same options as /import/urls)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "format": {
+                    "enum": [
+                      "auto",
+                      "lines",
+                      "csv"
+                    ]
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "on_duplicate": {
+                    "enum": [
+                      "skip",
+                      "enrich",
+                      "import_anyway"
+                    ]
+                  },
+                  "multi_video": {
+                    "enum": [
+                      "error",
+                      "import_all"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job plus parsed count and warnings"
+          },
+          "400": {
+            "description": "No URLs found / bad CSV"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -314,6 +1292,66 @@
                   "mark_reviewed": {
                     "type": "boolean",
                     "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                  },
+                  "uploader": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                  },
+                  "upload_source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "user",
+                      "import",
+                      "scan",
+                      null
+                    ]
+                  },
+                  "source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "http(s) URL the video came from."
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original caption / description of the source post."
+                  },
+                  "source_post_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Id of the source post (e.g. the LinkedIn activity id)."
+                  },
+                  "flag": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      },
+                      "confidence": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "description": "Flag for a human to review instead of guessing (not with mark_reviewed). null clears."
                   },
                   "create_missing": {
                     "type": "boolean",
@@ -478,6 +1516,21 @@
               "type": "integer",
               "default": 3
             }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            },
+            "description": "Only this time range (seconds)."
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
           }
         ],
         "responses": {
@@ -634,6 +1687,66 @@
                         "mark_reviewed": {
                           "type": "boolean",
                           "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                        },
+                        "uploader": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                        },
+                        "upload_source": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "user",
+                            "import",
+                            "scan",
+                            null
+                          ]
+                        },
+                        "source_url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "http(s) URL the video came from."
+                        },
+                        "description": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Original caption / description of the source post."
+                        },
+                        "source_post_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "Id of the source post (e.g. the LinkedIn activity id)."
+                        },
+                        "flag": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "reason": {
+                              "type": "string"
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "description": "Flag for a human to review instead of guessing (not with mark_reviewed). null clears."
                         }
                       }
                     }
@@ -772,6 +1885,66 @@
                   "mark_reviewed": {
                     "type": "boolean",
                     "description": "Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation."
+                  },
+                  "uploader": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original author (e.g. the LinkedIn poster). null or \"\" clears."
+                  },
+                  "upload_source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "user",
+                      "import",
+                      "scan",
+                      null
+                    ]
+                  },
+                  "source_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "http(s) URL the video came from."
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Original caption / description of the source post."
+                  },
+                  "source_post_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Id of the source post (e.g. the LinkedIn activity id)."
+                  },
+                  "flag": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      },
+                      "confidence": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "reason"
+                    ],
+                    "description": "Flag for a human to review instead of guessing (not with mark_reviewed). null clears."
                   },
                   "create_missing": {
                     "type": "boolean",
@@ -934,16 +2107,13 @@
     },
     "/import/urls": {
       "post": {
-        "summary": "Queue URLs for download (yt-dlp) as a background job; duplicates by source URL are skipped",
+        "summary": "Queue URLs for download (yt-dlp) as a background job. Duplicates (same source URL / post id, or same content after download) are skipped, enriched or imported anyway per on_duplicate; dry_run reports without importing",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "urls"
-                ],
                 "properties": {
                   "urls": {
                     "type": "array",
@@ -951,6 +2121,49 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "items": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "uploader": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "source_post_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "description": "Per-item alternative to urls (both may be given, 500 in total)."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Download to scratch space and report duplicate_of / similarity per item; import nothing."
+                  },
+                  "on_duplicate": {
+                    "type": "string",
+                    "enum": [
+                      "skip",
+                      "enrich",
+                      "import_anyway"
+                    ],
+                    "default": "skip"
+                  },
+                  "min_similarity": {
+                    "type": "number",
+                    "default": 0.9
                   }
                 }
               }
@@ -1030,7 +2243,7 @@
     },
     "/import/jobs/{id}": {
       "get": {
-        "summary": "Import job with per-item status (pending, downloading, copying, imported, duplicate, in_place, failed)",
+        "summary": "Import job with per-item status (pending, downloading, copying, imported (multi-video posts with multi_video: import_all list file_ids and group_id), duplicate, would_import (dry runs), in_place, failed). Duplicates carry duplicate_of, duplicate_basis (source_url, source_post_id, content, path), similarity; failures may carry error_code (multi_video_post, not_a_video)",
         "parameters": [
           {
             "name": "id",
@@ -1369,12 +2582,57 @@
           "is_favorite": {
             "type": "boolean"
           },
+          "flag": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "confidence": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "at": {
+                "type": "string"
+              }
+            }
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_post_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "uploader": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Display name of the user who added the file; null when unknown."
+            "description": "Original author when one was set, else the display name of the account that added the file; null when unknown."
+          },
+          "uploader_account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name of the account that added the file."
           },
           "upload_source": {
             "type": [
@@ -1519,6 +2777,33 @@
             }
           }
         }
+      },
+      "OpResult": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "needs_confirm": {
+            "type": "boolean"
+          },
+          "activity_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
       },
       "BatchResult": {
         "type": "object",

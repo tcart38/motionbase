@@ -7,10 +7,12 @@ import * as m004 from './migrations/004-accounts.js'
 import * as m005 from './migrations/005-signups.js'
 import * as m006 from './migrations/006-media-groups.js'
 import * as m007 from './migrations/007-source-url.js'
+import * as m008 from './migrations/008-source-metadata.js'
+import * as m009 from './migrations/009-agent-control.js'
 
 // Ordered, additive-only migrations. Each runs in its own transaction and bumps
 // PRAGMA user_version. Never edit a released migration; append a new one.
-export const migrations = [m001, m002, m003, m004, m005, m006, m007]
+export const migrations = [m001, m002, m003, m004, m005, m006, m007, m008, m009]
 
 export function runMigrations(db, { dbPath, backup = true } = {}) {
   const hadSchema = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'").get()

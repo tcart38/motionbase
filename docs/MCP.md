@@ -1,6 +1,6 @@
 # MotionBase MCP server
 
-MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md) and has the same limits: it cannot delete or rename anything.
+MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md). An agent can run a library end to end: look at and listen to clips, categorize in batches, import, de-duplicate, rename, merge, delete (always the soft kind) and restructure the taxonomy and folders. Every write is logged and undoable, and destructive tools only apply with `confirm: true`.
 
 ## Tools
 
@@ -8,16 +8,30 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 |---|---|
 | `motionbase_status` | Counts of pending / needs-review / reviewed videos |
 | `motionbase_taxonomy` | Categories (with descriptions, single/multi), tags, folders. Read first |
-| `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos |
+| `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos. `list_files` takes `fields`, `compact` (one line per video), `export: "csv"`, `page_size` up to 1000 and filters `has_source`, `uploader`, `source_post_id`, `duration_min`, `duration_max` |
 | `motionbase_view_contact_sheet` | One image of evenly spaced frames + timestamps |
 | `motionbase_view_frame` | One full frame, for a closer look |
 | `motionbase_claim_files`, `motionbase_release_files` | Lease batches so parallel agents don't overlap |
-| `motionbase_import_urls` | Queue up to 500 URLs (yt-dlp) as a background job; already-imported URLs are skipped |
+| `motionbase_import_urls` | Queue up to 500 URLs (yt-dlp) as a background job, optionally per item with `uploader`, `description`, `source_post_id`. `dry_run` reports `duplicate_of` per item (source URL / post id, or content match); `on_duplicate`: `skip`, `enrich`, `import_anyway` |
+| `motionbase_find_duplicates` | Group videos already in the library that are the same content (perceptual hash of a few frames + duration) with a suggested keeper |
+| `motionbase_match_candidates` | Given a `url`, a server `path` or a `file_id`, return the nearest library videos with similarity scores |
 | `motionbase_import_folder` | Import a folder on the server (copy/link into the library, or just index if already inside it) |
 | `motionbase_import_job` | Per-item status and errors of an import job (poll until `done`) |
-| `motionbase_update_files` | Tag / note / file / mark reviewed, up to 500 at once, all-or-nothing, `dry_run` |
+| `motionbase_update_files` | Tag / note / file / mark reviewed and set `uploader`, `upload_source`, `source_url`, `description`, `source_post_id`; up to 500 at once, all-or-nothing, `dry_run` |
 | `motionbase_create` | Create a category, tag or folder (idempotent) |
-| `motionbase_recent_activity` | What agents changed (revert in MotionBase) |
+| `motionbase_recent_activity`, `motionbase_undo` | What agents changed; undo one of your own changes by `activity_id` |
+| `motionbase_next_batch` | Claim the next batch **and** get taxonomy, style guide, examples and workflow rules in one call (`images: true` adds a contact sheet per file) |
+| `motionbase_style_guide` | Read or write the library's naming rules, stored in MotionBase |
+| `motionbase_view_contact_sheet` with `start` / `end` | Zoom into a time range of a clip |
+| `motionbase_get_transcript` | Speech-to-text of a clip from a local whisper (optional, cached) |
+| `motionbase_delete_files` | Soft delete (Trash), needs `confirm: true` |
+| `motionbase_rename_file` | Rename on disk and in the library |
+| `motionbase_merge_files` | Fold duplicates into a keeper (tags, notes, source fields), needs `confirm: true` |
+| `motionbase_edit_taxonomy` | Rename / update / move / merge / delete / reorder categories and tags |
+| `motionbase_edit_folder` | Rename, move, delete folders |
+| `motionbase_bulk_update` | Apply changes to everything matching a filter, `dry_run` count first |
+| `motionbase_import_list` | Import from pasted text or a CSV |
+| `motionbase_health`, `motionbase_export` | Health check; metadata backup (JSON/CSV) |
 
 ## Two ways to connect
 
@@ -90,3 +104,56 @@ Claude can add videos two ways:
 - **From a folder on the server:** the server can only read its own filesystem, so mount your videos into the container (read-only is fine) at **`/import`** (or at any path listed in `IMPORT_ALLOWED_DIRS`, comma separated), then ask Claude to call `motionbase_import_folder` with e.g. `/import/MyClips`. Files are copied into `MEDIA_DIR/imports/<folder>/` (`mode: "link"` hard-links instead when on the same filesystem). Alternatively mount the folder directly as `MEDIA_DIR` and use `motionbase_import_folder` on it (or just wait for the scan).
 
 Folders outside `MEDIA_DIR` and the import locations are refused. Imported files show up as `pending`, ready to tag. Jobs are kept in memory; after a restart, re-submit (imports skip what is already there).
+
+### Import, de-duplicate and enrich (LinkedIn and similar)
+
+A safe loop for bringing a list of posts in without creating duplicates:
+
+1. `motionbase_import_urls` with `items: [{url, uploader, description, source_post_id}]` and `dry_run: true`. Poll `motionbase_import_job`: each item says `would_import`, or `duplicate` with `duplicate_of` (file id), `duplicate_basis` and `similarity`, or `failed` (for example `error_code: "multi_video_post"`).
+2. Run it again without `dry_run`. `on_duplicate: "enrich"` fills the existing video's empty source fields instead of skipping (reported with `activity_id`, undoable); `import_anyway` imports a second copy.
+3. `motionbase_find_duplicates` settles copies that are already in the library (repeat while `complete` is false: fingerprints are computed on demand, 50 per call by default). `motionbase_match_candidates` compares one URL or file with the library.
+
+Similarity is a perceptual hash of 5 frames: `0.97+` is the same footage (re-encoded, resized), `0.9+` is the default duplicate threshold, trimmed or cropped cuts score lower, so check `duration_diff` and look at both videos before deleting anything. Fingerprinting needs ffmpeg. Dry runs and `match_candidates` with a URL download the video to `MEDIA_DIR/.import-tmp` and delete it again.
+
+## Letting an agent run the library
+
+### Safety model
+
+- **Preview first.** Every write takes `dry_run: true`. Destructive ones (`delete_files`, `merge_files`, merge/delete actions of `edit_taxonomy`, `edit_folder` delete, and `bulk_update` over 25 files) do nothing without `confirm: true`: the call returns the same preview with `needs_confirm: true`. Agents cannot purge: deleting only moves files to the Trash and nothing is removed from disk.
+- **Logged and undoable.** Every applied write returns an `activity_id` and appears in `motionbase_recent_activity`. `motionbase_undo` reverses it (soft deletes, merges, renames on disk, taxonomy and folder edits, style guide, tags, notes, flags). A token can only undo its own changes; the user can revert any entry in the web UI. Reads are not logged.
+- **System categories** (Aspect Ratio) cannot be changed by agents.
+
+### The categorize loop
+
+1. `motionbase_style_guide` once, to set the conventions with the user (naming, when to create a tag).
+2. `motionbase_next_batch` with `images: true`: files, taxonomy, style guide, a few reviewed examples and the rules, in one call.
+3. Look closer when needed: `motionbase_view_contact_sheet` with `start`/`end`; `motionbase_get_transcript` for talking clips.
+4. `motionbase_update_files` with `dry_run: true`, then for real. **When unsure, do not guess**: set `flag: {reason, confidence}` instead of `mark_reviewed`. Flagged files appear in the web UI's Inbox as waiting for a human (History shows the reason), in `status: "flagged"` lists and in `motionbase_health`. A person marking the file reviewed clears the flag.
+5. Repeat `motionbase_next_batch`.
+
+### Clean-up
+
+- Duplicates: `motionbase_find_duplicates` -> check -> `motionbase_merge_files` (keeper chosen for you via `suggested_keeper`).
+- Taxonomy drift: `motionbase_taxonomy` -> `motionbase_edit_taxonomy` (merge `Comedie` into `Comedy`, move a tag to another category, reorder).
+- Mass changes: `motionbase_bulk_update` with a filter, e.g. everything with `has_source: false` and `duration_max: 30`.
+- `motionbase_health` lists files missing from disk, failed imports, files without thumbnails, unused tags and empty folders; `motionbase_export` saves a metadata backup.
+
+### Intake
+
+`motionbase_import_list` takes pasted text (every http(s) URL found) or a CSV with a header (`url` or `link`, optional `uploader`/`author`, `description`/`caption`, `post_id`). Posts with several videos fail per item with `error_code: "multi_video_post"` by default; with `multi_video: "import_all"` every clip is imported and grouped as one entry (the same as the web UI).
+
+### Speech-to-text
+
+`motionbase_get_transcript` runs whisper **locally on the server**, so nothing leaves it. The Docker image bundles [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (CPU only) and the `base-q5_1` model (multilingual, about 60 MB), preconfigured through `WHISPER_CPP_BIN` and `WHISPER_MODEL`. Nothing to install. Transcripts are cached per file, so each clip is transcribed once.
+
+Choosing the model (a build argument; any `ggml-<name>.bin` from the whisper.cpp model repository):
+
+```bash
+docker build --build-arg WHISPER_MODEL=small-q5_1 -t motionbase .   # more accurate, about 190 MB, slower
+docker build --build-arg WHISPER_MODEL=tiny.en -t motionbase .       # fastest, English only, about 75 MB
+docker build --build-arg WHISPER_MODEL=none -t motionbase .          # leave transcription out
+```
+
+Or keep the default image and mount your own model: `-v ./ggml-small.bin:/opt/whisper/model.bin:ro`, or point `WHISPER_MODEL` at another path.
+
+Other backends for non-Docker installs (auto-detected when `WHISPER_CPP_BIN` is not set): `pip install faster-whisper` or `pip install openai-whisper`, with `WHISPER_MODEL` set to a model name such as `base` or `small`. (faster-whisper is not used in the Alpine-based image because its dependency ctranslate2 has no musl build.) `TRANSCRIBE_BACKEND` (`whisper.cpp`, `faster-whisper`, `whisper`) forces one, `TRANSCRIBE_MAX_SECONDS` (default 1800) caps the audio that is transcribed. Without a backend the tool answers `available: false` with these instructions, and clips with no audio stream are reported as `no_audio`.

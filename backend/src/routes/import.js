@@ -18,15 +18,15 @@ const ANSI_RE = /\x1b\[[0-9;]*m/g
 // Arguments for `python3 ...`. Passes the uploaded cookies file (Settings > General) when present.
 export function importMetaDir() { return path.join(config.dataDir, 'import-meta') }
 
-export function buildYtdlpArgs(url) {
-  const outputTemplate = `${config.mediaDir}/[%(id)s] %(title)s.%(ext)s`
+// outputDir: where the video is written (default: the media folder). writeInfo: also save the post metadata.
+export function buildYtdlpArgs(url, { outputDir = config.mediaDir, writeInfo = true } = {}) {
+  const outputTemplate = `${outputDir}/[%(id)s] %(title)s.%(ext)s`
   const cookies = getCookiesPath()
   return [
     '-m', 'yt_dlp',
     '--output', outputTemplate,
     // Save post metadata (author, caption, date...) into DATA_DIR (not the media folder), then folded into Notes.
-    '--write-info-json',
-    '--output', `infojson:${importMetaDir()}/%(id)s`,
+    ...(writeInfo ? ['--write-info-json', '--output', `infojson:${importMetaDir()}/%(id)s`] : []),
     '--trim-filenames', '150',
     '--format', 'bestvideo+bestaudio/best',
     '--merge-output-format', 'mp4',

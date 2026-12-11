@@ -18,6 +18,9 @@ before(async () => {
       seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body })
       if (req.headers.authorization !== 'Bearer mb_test') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":"bad token"}') }
       if (req.url.startsWith('/api/agent/v1/files/7/contact-sheet.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg', 'x-frame-times': '1.0,2.0' }); return res.end(JPEG) }
+      if (req.url.startsWith('/api/agent/v1/files?') && req.url.includes('export=csv')) { res.writeHead(200, { 'content-type': 'text/csv', 'x-total-count': '2', 'x-next-cursor': '42' }); return res.end('id,filename\r\n1,a.mp4\r\n') }
+      if (req.url === '/api/agent/v1/queue/next-batch') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ claimed: 1, files: [{ id: 7, filename: 'a.mp4' }], taxonomy: { categories: [] }, style_guide: 'Title Case' })) }
+      if (req.url === '/api/agent/v1/export') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ saved: false, format: 'csv', bytes: 5, content: 'a,b\r\n' })) }
       if (req.url === '/api/agent/v1/files/bulk') { res.writeHead(422, { 'content-type': 'application/json' }); return res.end('{"error":"validation failed","errors":[{"index":0,"errors":["unknown tag"]}]}') }
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"pending":3}')
     })
@@ -36,7 +39,7 @@ after(async () => { await client?.close(); api?.close() })
 test('lists the tools', async () => {
   const { tools } = await client.listTools()
   const names = tools.map((t) => t.name)
-  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job']) assert.ok(names.includes(n), n)
+  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job', 'motionbase_find_duplicates', 'motionbase_match_candidates', 'motionbase_delete_files', 'motionbase_rename_file', 'motionbase_merge_files', 'motionbase_edit_taxonomy', 'motionbase_edit_folder', 'motionbase_bulk_update', 'motionbase_undo', 'motionbase_next_batch', 'motionbase_style_guide', 'motionbase_get_transcript', 'motionbase_import_list', 'motionbase_health', 'motionbase_export']) assert.ok(names.includes(n), n)
 })
 
 test('status calls the API with the bearer token', async () => {
@@ -57,4 +60,93 @@ test('API validation errors are returned to the model, not thrown', async () => 
   const r = await client.callTool({ name: 'motionbase_update_files', arguments: { updates: [{ file_id: 1, add_tags: [{ category: 'X', name: 'Y' }] }], dry_run: true } })
   assert.equal(r.isError, true)
   assert.match(r.content[0].text, /422.*validation failed[\s\S]*unknown tag/)
+})
+
+test('list_files passes the new filters and returns CSV with the cursor', async () => {
+  const r = await client.callTool({ name: 'motionbase_list_files', arguments: { export: 'csv', has_source: false, uploader: 'Ada', duration_min: 5, page_size: 1000, fields: 'id,filename' } })
+  assert.equal(r.content[0].text, 'id,filename\r\n1,a.mp4\r\n')
+  assert.match(r.content[1].text, /total=2 next_cursor=42/)
+  const url = new URL('http://x' + seen.at(-1).url)
+  assert.equal(url.searchParams.get('has_source'), 'false')
+  assert.equal(url.searchParams.get('uploader'), 'Ada')
+  assert.equal(url.searchParams.get('duration_min'), '5')
+  assert.equal(url.searchParams.get('page_size'), '1000')
+  assert.equal(url.searchParams.get('export'), 'csv')
+
+  await client.callTool({ name: 'motionbase_list_files', arguments: { compact: true } })
+  assert.equal(new URL('http://x' + seen.at(-1).url).searchParams.get('compact'), '1')
+})
+
+test('import_urls forwards per-item details, dry_run and on_duplicate', async () => {
+  await client.callTool({ name: 'motionbase_import_urls', arguments: { items: [{ url: 'https://x.test/1', uploader: 'Ada', source_post_id: '9' }], dry_run: true, on_duplicate: 'enrich' } })
+  const last = seen.at(-1)
+  assert.equal(last.method, 'POST')
+  assert.equal(last.url, '/api/agent/v1/import/urls')
+  assert.deepEqual(JSON.parse(last.body), { items: [{ url: 'https://x.test/1', uploader: 'Ada', source_post_id: '9' }], dry_run: true, on_duplicate: 'enrich' })
+  const bad = await client.callTool({ name: 'motionbase_import_urls', arguments: { on_duplicate: 'merge', urls: ['http://x'] } })
+  assert.equal(bad.isError, true)
+})
+
+test('update_files accepts the source fields; find_duplicates and match_candidates call the API', async () => {
+  await client.callTool({ name: 'motionbase_update_files', arguments: { updates: [{ file_id: 3, uploader: 'Ada', source_url: 'https://x.test/p', description: null, source_post_id: '7', upload_source: 'import' }], dry_run: true } })
+  assert.deepEqual(JSON.parse(seen.at(-1).body).updates[0], { file_id: 3, uploader: 'Ada', source_url: 'https://x.test/p', description: null, source_post_id: '7', upload_source: 'import' })
+
+  await client.callTool({ name: 'motionbase_find_duplicates', arguments: { min_similarity: 0.95, max_compute: 10 } })
+  assert.match(seen.at(-1).url, /^\/api\/agent\/v1\/duplicates\?/)
+  assert.equal(new URL('http://x' + seen.at(-1).url).searchParams.get('min_similarity'), '0.95')
+
+  await client.callTool({ name: 'motionbase_match_candidates', arguments: { url: 'https://x.test/v', limit: 3 } })
+  assert.equal(seen.at(-1).url, '/api/agent/v1/match')
+  assert.deepEqual(JSON.parse(seen.at(-1).body), { url: 'https://x.test/v', limit: 3 })
+})
+
+const last = () => seen.at(-1)
+const body = () => JSON.parse(last().body)
+
+test('control tools post to the right endpoints with confirm/dry_run', async () => {
+  await client.callTool({ name: 'motionbase_delete_files', arguments: { file_ids: [1, 2], confirm: true } })
+  assert.equal(last().url, '/api/agent/v1/files/delete'); assert.deepEqual(body(), { file_ids: [1, 2], confirm: true })
+  await client.callTool({ name: 'motionbase_rename_file', arguments: { id: 5, filename: 'x.mp4', dry_run: true } })
+  assert.equal(last().url, '/api/agent/v1/files/5/rename'); assert.deepEqual(body(), { filename: 'x.mp4', dry_run: true })
+  await client.callTool({ name: 'motionbase_merge_files', arguments: { keep_id: 1, merge_ids: [2, 3] } })
+  assert.equal(last().url, '/api/agent/v1/files/merge')
+  await client.callTool({ name: 'motionbase_edit_taxonomy', arguments: { action: 'merge_tags', category: 'Genre', tag: 'Comedie', into_tag: 'Comedy', confirm: true } })
+  assert.equal(last().url, '/api/agent/v1/taxonomy/edit'); assert.equal(body().action, 'merge_tags')
+  await client.callTool({ name: 'motionbase_edit_folder', arguments: { action: 'move', folder: 'A/B', to: null } })
+  assert.deepEqual(body(), { action: 'move', folder: 'A/B', to: null })
+  await client.callTool({ name: 'motionbase_bulk_update', arguments: { filter: { has_source: false, duration_max: 30 }, changes: { add_tags: [{ category: 'X', name: 'Y' }], flag: { reason: 'unsure', confidence: 0.3 } }, dry_run: true } })
+  assert.equal(last().url, '/api/agent/v1/files/bulk-update'); assert.equal(body().changes.flag.reason, 'unsure'); assert.equal(body().filter.has_source, false)
+  await client.callTool({ name: 'motionbase_undo', arguments: { activity_id: 12 } })
+  assert.equal(last().url, '/api/agent/v1/activity/12/undo')
+  const bad = await client.callTool({ name: 'motionbase_edit_taxonomy', arguments: { action: 'explode' } })
+  assert.equal(bad.isError, true)
+})
+
+test('style guide reads with GET and writes with PUT', async () => {
+  await client.callTool({ name: 'motionbase_style_guide', arguments: {} })
+  assert.equal(last().method, 'GET'); assert.equal(last().url, '/api/agent/v1/style-guide')
+  await client.callTool({ name: 'motionbase_style_guide', arguments: { text: 'Title Case', mode: 'append' } })
+  assert.equal(last().method, 'PUT'); assert.deepEqual(body(), { text: 'Title Case', mode: 'append' })
+})
+
+test('next_batch can attach a contact sheet image per file', async () => {
+  let r = await client.callTool({ name: 'motionbase_next_batch', arguments: { limit: 1 } })
+  assert.equal(r.content.length, 1); assert.match(r.content[0].text, /Title Case/)
+  r = await client.callTool({ name: 'motionbase_next_batch', arguments: { limit: 1, images: true } })
+  assert.equal(r.content.length, 3)
+  assert.equal(r.content[2].type, 'image'); assert.match(r.content[1].text, /File 7 \(a.mp4\)/)
+})
+
+test('intake, transcript, range sheet, health and export', async () => {
+  await client.callTool({ name: 'motionbase_import_list', arguments: { text: 'https://x.test/1', dry_run: true, multi_video: 'import_all' } })
+  assert.equal(last().url, '/api/agent/v1/import/list'); assert.equal(body().multi_video, 'import_all')
+  await client.callTool({ name: 'motionbase_get_transcript', arguments: { id: 3, start: 1, end: 2 } })
+  assert.match(last().url, /^\/api\/agent\/v1\/files\/3\/transcript\?/)
+  await client.callTool({ name: 'motionbase_view_contact_sheet', arguments: { id: 7, start: 12, end: 20, count: 6 } })
+  const u = new URL('http://x' + last().url)
+  assert.equal(u.searchParams.get('start'), '12'); assert.equal(u.searchParams.get('end'), '20'); assert.equal(u.searchParams.get('count'), '6')
+  await client.callTool({ name: 'motionbase_health', arguments: {} })
+  assert.equal(last().url, '/api/agent/v1/health')
+  const r = await client.callTool({ name: 'motionbase_export', arguments: { format: 'csv' } })
+  assert.equal(r.content[0].text, 'a,b\r\n')
 })

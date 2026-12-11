@@ -28,7 +28,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
 ```json
 {
   "exported_at": "2026-11-23T10:00:00.000Z",
-  "motionbase_version": "0.9.1",
+  "motionbase_version": "0.11.0",
   "include_trash": false, "include_history": false,
   "categories": [{ "name": "Brand", "description": null, "selection": "single", "is_system": false,
                    "tags": [{ "name": "Acme", "description": null }] }],

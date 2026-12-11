@@ -25,11 +25,23 @@ export function buildOpenApi(version) {
     folder_path: { type: 'string', description: 'e.g. "Brands/Acme". Created when create_missing is true.' },
     favorite: { type: 'boolean' },
     mark_reviewed: { type: 'boolean', description: 'Stamp agent_reviewed_at; also marks reviewed unless the user requires confirmation.' },
+    uploader: { type: ['string', 'null'], description: 'Original author (e.g. the LinkedIn poster). null or "" clears.' },
+    upload_source: { type: ['string', 'null'], enum: ['user', 'import', 'scan', null] },
+    source_url: { type: ['string', 'null'], description: 'http(s) URL the video came from.' },
+    description: { type: ['string', 'null'], description: 'Original caption / description of the source post.' },
+    source_post_id: { type: ['string', 'null'], description: 'Id of the source post (e.g. the LinkedIn activity id).' },
+    flag: { type: ['object', 'null'], properties: { reason: { type: 'string' }, confidence: { type: 'number', minimum: 0, maximum: 1 } }, required: ['reason'], description: 'Flag for a human to review instead of guessing (not with mark_reviewed). null clears.' },
   }
   const flags = {
     create_missing: { type: 'boolean', default: false, description: 'Create categories, tags and folders that do not exist.' },
     dry_run: { type: 'boolean', default: false, description: 'Validate and preview; write nothing.' },
   }
+
+  const safety = {
+    confirm: { type: 'boolean', default: false, description: 'Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview.' },
+    dry_run: flags.dry_run,
+  }
+  const op = (summary, properties) => ({ post: { summary, requestBody: { required: true, ...json({ type: 'object', properties: { ...properties, ...safety } }) }, responses: { 200: { description: 'Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.', ...json(ref('OpResult')) }, ...errs } } })
 
   return {
     openapi: '3.1.0',
@@ -48,18 +60,56 @@ export function buildOpenApi(version) {
         get: {
           summary: 'List files (cursor pagination by id)',
           parameters: [
-            q('status', { type: 'string', enum: ['pending', 'untagged', 'needs_review', 'agent_reviewed', 'reviewed', 'all'], default: 'all' }),
+            q('status', { type: 'string', enum: ['pending', 'untagged', 'needs_review', 'agent_reviewed', 'reviewed', 'flagged', 'all'], default: 'all' }),
             q('folder', { type: 'string' }, 'Folder id, folder path ("A/B") or "none" for unfiled.'),
             q('subfolders', { type: 'string', enum: ['0', '1'], default: '1' }),
             q('tags', { type: 'string' }, 'Comma-separated tag ids (AND across categories, OR within).'),
             q('search', { type: 'string' }), q('favorites', { type: 'string', enum: ['1'] }),
-            q('uploader', { type: 'string' }, 'User id of the uploader, or "none" for unknown.'),
-            q('limit', { type: 'integer', minimum: 1, maximum: 200, default: 50 }),
+            q('uploader', { type: 'string' }, 'User id of the account that added it, "none" when nobody is known, or text matching the uploader name (original author or account name, contains, case-insensitive).'),
+            q('has_source', { type: 'boolean' }, 'true: has a source_url or source_post_id; false: has neither.'),
+            q('source_post_id', { type: 'string' }),
+            q('duration_min', { type: 'number' }, 'Seconds.'), q('duration_max', { type: 'number' }, 'Seconds.'),
+            q('page_size', { type: 'integer', minimum: 1, maximum: 1000, default: 50 }, 'Alias of limit.'),
+            q('limit', { type: 'integer', minimum: 1, maximum: 1000, default: 50 }),
+            q('fields', { type: 'string' }, 'Comma-separated file fields to return (id is always included). With compact=1 or export=csv: the columns.'),
+            q('compact', { type: 'boolean' }, 'One line per file: {format, columns, lines[], total, next_cursor}.'),
+            q('export', { type: 'string', enum: ['csv'] }, 'Return text/csv for the page (headers X-Total-Count, X-Next-Cursor; default page 1000).'),
             q('cursor', { type: 'integer' }, 'next_cursor from the previous page.'),
           ],
-          responses: { 200: { description: 'Page of files', ...json({ type: 'object', properties: { files: { type: 'array', items: ref('File') }, total: { type: 'integer' }, next_cursor: { type: ['integer', 'null'] } } }) }, 401: errs[401] },
+          responses: { 200: { description: 'Page of files (JSON, compact JSON or CSV)', ...json({ type: 'object', properties: { files: { type: 'array', items: ref('File') }, total: { type: 'integer' }, next_cursor: { type: ['integer', 'null'] } } }) }, 400: { description: 'Invalid parameter' }, 401: errs[401] },
         },
       },
+      '/duplicates': {
+        get: {
+          summary: 'Groups of library videos with the same content (perceptual fingerprint of a few frames + close duration)',
+          parameters: [
+            q('folder', { type: 'string' }, 'Only videos in this folder (id or path, with subfolders).'),
+            q('min_similarity', { type: 'number', minimum: 0.5, maximum: 1, default: 0.9 }),
+            q('max_compute', { type: 'integer', minimum: 0, maximum: 500, default: 50 }, 'Fingerprints to compute in this call (cached afterwards). Repeat while complete is false.'),
+          ],
+          responses: { 200: { description: '{groups: [{match, min_similarity, suggested_keeper, files[]}], videos_scanned, pending_fingerprints, complete}' }, 401: errs[401] },
+        },
+      },
+      '/match': {
+        post: {
+          summary: 'Nearest library videos to a URL, a file on the server, or a library file, with similarity scores',
+          requestBody: { required: true, ...json({ type: 'object', properties: { url: { type: 'string' }, path: { type: 'string', description: 'File on the server inside MEDIA_DIR or the import folders.' }, file_id: { type: 'integer' }, limit: { type: 'integer', default: 5, maximum: 50 }, min_similarity: { type: 'number', default: 0 }, duration_window: { type: 'number', default: 0.25, description: 'Fraction of the duration candidates may differ by.' }, max_compute: { type: 'integer', default: 50 } } }) },
+          responses: { 200: { description: '{source, matches: [{file_id, similarity, duration_diff, same_size}], likely_duplicate, complete}' }, 400: { description: 'Give exactly one of url, path, file_id' }, 401: errs[401] },
+        },
+      },
+      '/files/delete': op('Soft-delete files (Trash). Destructive: needs confirm', { file_ids: intArr, expand_groups: { type: 'boolean' } }),
+      '/files/merge': op('Fold duplicates into a keeper (tags, notes, source fields), trash the rest. Destructive: needs confirm', { keep_id: { type: 'integer' }, merge_ids: intArr }),
+      '/files/{id}/rename': { parameters: [idParam], ...op('Rename the file on disk and in the library', { filename: { type: 'string' } }) },
+      '/files/bulk-update': op('Apply changes to every file matching a filter (max 2000; dry_run first; >25 matches need confirm)', { filter: { type: 'object', description: 'status, folder, subfolders, tags, search, favorites, uploader, has_source, source_post_id, duration_min, duration_max' }, changes: { type: 'object', properties: updateProps }, create_missing: flags.create_missing }),
+      '/files/{id}/transcript': { parameters: [idParam], get: { summary: 'Speech-to-text from a local whisper (cached). available:false when none is installed', parameters: [q('start', { type: 'number' }), q('end', { type: 'number' }), q('refresh', { type: 'boolean' })], responses: { 200: { description: '{available, status: ok|no_speech_detected|no_audio, text, segments[], language, model, cached}' }, 401: errs[401] } } },
+      '/taxonomy/edit': op('Rename, update, move, merge, delete, reorder categories and tags (action: rename_category, update_category, rename_tag, update_tag, move_tag, merge_tags, merge_categories, delete_tag, delete_category, reorder_categories, reorder_tags). merge_* and delete_* need confirm', { action: { type: 'string' }, category: { type: 'string' }, tag: { type: 'string' }, new_name: { type: 'string' }, description: { type: ['string', 'null'] }, selection: { enum: ['single', 'multi'] }, to_category: { type: 'string' }, into_category: { type: 'string' }, into_tag: { type: 'string' }, order: { type: 'array', items: { type: 'string' } } }),
+      '/folders/edit': op('Rename, move or delete a folder (action: rename, move, delete). Delete moves contents up one level and needs confirm', { action: { enum: ['rename', 'move', 'delete'] }, folder: { type: ['string', 'integer'] }, new_name: { type: 'string' }, to: { type: ['string', 'integer', 'null'] }, position: { type: 'integer' } }),
+      '/style-guide': { get: { summary: 'The stored taxonomy style guide', responses: { 200: { description: '{style_guide}' }, 401: errs[401] } }, put: { summary: 'Set or append to the style guide (logged, undoable)', requestBody: { required: true, ...json({ type: 'object', required: ['text'], properties: { text: { type: 'string' }, mode: { enum: ['replace', 'append'] }, dry_run: flags.dry_run } }) }, responses: { 200: { description: 'Result with activity_id' }, ...errs } } },
+      '/queue/next-batch': { post: { summary: 'Claim the next batch AND get taxonomy, style guide, examples and workflow rules in one call', requestBody: { ...json({ type: 'object', properties: { limit: { type: 'integer', default: 8, maximum: 100 }, status: { type: 'string', default: 'pending' }, lease_seconds: { type: 'integer' }, owner: { type: 'string' }, examples: { type: 'integer', default: 3, maximum: 10 } } }) }, responses: { 200: { description: '{files, taxonomy, style_guide, examples, remaining, workflow, ...lease}' }, 401: errs[401] } } },
+      '/activity/{id}/undo': { parameters: [idParam], post: { summary: 'Undo one of this token\'s own logged changes', responses: { 200: { description: 'Reverted' }, 403: { description: 'Not your change' }, 404: { description: 'Not found' }, 409: { description: 'Already reverted' }, 401: errs[401] } } },
+      '/health': { get: { summary: 'Health check: missing files, failed imports, files without thumbnail/duration, unused tags, tool availability, disk space', responses: { 200: { description: '{ok, errors, warnings, issues[], tools, disk, counts}' }, 401: errs[401] } } },
+      '/export': { post: { summary: 'Export metadata as JSON or CSV (inline up to 4 MB, or save: true to the server export folder)', requestBody: { ...json({ type: 'object', properties: { format: { enum: ['json', 'csv'] }, include_trash: { type: 'boolean' }, save: { type: 'boolean' } } }) }, responses: { 200: { description: '{saved, format, bytes, content | path}' }, 401: errs[401] } } },
+      '/import/list': { post: { summary: 'Import from pasted text or CSV (same options as /import/urls)', requestBody: { required: true, ...json({ type: 'object', required: ['text'], properties: { text: { type: 'string' }, format: { enum: ['auto', 'lines', 'csv'] }, dry_run: { type: 'boolean' }, on_duplicate: { enum: ['skip', 'enrich', 'import_anyway'] }, multi_video: { enum: ['error', 'import_all'] } } }) }, responses: { 202: { description: 'Job plus parsed count and warnings' }, 400: { description: 'No URLs found / bad CSV' }, 401: errs[401] } } },
       '/files/{id}': {
         parameters: [idParam],
         get: { summary: 'Get a file', responses: { 200: { description: 'File', ...json(ref('File')) }, 404: { description: 'Not found' }, 401: errs[401] } },
@@ -70,7 +120,7 @@ export function buildOpenApi(version) {
       },
       '/files/{id}/frames': { parameters: [idParam], get: { summary: 'Evenly spaced frame list with timestamps and URLs', parameters: [q('count', { type: 'integer', maximum: 16, default: 8 }), q('width', { type: 'integer', maximum: 1024, default: 640 })], responses: { 200: { description: 'Frames' }, 503: { description: 'ffmpeg unavailable' } } } },
       '/files/{id}/frames/{i}.jpg': { parameters: [idParam, { name: 'i', in: 'path', required: true, schema: { type: 'integer' } }], get: { summary: 'One frame as JPEG', parameters: [q('count', { type: 'integer', maximum: 16, default: 8 }), q('width', { type: 'integer', maximum: 1024, default: 640 })], responses: { 200: jpeg('Frame'), 404: { description: 'Out of range' }, 503: { description: 'ffmpeg unavailable' } } } },
-      '/files/{id}/contact-sheet.jpg': { parameters: [idParam], get: { summary: 'Grid of evenly spaced frames in one JPEG (longest side <= 1568px). Header X-Frame-Times lists each tile timestamp.', parameters: [q('count', { type: 'integer', maximum: 16, default: 9 }), q('cols', { type: 'integer', default: 3 })], responses: { 200: jpeg('Contact sheet'), 503: { description: 'ffmpeg unavailable' } } } },
+      '/files/{id}/contact-sheet.jpg': { parameters: [idParam], get: { summary: 'Grid of evenly spaced frames in one JPEG (longest side <= 1568px). Header X-Frame-Times lists each tile timestamp.', parameters: [q('count', { type: 'integer', maximum: 16, default: 9 }), q('cols', { type: 'integer', default: 3 }), q('start', { type: 'number' }, 'Only this time range (seconds).'), q('end', { type: 'number' })], responses: { 200: jpeg('Contact sheet'), 503: { description: 'ffmpeg unavailable' } } } },
       '/files/{id}/thumbnail.jpg': { parameters: [idParam], get: { summary: 'Stored thumbnail', responses: { 200: jpeg('Thumbnail'), 404: { description: 'No thumbnail' } } } },
       '/files/bulk': {
         post: {
@@ -107,10 +157,10 @@ export function buildOpenApi(version) {
           responses: { 200: { description: 'Released count' }, 401: errs[401] },
         },
       },
-      '/import/urls': { post: { summary: 'Queue URLs for download (yt-dlp) as a background job; duplicates by source URL are skipped', requestBody: { required: true, ...json({ type: 'object', required: ['urls'], properties: { urls: { type: 'array', maxItems: 500, items: { type: 'string' } } } }) }, responses: { 202: { description: 'Job (poll /import/jobs/{id})' }, 400: errs[400] ?? { description: 'Invalid request' }, 401: errs[401] } } },
+      '/import/urls': { post: { summary: 'Queue URLs for download (yt-dlp) as a background job. Duplicates (same source URL / post id, or same content after download) are skipped, enriched or imported anyway per on_duplicate; dry_run reports without importing', requestBody: { required: true, ...json({ type: 'object', properties: { urls: { type: 'array', maxItems: 500, items: { type: 'string' } }, items: { type: 'array', maxItems: 500, items: { type: 'object', required: ['url'], properties: { url: { type: 'string' }, uploader: { type: 'string' }, description: { type: 'string' }, source_post_id: { type: 'string' } } }, description: 'Per-item alternative to urls (both may be given, 500 in total).' }, dry_run: { type: 'boolean', default: false, description: 'Download to scratch space and report duplicate_of / similarity per item; import nothing.' }, on_duplicate: { type: 'string', enum: ['skip', 'enrich', 'import_anyway'], default: 'skip' }, min_similarity: { type: 'number', default: 0.9 } } }) }, responses: { 202: { description: 'Job (poll /import/jobs/{id})' }, 400: errs[400] ?? { description: 'Invalid request' }, 401: errs[401] } } },
       '/import/folder': { post: { summary: 'Import a folder on the server (must be inside MEDIA_DIR or IMPORT_DIR / IMPORT_ALLOWED_DIRS)', requestBody: { required: true, ...json({ type: 'object', required: ['path'], properties: { path: { type: 'string' }, mode: { type: 'string', enum: ['copy', 'link'], default: 'copy' } } }) }, responses: { 202: { description: 'Job (poll /import/jobs/{id})' }, 403: { description: 'Folder not in an allowed location' }, 404: { description: 'Not a directory' }, 401: errs[401] } } },
       '/import/jobs': { get: { summary: 'Recent import jobs (no items)', responses: { 200: { description: 'Jobs' }, 401: errs[401] } } },
-      '/import/jobs/{id}': { get: { summary: 'Import job with per-item status (pending, downloading, copying, imported, duplicate, in_place, failed)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, q('only_problems', { type: 'boolean' }, 'Only failed items')], responses: { 200: { description: 'Job' }, 404: { description: 'Unknown job' }, 401: errs[401] } } },
+      '/import/jobs/{id}': { get: { summary: 'Import job with per-item status (pending, downloading, copying, imported (multi-video posts with multi_video: import_all list file_ids and group_id), duplicate, would_import (dry runs), in_place, failed). Duplicates carry duplicate_of, duplicate_basis (source_url, source_post_id, content, path), similarity; failures may carry error_code (multi_video_post, not_a_video)', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }, q('only_problems', { type: 'boolean' }, 'Only failed items')], responses: { 200: { description: 'Job' }, 404: { description: 'Unknown job' }, 401: errs[401] } } },
       '/categories': { post: { summary: 'Create a category (idempotent)', requestBody: { required: true, ...json({ type: 'object', required: ['name'], properties: { name: { type: 'string' }, description: { type: 'string' }, selection: { type: 'string', enum: ['single', 'multi'], default: 'multi' } } }) }, responses: { 200: { description: 'Already existed (created: false)' }, 201: { description: 'Created (created: true)' }, 401: errs[401] } } },
       '/tags': { post: { summary: 'Create a tag (idempotent)', requestBody: { required: true, ...json({ type: 'object', required: ['name'], properties: { category_id: { type: 'integer' }, category: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, create_missing: { type: 'boolean' } } }) }, responses: { 200: { description: 'Already existed' }, 201: { description: 'Created' }, 401: errs[401] } } },
       '/folders': { post: { summary: 'Create a folder path (idempotent)', requestBody: { required: true, ...json({ type: 'object', properties: { path: { type: 'string', example: 'Brands/Acme' }, name: { type: 'string' }, parent_id: { type: 'integer' }, parent_path: { type: 'string' } } }) }, responses: { 200: { description: 'Already existed' }, 201: { description: 'Created' }, 401: errs[401] } } },
@@ -131,7 +181,10 @@ export function buildOpenApi(version) {
             id: { type: 'integer' }, filename: { type: 'string' }, path: { type: 'string' }, file_type: { enum: ['video', 'image'] },
             duration: { type: ['number', 'null'] }, width: { type: ['integer', 'null'] }, height: { type: ['integer', 'null'] }, fps: { type: ['number', 'null'] },
             aspect_ratio: { type: ['string', 'null'] }, notes: { type: ['string', 'null'] }, is_favorite: { type: 'boolean' },
-            uploader: { type: ['string', 'null'], description: 'Display name of the user who added the file; null when unknown.' }, upload_source: { type: ['string', 'null'], enum: ['user', 'import', 'scan', null] },
+            flag: { type: ['object', 'null'], properties: { reason: { type: 'string' }, confidence: { type: ['number', 'null'] }, at: { type: 'string' } } },
+            description: { type: ['string', 'null'] }, source_url: { type: ['string', 'null'] }, source_post_id: { type: ['string', 'null'] },
+            uploader: { type: ['string', 'null'], description: 'Original author when one was set, else the display name of the account that added the file; null when unknown.' },
+            uploader_account: { type: ['string', 'null'], description: 'Display name of the account that added the file.' }, upload_source: { type: ['string', 'null'], enum: ['user', 'import', 'scan', null] },
             group_id: { type: ['integer', 'null'], description: 'Media group this clip belongs to (e.g. the items of one post), else null.' },
             group_title: { type: ['string', 'null'] }, group_position: { type: ['integer', 'null'], description: '0-based position within the group.' },
             group_size: { type: ['integer', 'null'], description: 'Live (non-trashed) members of the group.' },
@@ -143,6 +196,7 @@ export function buildOpenApi(version) {
             urls: { type: 'object', properties: { thumbnail: { type: 'string' }, frames: { type: 'string' }, contact_sheet: { type: 'string' } } },
           },
         },
+        OpResult: { type: 'object', properties: { action: { type: 'string' }, applied: { type: 'boolean' }, dry_run: { type: 'boolean' }, needs_confirm: { type: 'boolean' }, activity_id: { type: ['integer', 'null'] }, message: { type: 'string' } }, additionalProperties: true },
         BatchResult: {
           type: 'object',
           properties: {

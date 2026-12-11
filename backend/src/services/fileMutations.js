@@ -4,6 +4,9 @@ import { HttpError } from './errors.js'
 import { getPathMap } from './folders.js'
 import { recordEvent, describeTags, truncate } from './history.js'
 
+// Source metadata columns agents can set (see agentUpdates.SOURCE_FIELDS).
+export const SOURCE_COLUMNS = ['uploader_name', 'upload_source', 'source_url', 'description', 'source_post_id']
+
 export function getSystemTagIds(db) {
   return new Set(db.prepare(`
     SELECT t.id FROM tags t JOIN tag_categories c ON c.id = t.category_id WHERE c.is_system = 1
@@ -57,7 +60,7 @@ export function mergeNotes(existing, incoming, mode = 'replace') {
 export function applyFileUpdate(db, file, changes, opts = {}) {
   const { by } = opts
   const before = db.prepare(
-    'SELECT is_favorite, notes, folder_id, reviewed_at, needs_tagging, agent_reviewed_at FROM files WHERE id = ?'
+    `SELECT is_favorite, notes, folder_id, reviewed_at, needs_tagging, agent_reviewed_at, ${SOURCE_COLUMNS.join(', ')}, flagged_at, flag_reason, flag_confidence FROM files WHERE id = ?`
   ).get(file.id)
   const tagsBefore = getFileTagIds(db, file.id)
   applyChanges(db, file, changes, opts)
@@ -68,8 +71,16 @@ export function applyFileUpdate(db, file, changes, opts = {}) {
 function logChanges(db, fileId, before, tagsBefore, by) {
   if (!before) return
   const after = db.prepare(
-    'SELECT is_favorite, notes, folder_id, reviewed_at, reviewed_by, needs_tagging, agent_reviewed_at FROM files WHERE id = ?'
+    `SELECT is_favorite, notes, folder_id, reviewed_at, reviewed_by, needs_tagging, agent_reviewed_at, ${SOURCE_COLUMNS.join(', ')}, flagged_at, flag_reason, flag_confidence FROM files WHERE id = ?`
   ).get(fileId)
+  if ((after.flagged_at ?? null) !== (before.flagged_at ?? null)) {
+    if (after.flagged_at) recordEvent(db, fileId, by, 'flagged', { reason: truncate(after.flag_reason, 300), confidence: after.flag_confidence })
+    else recordEvent(db, fileId, by, 'unflagged')
+  }
+  const srcChanged = SOURCE_COLUMNS.filter((c) => (after[c] ?? null) !== (before[c] ?? null))
+  if (srcChanged.length) {
+    recordEvent(db, fileId, by, 'source_changed', Object.fromEntries(srcChanged.map((c) => [c, { from: truncate(before[c] ?? null, 200), to: truncate(after[c] ?? null, 200) }])))
+  }
   if (!!after.is_favorite !== !!before.is_favorite) {
     recordEvent(db, fileId, by, 'favorite_changed', { from: !!before.is_favorite, to: !!after.is_favorite })
   }
@@ -113,6 +124,21 @@ function applyChanges(db, file, changes, { actor = 'user', systemIds, requireCon
     db.prepare('UPDATE files SET folder_id = ? WHERE id = ?').run(folder_id ?? null, file.id)
   }
 
+  if (changes.source) {
+    for (const [col, value] of Object.entries(changes.source)) {
+      if (!SOURCE_COLUMNS.includes(col)) continue
+      db.prepare(`UPDATE files SET ${col} = ? WHERE id = ?`).run(value, file.id)
+    }
+  }
+
+  if (changes.flag !== undefined) {
+    if (changes.flag) {
+      db.prepare(`UPDATE files SET flagged_at = datetime('now'), flag_reason = ?, flag_confidence = ?,
+        agent_reviewed_at = COALESCE(agent_reviewed_at, datetime('now')), lease_owner = NULL, lease_until = NULL WHERE id = ?`)
+        .run(changes.flag.reason, changes.flag.confidence ?? null, file.id)
+    } else db.prepare('UPDATE files SET flagged_at = NULL, flag_reason = NULL, flag_confidence = NULL WHERE id = ?').run(file.id)
+  }
+
   const touchesTags = ['tag_ids', 'add_tag_ids', 'remove_tag_ids'].some((k) => Array.isArray(changes[k]))
   if (touchesTags) {
     const sys = systemIds || getSystemTagIds(db)
@@ -142,7 +168,7 @@ function applyChanges(db, file, changes, { actor = 'user', systemIds, requireCon
 
 function markReviewed(db, fileId, actor) {
   db.prepare(`
-    UPDATE files SET needs_tagging = 0, reviewed_at = datetime('now'), reviewed_by = ? WHERE id = ?
+    UPDATE files SET needs_tagging = 0, reviewed_at = datetime('now'), reviewed_by = ?, flagged_at = NULL, flag_reason = NULL, flag_confidence = NULL WHERE id = ?
   `).run(actor, fileId)
 }
 

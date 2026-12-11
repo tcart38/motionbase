@@ -4,6 +4,28 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.0]
+
+### Added
+- Agents can run a library through the Agent API / MCP, with preview, confirmation and undo. New: `POST /files/delete` (soft), `/files/{id}/rename`, `/files/merge`, `/files/bulk-update` (by filter, dry run count first), `/taxonomy/edit` (rename, update, move, merge, delete, reorder categories and tags), `/folders/edit` (rename, move, delete), `GET|PUT /style-guide`, `POST /queue/next-batch` (claim + taxonomy + style guide + examples in one call), `POST /activity/{id}/undo`, `POST /import/list` (pasted URLs or CSV), `GET /health`, `POST /export`, `GET /files/{id}/transcript`. MCP tools `motionbase_delete_files`, `rename_file`, `merge_files`, `edit_taxonomy`, `edit_folder`, `bulk_update`, `undo`, `next_batch`, `style_guide`, `get_transcript`, `import_list`, `health`, `export`.
+- Safety: destructive operations need `confirm: true` (otherwise they return a preview with `needs_confirm`), every applied write has an `activity_id`, and delete/merge/rename/taxonomy/folder/style-guide changes are undoable through a journal of inverse steps (migration 9: `agent_activity.undo_json`).
+- Flag for human review: updates take `flag: {reason, confidence}` instead of guessing; flagged files wait in the Inbox, appear as `status=flagged` and in the health check; History shows the reason.
+- `GET /files/{id}/contact-sheet.jpg` accepts `start` and `end` to view a time range.
+- Local speech-to-text, cached per file (table `transcripts`): the Docker image bundles whisper.cpp and the `base-q5_1` model (build args `WHISPER_MODEL`, `WHISPER_CPP_VERSION`; `WHISPER_MODEL=none` leaves it out). faster-whisper and openai-whisper are also supported outside Docker.
+- `import_urls`/`import/list`: `multi_video: "import_all"` imports every clip of a multi-video post as one group.
+- Category and tag order (`position`) controlled by agents; the agent taxonomy honours it.
+
+## [0.10.0]
+
+### Added
+- MCP / Agent API for importing and cleaning up a library from a list of posts. `GET /files` (`motionbase_list_files`): `fields`, `compact=1` (one line per video), `export=csv`, `page_size`/`limit` up to 1000 (was 200), filters `has_source`, `source_post_id`, `duration_min`, `duration_max`, and `uploader` now also matches the uploader name by text.
+- `PATCH /files/{id}`, `/files/bulk`, `/files/apply` (`motionbase_update_files`) can set `uploader` (original author), `upload_source`, `source_url`, `description` and `source_post_id`, with `dry_run`, a `source_changed` History entry and Undo. Migration 8 adds `files.uploader_name`, `description`, `source_post_id` and a cached `fingerprint`. File objects gain `description`, `source_url`, `source_post_id` and `uploader_account`; `uploader` is now the original author when one was set, otherwise the account name as before.
+- `POST /import/urls` (`motionbase_import_urls`): per-item `items: [{url, uploader, description, source_post_id}]`, `dry_run`, `on_duplicate: skip | enrich | import_anyway` and `min_similarity`. Duplicates are matched by source URL / post id and by content after download (duration plus a perceptual hash of 5 frames), reported as `duplicate_of`, `duplicate_basis`, `similarity`. Posts with several videos fail per item with `error_code: "multi_video_post"`. Downloads now go through `MEDIA_DIR/.import-tmp` before entering the library.
+- `GET /duplicates` (`motionbase_find_duplicates`): groups existing videos by content with a suggested keeper. `POST /match` (`motionbase_match_candidates`): nearest library videos, with similarity scores, to a URL, a server file or a library file.
+
+### Changed
+- `uploader=none` in the file list now means no account and no uploader name.
+
 ## [0.9.1]
 
 ### Added

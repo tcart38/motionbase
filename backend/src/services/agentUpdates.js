@@ -14,9 +14,29 @@ const ALLOWED = new Set([
   'file_id', 'add_tag_ids', 'remove_tag_ids', 'set_tag_ids', 'add_tags', 'remove_tags',
   'set_category_tags', 'notes', 'notes_mode', 'folder_id', 'folder_path',
   'favorite', 'is_favorite', 'mark_reviewed',
+  'uploader', 'upload_source', 'source_url', 'description', 'source_post_id', 'flag',
 ])
 
 const ROLLBACK = Symbol('rollback')
+
+export const UPLOAD_SOURCES = ['user', 'import', 'scan']
+
+// Source metadata an agent may set (null or '' clears). Input key -> column. Returns { value } or { error }.
+export const SOURCE_FIELDS = {
+  uploader: { column: 'uploader_name', check: (v) => (typeof v === 'string' && v.length <= 200) || 'must be a string of at most 200 characters' },
+  upload_source: { column: 'upload_source', check: (v) => UPLOAD_SOURCES.includes(v) || `must be one of ${UPLOAD_SOURCES.join(', ')}` },
+  source_url: { column: 'source_url', check: (v) => (typeof v === 'string' && /^https?:\/\/\S+$/i.test(v) && v.length <= 2000) || 'must be an http(s) URL' },
+  description: { column: 'description', check: (v) => (typeof v === 'string' && v.length <= MAX_NOTES) || `must be a string of at most ${MAX_NOTES} characters` },
+  source_post_id: { column: 'source_post_id', check: (v) => (typeof v === 'string' && v.length <= 200) || 'must be a string of at most 200 characters' },
+}
+export function parseSourceField(key, raw) {
+  const def = SOURCE_FIELDS[key]
+  let v = typeof raw === 'number' && key === 'source_post_id' ? String(raw) : raw
+  if (v === null || (typeof v === 'string' && !v.trim())) return { value: null }
+  if (typeof v === 'string' && key !== 'description') v = v.trim()
+  const ok = def.check(v)
+  return ok === true ? { value: v } : { error: `${key} ${ok}` }
+}
 
 export function getSetting(db, key, def = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
@@ -148,6 +168,20 @@ function resolveItem(db, item, idx, tax, state) {
     if (typeof fav !== 'boolean') err('favorite must be a boolean')
     else changes.is_favorite = fav
   }
+  for (const key of Object.keys(SOURCE_FIELDS)) {
+    if (item[key] === undefined) continue
+    const r = parseSourceField(key, item[key])
+    if (r.error) err(r.error)
+    else (changes.source ||= {})[SOURCE_FIELDS[key].column] = r.value
+  }
+  if (item.flag !== undefined) {
+    const fl = item.flag
+    if (fl === null || fl === false) changes.flag = null
+    else if (!fl || typeof fl !== 'object' || Array.isArray(fl) || typeof fl.reason !== 'string' || !fl.reason.trim() || fl.reason.length > 1000) err('flag must be null or {reason: string (1-1000 chars), confidence?: 0-1}')
+    else if (fl.confidence !== undefined && !(typeof fl.confidence === 'number' && fl.confidence >= 0 && fl.confidence <= 1)) err('flag.confidence must be a number between 0 and 1')
+    else if (item.mark_reviewed === true) err('a flagged file needs a human: do not combine flag with mark_reviewed')
+    else changes.flag = { reason: fl.reason.trim(), confidence: fl.confidence ?? null }
+  }
   if (item.mark_reviewed !== undefined) {
     if (typeof item.mark_reviewed !== 'boolean') err('mark_reviewed must be a boolean')
     else if (item.mark_reviewed) changes.mark_reviewed = true
@@ -218,15 +252,19 @@ function summarizeChange(before, after) {
   if (before.folder_path !== after.folder_path) s.folder = { from: before.folder_path, to: after.folder_path }
   if (before.notes !== after.notes) s.notes_changed = true
   if (before.is_favorite !== after.is_favorite) s.favorite = !!after.is_favorite
+  if ((before.flagged_at ?? null) !== (after.flagged_at ?? null)) s.flag = after.flagged_at ? { reason: after.flag_reason, confidence: after.flag_confidence } : null
+  const src = {}
+  for (const { column } of Object.values(SOURCE_FIELDS)) if ((before[column] ?? null) !== (after[column] ?? null)) src[column] = { from: before[column] ?? null, to: after[column] ?? null }
+  if (Object.keys(src).length) s.source_changed = src
   if (before.reviewed_at !== after.reviewed_at || before.agent_reviewed_at !== after.agent_reviewed_at) s.reviewed = true
-  const changed = added.length || removed.length || s.folder || s.notes_changed || s.favorite !== undefined || s.reviewed
+  const changed = added.length || removed.length || s.folder || s.notes_changed || s.favorite !== undefined || s.reviewed || s.source_changed || s.flag !== undefined
   return { changed: !!changed, ...s }
 }
 
 // Returns { status, body }. Nothing is written unless every item validates (and not dry_run).
-export function runBatch(db, { updates, create_missing = false, dry_run = false }, { agent, action = 'files.bulk' } = {}) {
+export function runBatch(db, { updates, create_missing = false, dry_run = false }, { agent, action = 'files.bulk', maxBatch = MAX_BATCH } = {}) {
   if (!Array.isArray(updates) || updates.length === 0) throw new HttpError(400, 'updates must be a non-empty array')
-  if (updates.length > MAX_BATCH) throw new HttpError(413, `At most ${MAX_BATCH} updates per request`)
+  if (updates.length > maxBatch) throw new HttpError(413, `At most ${maxBatch} updates per request`)
   if (typeof create_missing !== 'boolean' || typeof dry_run !== 'boolean') {
     throw new HttpError(400, 'create_missing and dry_run must be booleans')
   }
