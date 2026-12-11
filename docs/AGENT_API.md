@@ -128,6 +128,17 @@ curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/queue/claim -d '
 curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/queue/release -d '{"file_ids": [42]}'   # omit file_ids to release everything you hold
 ```
 
+### Importing
+
+```bash
+curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/import/urls -d '{"urls": ["https://..."]}'   # 202 + job
+curl -H "$AUTH" -H 'Content-Type: application/json' -X POST $MB/import/folder -d '{"path": "/import/clips", "mode": "copy"}'
+curl -H "$AUTH" $MB/import/jobs/JOB_ID          # per-item status; poll until "done": true (?only_problems=1)
+curl -H "$AUTH" $MB/import/jobs
+```
+
+Both run in the background, one job at a time. Item statuses: `imported`, `duplicate` (URL or file already in the library), `in_place` (folder already inside `MEDIA_DIR`), `failed` (with `error`). Folders must be inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`. Jobs are in memory; re-submitting after a restart is safe.
+
 ### Activity and undo
 
 ```bash

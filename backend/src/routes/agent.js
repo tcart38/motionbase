@@ -15,6 +15,7 @@ import {
   MAX_FRAMES, MAX_WIDTH,
 } from '../services/frames.js'
 import { buildOpenApi } from '../agent/openapi.js'
+import { startUrlImport, startFolderImport, getJob, listJobs } from '../services/importJobs.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const { version } = JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8'))
@@ -42,6 +43,7 @@ router.get('/', (req, res) => {
       'GET /files/{id}/contact-sheet.jpg', 'GET /files/{id}/thumbnail.jpg',
       'POST /files/bulk', 'POST /files/apply', 'POST /files/review',
       'POST /queue/claim', 'POST /queue/release',
+      'POST /import/urls', 'POST /import/folder', 'GET /import/jobs', 'GET /import/jobs/{id}',
       'POST /categories', 'POST /tags', 'POST /folders', 'GET /activity',
     ],
   })
@@ -439,5 +441,24 @@ router.get('/activity', (req, res) => {
   }
   res.json(listActivity(db, req.query))
 })
+
+// ---- import (background jobs) -------------------------------------------------------------------------------
+
+router.post('/import/urls', (req, res) => {
+  res.status(202).json(startUrlImport(req.body?.urls, req.agent))
+})
+
+router.post('/import/folder', wrap(async (req, res) => {
+  res.status(202).json(await startFolderImport(req.body?.path, req.agent, { mode: req.body?.mode }))
+}))
+
+router.get('/import/jobs', (req, res) => res.json({ jobs: listJobs() }))
+
+router.get('/import/jobs/:id', (req, res) => {
+  const job = getJob(req.params.id, { onlyProblems: req.query.only_problems === '1' || req.query.only_problems === 'true' })
+  if (!job) throw new HttpError(404, 'No such job (jobs are kept in memory and lost on restart; imports are idempotent, so re-submit)')
+  res.json(job)
+})
+
 
 export default router

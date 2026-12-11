@@ -35,7 +35,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     return res.json()
   }
 
-  const server = new McpServer({ name: 'motionbase', version: '0.9.0' })
+  const server = new McpServer({ name: 'motionbase', version: '0.9.1' })
   const tool = (name, description, shape, handler) =>
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
@@ -126,6 +126,21 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       const path = { category: '/categories', tag: '/tags', folder: '/folders' }[kind]
       return text(await call('POST', path, { body: rest }))
     })
+
+  tool('motionbase_import_urls',
+    'Download videos from URLs (anything yt-dlp supports) into the library, up to 500 per call. Runs in the background one at a time; returns a job id, then poll motionbase_import_job. URLs already imported are skipped as "duplicate", so after a failure or restart just submit the whole list again. Imported videos appear as pending: tag them with the other tools. (Multi-video LinkedIn posts are not supported here; use the web UI.)',
+    { urls: z.array(z.string()).min(1).max(500) },
+    async (a) => text(await call('POST', '/import/urls', { body: a })))
+
+  tool('motionbase_import_folder',
+    "Import every video/image in a folder on the MotionBase SERVER (as the server sees it, e.g. /import/brandA in Docker). The folder must be inside MEDIA_DIR or the server's import folder (IMPORT_DIR, default /import). Files outside MEDIA_DIR are copied (or hard-linked with mode 'link') into media/imports/<folder>/; files already inside MEDIA_DIR are just indexed. Re-running skips what was already copied. Background job: poll motionbase_import_job.",
+    { path: z.string().describe('Absolute folder path on the server'), mode: z.enum(['copy', 'link']).optional() },
+    async (a) => text(await call('POST', '/import/folder', { body: a })))
+
+  tool('motionbase_import_job',
+    'Status of an import job: per-item imported / duplicate / in_place / failed (with error) and file_id, plus counts and done. Omit job_id to list recent jobs. Wait until done is true.',
+    { job_id: z.string().optional(), only_problems: z.boolean().optional().describe('Only list failed items') },
+    async ({ job_id, only_problems }) => text(await call('GET', job_id ? `/import/jobs/${encodeURIComponent(job_id)}` : '/import/jobs', { query: { only_problems } })))
 
   tool('motionbase_recent_activity', 'Recent changes agents made (ids can be reverted by the user in MotionBase).',
     { limit: z.number().int().min(1).max(100).optional() },

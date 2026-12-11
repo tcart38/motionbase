@@ -36,7 +36,7 @@ after(async () => { await client?.close(); api?.close() })
 test('lists the tools', async () => {
   const { tools } = await client.listTools()
   const names = tools.map((t) => t.name)
-  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files']) assert.ok(names.includes(n), n)
+  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job']) assert.ok(names.includes(n), n)
 })
 
 test('status calls the API with the bearer token', async () => {
