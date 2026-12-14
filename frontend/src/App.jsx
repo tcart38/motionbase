@@ -1,16 +1,22 @@
-import React from 'react'
+import React, { lazy, Suspense } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout.jsx'
-import Library from './pages/Library.jsx'
-import Inbox from './pages/Inbox.jsx'
-import AddMedia from './pages/AddMedia.jsx'
-import Player from './pages/Player.jsx'
-import Trash from './pages/Trash.jsx'
-import Settings from './pages/Settings.jsx'
-import Login from './pages/Login.jsx'
 import { AuthProvider, useAuth } from './context/AuthContext.jsx'
 import { Button } from './components/ui/button.jsx'
 import { Spinner } from './components/ui/spinner.jsx'
+
+// Pages load on demand so the first paint only ships the shell.
+const Library = lazy(() => import('./pages/Library.jsx'))
+const Inbox = lazy(() => import('./pages/Inbox.jsx'))
+const AddMedia = lazy(() => import('./pages/AddMedia.jsx'))
+const Player = lazy(() => import('./pages/Player.jsx'))
+const Trash = lazy(() => import('./pages/Trash.jsx'))
+const Settings = lazy(() => import('./pages/Settings.jsx'))
+const Login = lazy(() => import('./pages/Login.jsx'))
+
+function PageFallback() {
+  return <div className="flex min-h-40 items-center justify-center" aria-busy="true" aria-label="Loading"><Spinner /></div>
+}
 
 // Nothing of the app renders until we know whether login is on and who is signed in.
 function Gate({ children }) {
@@ -27,7 +33,7 @@ function Gate({ children }) {
   if (!ready) {
     return <main className="flex min-h-svh items-center justify-center" aria-busy="true" aria-label="Loading"><Spinner /></main>
   }
-  if (loggedOut) return <Login />
+  if (loggedOut) return <Suspense fallback={<PageFallback />}><Login /></Suspense>
   return children
 }
 

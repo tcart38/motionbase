@@ -4,6 +4,16 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Browser tests (Playwright; `cd frontend && npm run build && npx playwright install chromium && npm run test:e2e`) covering the System theme default, the filter dropdown layout, notes drafts and code splitting. They start the API on :3001 with a throwaway data dir and need `ffmpeg`.
+
+### Fixed
+- Filter dropdowns: long tag and uploader names now truncate with an ellipsis. The list's grid track was sizing to the longest name, so the label ran under the scrollbar and hid the file count (the earlier overflow fix did not cover this).
+
+### Changed
+- Frontend pages are loaded on demand (route-level code splitting plus stable react and react-query vendor chunks); the entry bundle drops from about 1.03 MB to 0.64 MB.
+- Inbox/Player notes keep a draft per file: switching files saves the pending edit to the file it was typed on and restores unsaved text if you come back.
+
 ## [0.11.2]
 
 ### Security

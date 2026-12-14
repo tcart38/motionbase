@@ -12,3 +12,4 @@ test-media/
 thumbnails/
 *.log
 .DS_Store
+frontend/test-results/

@@ -32,8 +32,34 @@ jobs:
         working-directory: backend
         run: npm ci && npm test
 
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            mcp/package-lock.json
+            frontend/package-lock.json
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install backend and mcp deps
+        run: (cd mcp && npm ci) && (cd backend && npm ci)
+      - name: Install frontend deps and browser
+        working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Browser tests
+        working-directory: frontend
+        run: npm run test:e2e
+
   build-and-push:
-    needs: test
+    needs: [test, e2e]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
