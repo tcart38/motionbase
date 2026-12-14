@@ -24,11 +24,12 @@ jobs:
             mcp/package-lock.json
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Backend tests
-        working-directory: backend
-        run: npm ci && npm test
+      # mcp deps first: the backend's /mcp endpoint loads ../mcp and answers 501 without mcp/node_modules
       - name: MCP tests
         working-directory: mcp
+        run: npm ci && npm test
+      - name: Backend tests
+        working-directory: backend
         run: npm ci && npm test
 
   build-and-push:
