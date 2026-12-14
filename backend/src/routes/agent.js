@@ -16,7 +16,7 @@ import {
 } from '../services/frames.js'
 import { actorFromAgent } from '../services/history.js'
 import { buildOpenApi } from '../agent/openapi.js'
-import { startUrlImport, startFolderImport, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
+import { startUrlImport, startFolderImport, retryJob, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
 import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
 import { csvRow } from '../services/exporter.js'
 import { healthCheck, exportMetadata } from '../services/housekeeping.js'
@@ -743,9 +743,13 @@ router.get('/import/jobs', (req, res) => res.json({ jobs: listJobs() }))
 
 router.get('/import/jobs/:id', (req, res) => {
   const job = getJob(req.params.id, { onlyProblems: req.query.only_problems === '1' || req.query.only_problems === 'true' })
-  if (!job) throw new HttpError(404, 'No such job (jobs are kept in memory and lost on restart; imports are idempotent, so re-submit)')
+  if (!job) throw new HttpError(404, 'No such job (only the newest 200 jobs are kept)')
   res.json(job)
 })
 
+// Re-run the interrupted items of a job (after a server restart) with the job's original options.
+router.post('/import/jobs/:id/retry', (req, res) => {
+  res.status(202).json(retryJob(req.params.id, { includeFailed: req.body?.include_failed === true }))
+})
 
 export default router

@@ -170,7 +170,7 @@ curl -H "$AUTH" $MB/import/jobs/JOB_ID          # per-item status; poll until "d
 curl -H "$AUTH" $MB/import/jobs
 ```
 
-Both run in the background, one job at a time. Item statuses: `imported`, `duplicate` (URL or file already in the library), `would_import` (dry runs only), `in_place` (folder already inside `MEDIA_DIR`), `failed` (with `error`). Folders must be inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`. Jobs are in memory; re-submitting after a restart is safe.
+Both run in the background, one job at a time. Item statuses: `imported`, `duplicate` (URL or file already in the library), `would_import` (dry runs only), `in_place` (folder already inside `MEDIA_DIR`), `failed` (with `error`). Folders must be inside `MEDIA_DIR` or `IMPORT_DIR` / `IMPORT_ALLOWED_DIRS`. Jobs and per-item status are stored in the database (newest 200 kept) and survive restarts. A job that was queued or running when the server stopped becomes `interrupted` with its unfinished items marked `interrupted`; it is not restarted on its own. `POST /import/jobs/{id}/retry` (optional `{"include_failed": true}`) re-runs just those items with the job's original options and attribution, after checking the library for items that already finished (matched by source URL), so clips are not duplicated.
 
 URL imports take `urls` (strings) and/or `items` (objects with `url` and optional `uploader`, `description`, `source_post_id`, saved on the new file), 500 in total, plus:
 
