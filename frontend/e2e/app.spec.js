@@ -170,4 +170,19 @@ test.describe('moments', () => {
     await expect.poll(() => page.locator('video').evaluate((v) => v.readyState)).toBeGreaterThan(0)
     expect(await page.locator('video').evaluate((v) => v.currentTime)).toBeLessThanOrEqual(1.01)
   })
+
+  test('Library Moments view finds the same moment, explains the match and opens it at its time', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await fetch(`${API_URL}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ moments_enabled: true }) })
+    await page.goto('/library?mview=moments&search=pill')
+    const chip = page.getByRole('button', { name: /Play Pill typography at 0:00\.200/ })
+    await expect(chip).toBeVisible()
+    await expect(page.getByText('Matched: pill (title)')).toBeVisible()
+    await chip.click()
+    await expect(page).toHaveURL(/\/player\/\d+\?.*start_ms=200&end_ms=700/)
+    expect(new URL(page.url()).searchParams.get('mview')).toBe('moments') // Back returns to this search
+    // words that live in different moments / nowhere match nothing
+    await page.goto('/library?mview=moments&search=pill%20nonexistentword')
+    await expect(page.getByText('No moments match')).toBeVisible()
+  })
 })

@@ -262,7 +262,7 @@ test('source metadata round trip: stored columns are exported and restored, old 
   // blank notes: the old exporter lost everything below because it only parsed the notes text
   t.db.prepare("UPDATE files SET notes=NULL, source_url='https://li.example/p/9', uploader_name='Real Author', description='A caption', source_post_id='urn:li:9' WHERE id=?").run(ids.c)
   const j = (await t.get('/api/export/metadata?format=json')).data
-  assert.equal(j.format_version, 2)
+  assert.equal(j.format_version, 3)
   const rec = j.files.find((f) => f.id === ids.c)
   assert.deepEqual([rec.source_url, rec.author, rec.description, rec.source_post_id], ['https://li.example/p/9', 'Real Author', 'A caption', 'urn:li:9'])
   const csv = asObjects(parseCsv(text(await t.get('/api/export/metadata?format=csv')))).find((o) => o.id === String(ids.c))

@@ -96,6 +96,11 @@ export const getMoments = (fileId) => request(`/files/${fileId}/moments`)
 export const createMoment = (fileId, body) => request(`/files/${fileId}/moments`, { method: 'POST', body })
 export const patchMoment = (id, body) => request(`/moments/${id}`, { method: 'PATCH', body })
 export const deleteMoment = (id, revision) => request(`/moments/${id}?revision=${revision}`, { method: 'DELETE' })
+export const searchMomentsApi = (params = {}) => {
+  const qs = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''))).toString()
+  return request(`/moments/search${qs ? `?${qs}` : ''}`)
+}
+export const momentFrameUrl = (m, width = 320) => `/api/moments/${m.id}/frame.jpg?width=${width}&rev=${m.revision ?? m.media_rev ?? 0}`
 export const restoreMoment = (id) => request(`/moments/${id}/restore`, { method: 'POST' })
 
 // Settings

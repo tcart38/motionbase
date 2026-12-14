@@ -26,8 +26,9 @@ export const FIXED_COLUMNS = [
 ]
 
 // Version of the metadata.json layout. 1 (implicit, absent) derived source_url/author from the notes text and did
-// not carry description or source_post_id; 2 exports the stored columns directly. Restore accepts both.
-export const EXPORT_FORMAT_VERSION = 2
+// not carry description or source_post_id; 2 exports the stored columns directly; 3 adds an optional `moments` list per
+// file (accepted, undeleted moments). Restore accepts all three; older versions simply have no moments.
+export const EXPORT_FORMAT_VERSION = 3
 
 export const flag = (v) => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').toLowerCase())
 
@@ -88,7 +89,7 @@ export function relPath(filepath, mediaDir = config.mediaDir) {
 
 const nonEmpty = (v) => (typeof v === 'string' && v.trim() ? v : null)
 
-function makeRecord(row, tags, history, pathMap, mediaDir) {
+function makeRecord(row, tags, history, pathMap, mediaDir, moments = null) {
   // Stored columns win; the notes text is only a fallback for rows imported before those columns were filled.
   const parsed = parseNotes(row.notes)
   const source_url = nonEmpty(row.source_url) ?? parsed.source_url
@@ -123,6 +124,7 @@ function makeRecord(row, tags, history, pathMap, mediaDir) {
     tags,
   }
   if (history) rec.history = history
+  if (moments?.length) rec.moments = moments
   return rec
 }
 
@@ -151,6 +153,14 @@ export async function* filePages(db, { includeTrash = false, includeHistory = fa
       if (!tagsBy.has(t.file_id)) tagsBy.set(t.file_id, [])
       tagsBy.get(t.file_id).push({ category: t.category, name: t.name, source: t.source })
     }
+    // Accepted, undeleted moments by file: portable (times, text, tags by category/name; no ids).
+    const momentsBy = new Map()
+    for (const m of db.prepare(`SELECT * FROM moments WHERE file_id IN (${ph}) AND deleted_at IS NULL AND review_state = 'accepted' ORDER BY file_id, start_ms, id`).all(...ids)) {
+      const mtags = db.prepare(`SELECT c.name AS category, t.name FROM moment_tags mt JOIN tags t ON t.id = mt.tag_id JOIN tag_categories c ON c.id = t.category_id
+        WHERE mt.moment_id = ? AND mt.review_state = 'accepted' ORDER BY c.name, t.name`).all(m.id)
+      if (!momentsBy.has(m.file_id)) momentsBy.set(m.file_id, [])
+      momentsBy.get(m.file_id).push({ start_ms: m.start_ms, end_ms: m.end_ms, title: m.title, description: m.description ?? null, sound_cue: m.sound_cue ?? null, tags: mtags, created_by: m.created_by_label ?? null })
+    }
     const histBy = new Map()
     if (includeHistory) {
       for (const e of db.prepare(`SELECT * FROM file_events WHERE file_id IN (${ph}) ORDER BY id`).all(...ids)) {
@@ -163,7 +173,7 @@ export async function* filePages(db, { includeTrash = false, includeHistory = fa
     }
     yield rows.map((row) => ({
       row,
-      rec: makeRecord(row, tagsBy.get(row.id) || [], includeHistory ? histBy.get(row.id) || [] : null, pathMap, mediaDir),
+      rec: makeRecord(row, tagsBy.get(row.id) || [], includeHistory ? histBy.get(row.id) || [] : null, pathMap, mediaDir, momentsBy.get(row.id) || null),
     }))
     await tick()
   }

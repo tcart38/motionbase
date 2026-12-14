@@ -44,4 +44,9 @@ Click a moment to play just that range. The link button copies `/player/{id}?...
 ## Agents
 Read-only for now: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`, MCP tools `motionbase_get_moments` and `motionbase_search_moments`. Agents cannot create or change moments yet; AI-drafted moments will arrive as proposals that never mark a file reviewed.
 
-Not built yet: representative frames in the list, Library Files/Moments views, export and restore of moments, AI proposals (tables exist, unused).
+## Library, frames and export
+- Library has a Files / Moments switch (URL `mview=moments`, so Back returns to the same search). The search box holds the moment words, the tag picker next to the switch holds moment tags, and the filters above are whole-clip filters. Results are files with their matching moments as time chips and a line saying what matched (`Matched: pill (title), typography (tag)`); a chip opens the player at that range. Clips of one media group stay separate.
+- Each moment has a representative frame (the middle of its range): `GET /api/moments/{id}/frame.jpg?width=320`.
+- Export `metadata.json` (format_version 3) carries accepted moments; restore re-creates the ones that fit and are not already there (see EXPORT.md). Nothing is overwritten, and the dry run reports the same counts.
+
+Not built yet: AI proposals and Inbox review (tables exist, unused).

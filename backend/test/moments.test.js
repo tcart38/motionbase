@@ -105,3 +105,60 @@ test('tag merge and delete keep moment tags consistent and undoable', async () =
   await ctx.post(`/api/agent/v1/activity/${d.data.activity_id}/undo`, {}, H)
   assert.deepEqual(names(a.id), ['typography', 'wipe'])
 })
+
+test('export carries accepted moments and restore adds them back without touching existing ones', async () => {
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  const f = addFile(ctx, 'portable.mp4', { duration: 12, file_size: 1234 })
+  const a = (await ctx.post(`/api/files/${f}/moments`, { start_ms: 1000, end_ms: 2500, title: 'Keep me', description: 'd', sound_cue: 'whoosh', tag_ids: [tagA, tagB] })).data.moment
+  await ctx.post(`/api/files/${f}/moments`, { start_ms: 4000, end_ms: 5000, title: 'Gone soon' })
+  const gone = (await ctx.get(`/api/files/${f}/moments`)).data.moments.find((m) => m.title === 'Gone soon')
+  await ctx.del(`/api/moments/${gone.id}`)
+  ctx.db.prepare("UPDATE moments SET review_state = 'draft' WHERE id = (SELECT id FROM moments WHERE title = 'Pill typography' LIMIT 1)").run()
+
+  const exp = (await ctx.get('/api/export/metadata?format=json')).data
+  assert.equal(exp.format_version, 3)
+  const rec = exp.files.find((x) => x.filename === 'portable.mp4')
+  assert.equal(rec.moments.length, 1, 'deleted moments are not exported')
+  assert.deepEqual(rec.moments[0], { start_ms: 1000, end_ms: 2500, title: 'Keep me', description: 'd', sound_cue: 'whoosh', tags: [{ category: 'Technique', name: 'typography' }, { category: 'Technique', name: 'wipe' }], created_by: rec.moments[0].created_by })
+  assert.ok(!exp.files.find((x) => x.filename === 'reel.mp4')?.moments?.some((m) => m.title === 'Pill typography'), 'drafts are not exported')
+
+  // restore into the same library: everything already there
+  const again = (await ctx.post('/api/import/metadata', exp)).data
+  assert.equal(again.moments_added, 0)
+  assert.ok(again.moments_skipped.some((s) => s.includes('already there')))
+
+  // lose the moment, then dry-run (changes nothing) and real restore
+  ctx.db.prepare('DELETE FROM moments WHERE id = ?').run(a.id)
+  const dry = (await ctx.post('/api/import/metadata?dry_run=1', exp)).data
+  assert.equal(dry.moments_added, 1)
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM moments WHERE file_id = ? AND deleted_at IS NULL').get(f).n, 0)
+  const real = (await ctx.post('/api/import/metadata', exp)).data
+  assert.equal(real.moments_added, 1)
+  const back = (await ctx.get(`/api/files/${f}/moments`)).data.moments
+  assert.equal(back.length, 1)
+  assert.deepEqual([back[0].start_ms, back[0].end_ms, back[0].title, back[0].sound_cue], [1000, 2500, 'Keep me', 'whoosh'])
+  assert.deepEqual(back[0].tags.map((t) => t.name), ['typography', 'wipe'])
+
+  // a range that does not fit the file is reported, not applied
+  const bad = structuredClone(exp)
+  bad.files.find((x) => x.filename === 'portable.mp4').moments = [{ start_ms: 11000, end_ms: 99000, title: 'Too long', tags: [] }]
+  const r = (await ctx.post('/api/import/metadata', bad)).data
+  assert.equal(r.moments_added, 0)
+  assert.ok(r.moments_skipped.some((s) => s.includes('does not fit')))
+})
+
+test('a moment has a representative frame (middle of its range)', async (t) => {
+  const { hasFfmpeg } = await import('./helpers.js')
+  if (!hasFfmpeg) return t.skip('ffmpeg not installed')
+  const { spawnSync } = await import('child_process')
+  const path = await import('path')
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  const out = path.join(ctx.mediaDir, 'real.mp4')
+  spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x90:rate=10', '-pix_fmt', 'yuv420p', '-y', out])
+  const f = addFile(ctx, 'real.mp4', { filepath: out, duration: 2 })
+  const m = (await ctx.post(`/api/files/${f}/moments`, { start_ms: 500, end_ms: 1500, title: 'mid' })).data.moment
+  const r = await ctx.get(`/api/moments/${m.id}/frame.jpg`)
+  assert.equal(r.status, 200)
+  assert.match(r.headers.get('content-type'), /image\/jpeg/)
+  assert.ok(r.data.length > 200)
+})

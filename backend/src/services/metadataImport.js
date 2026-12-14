@@ -30,7 +30,7 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
     dry_run: !!dryRun, total: doc.files.length, matched: 0, matched_by_path: 0, matched_by_name_size: 0,
     unmatched: [], unmatched_count: 0, files_changed: 0,
     categories_created: 0, tags_created: 0, tags_added: 0, folders_created: 0, folders_set: 0,
-    notes_set: 0, source_fields_set: 0, notes_skipped: 0, favorites_set: 0, reviewed_set: 0, groups_created: 0, errors: [],
+    moments_added: 0, moments_skipped: [], moments_skipped_count: 0, notes_set: 0, source_fields_set: 0, notes_skipped: 0, favorites_set: 0, reviewed_set: 0, groups_created: 0, errors: [],
   }
   const err = (m) => { if (result.errors.length < 20) result.errors.push(m) }
 
@@ -179,6 +179,36 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
           .run(str(rec.reviewed_at), str(rec.reviewed_by) || 'user', row.id)
         result.reviewed_set++
         detail.reviewed = true
+      }
+
+      // moments (format_version 3): added when the file is a video the range fits in and no live moment already
+      // has the same range and title. Nothing existing is changed; conflicts are reported, never overwritten.
+      if (Array.isArray(rec.moments) && rec.moments.length) {
+        const file = db.prepare('SELECT id, file_type, duration, media_rev FROM files WHERE id = ?').get(row.id)
+        const dur = file.duration > 0 ? Math.round(file.duration * 1000) : 0
+        let n = 0
+        for (const m of rec.moments) {
+          const where = `${rel || filename} @${m?.start_ms}-${m?.end_ms}`
+          const skip = (why) => { result.moments_skipped_count++; if (result.moments_skipped.length < 50) result.moments_skipped.push(`${where}: ${why}`) }
+          const title = str(m?.title)?.trim()
+          if (!title || !Number.isInteger(m.start_ms) || !Number.isInteger(m.end_ms)) { skip('not a moment (needs title, start_ms, end_ms)'); continue }
+          if (file.file_type !== 'video' || !dur || m.start_ms < 0 || m.end_ms <= m.start_ms || m.end_ms > dur) { skip('range does not fit this file'); continue }
+          if (db.prepare('SELECT 1 FROM moments WHERE file_id = ? AND start_ms = ? AND end_ms = ? AND title = ? AND deleted_at IS NULL').get(row.id, m.start_ms, m.end_ms, title)) { skip('already there'); continue }
+          const { lastInsertRowid } = db.prepare(`INSERT INTO moments (file_id, start_ms, end_ms, title, description, sound_cue, media_rev, created_by_label)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(row.id, m.start_ms, m.end_ms, title.slice(0, 200), str(m.description)?.trim() || null, str(m.sound_cue)?.trim() || null, file.media_rev, str(m.created_by) || by?.label || null)
+          const seenSingle = new Set()
+          for (const raw of Array.isArray(m.tags) ? m.tags : []) {
+            const t = parseTag(raw)
+            if (!t || !t.category || !t.name) continue
+            const existing = catByName.get(t.category)
+            if (existing?.is_system) continue
+            const cat = ensureCategory(t.category)
+            if (cat.selection === 'single') { if (seenSingle.has(cat.id)) continue; seenSingle.add(cat.id) }
+            db.prepare('INSERT OR IGNORE INTO moment_tags (moment_id, tag_id, provenance) VALUES (?, ?, ?)').run(Number(lastInsertRowid), ensureTag(cat, t.name), 'user')
+          }
+          n++
+        }
+        if (n) { result.moments_added += n; detail.moments_added = n }
       }
 
       const gt = str(rec.group_title)?.trim()

@@ -9,14 +9,14 @@ import { Label } from '@/components/ui/label.jsx'
 import { Textarea } from '@/components/ui/textarea.jsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command.jsx'
-import { getMoments, createMoment, patchMoment, deleteMoment, restoreMoment } from '@/api/client.js'
+import { getMoments, createMoment, patchMoment, deleteMoment, restoreMoment, momentFrameUrl } from '@/api/client.js'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { checkTimes, formatMs } from '@/lib/moments.js'
 import { cn } from '@/lib/utils.js'
 
 export const momentsKey = (fileId) => ['moments', String(fileId)]
 
-function TagPicker({ value, onChange }) {
+export function TagPicker({ value, onChange }) {
   const { groups, tags } = useTaxonomy()
   const usable = groups.filter((g) => !g.is_system && g.tags.length)
   const byId = new Map(tags.map((t) => [t.id, t]))
@@ -167,6 +167,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
         {sorted.map((m) => (
           <li key={m.id} className={cn('rounded-lg border p-2', m.stale && 'border-amber-500/60')}>
             <div className="flex items-start gap-2">
+              <img src={momentFrameUrl(m, 160)} alt="" loading="lazy" className="h-10 w-16 shrink-0 rounded bg-muted object-cover" onError={(e) => { e.currentTarget.style.display = 'none' }} />
               <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => onPlay(m)} aria-label={`Play moment ${m.title}`}>
                 <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{formatMs(m.start_ms)} – {formatMs(m.end_ms)}</span>
                 <span className="w-full truncate text-xs font-medium">{m.title}</span>

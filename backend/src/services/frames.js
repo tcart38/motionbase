@@ -124,6 +124,17 @@ export async function getFrame(file, { index, count, width }) {
   ])
 }
 
+// One frame at an exact time (ms on media time, clamped to the clip). Cached per file, time and width.
+export async function getFrameAt(file, { ms, width = 320 }) {
+  if (file.file_type !== 'video') throw new HttpError(422, 'Only videos have frames at a time')
+  const maxMs = Math.max(0, Math.round((file.duration || 0) * 1000) - 1)
+  const t = Math.max(0, Math.min(Math.round(Number(ms) || 0), maxMs))
+  const w = clampInt(width, 320, 64, MAX_WIDTH)
+  const st = await sourceStat(file)
+  const out = path.join(config.framesDir, String(file.id), `at_${t}_${w}.jpg`)
+  return render(out, st, [...inputArgs(file, t / 1000), '-frames:v', '1', '-vf', `scale='min(${w},iw)':-2`, '-q:v', '3'])
+}
+
 const even = (n) => Math.max(2, Math.floor(n / 2) * 2)
 
 // Tile geometry so the whole sheet's longest side is <= MAX_SHEET_SIDE.

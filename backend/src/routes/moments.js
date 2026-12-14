@@ -3,6 +3,7 @@ import { getDb } from '../db/index.js'
 import { actorFromReq } from '../services/history.js'
 import { buildFileFilter } from '../services/fileQuery.js'
 import { searchMoments } from '../services/momentSearch.js'
+import { getFrameAt } from '../services/frames.js'
 import { requireMoments, listMoments, createMoment, updateMoment, deleteMoment, restoreMoment, getMoment, serializeMoment } from '../services/moments.js'
 
 // Mounted at /api. Everything answers 404 {code: 'moments_disabled'} while the moments_enabled setting is off.
@@ -21,9 +22,20 @@ router.post('/files/:id/moments', gate, (req, res) => {
 // q / moment_tags must match the same moment; the other filters are the Library's (whole-clip) filters.
 router.get('/moments/search', gate, (req, res) => {
   const db = getDb()
-  const { q = '', moment_tags: momentTags = '', limit, cursor, view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', uploader = '' } = req.query
-  const filter = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, uploader })
+  const { q = '', moment_tags: momentTags = '', limit, cursor, view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', uploader = '', duration_min: durationMin = '', duration_max: durationMax = '' } = req.query
+  const filter = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, uploader, durationMin, durationMax })
   res.json(searchMoments(db, { filter, q, momentTags, limit, cursor }))
+})
+// A representative frame: the middle of the range. The URL changes with the revision so edits refresh it.
+router.get('/moments/:id/frame.jpg', gate, async (req, res, next) => {
+  try {
+    const db = getDb()
+    const m = getMoment(db, id(req))
+    const file = db.prepare('SELECT * FROM files WHERE id = ? AND is_missing = 0').get(m.file_id)
+    if (!file) return res.status(404).json({ error: 'File not found' })
+    const jpg = await getFrameAt(file, { ms: Math.round((m.start_ms + m.end_ms) / 2), width: req.query.width })
+    res.set('Cache-Control', 'private, max-age=300').type('image/jpeg').sendFile(jpg)
+  } catch (e) { next(e) }
 })
 router.get('/moments/:id', gate, (req, res) => {
   const db = getDb()
