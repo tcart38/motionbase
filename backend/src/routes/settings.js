@@ -19,6 +19,7 @@ const PUBLIC = {
   scan_interval: { default: '30', parse: (v) => { const n = parseInt(v, 10); return Number.isNaN(n) || n < 0 ? { error: 'Invalid scan_interval' } : { value: String(n) } } },
   agent_requires_confirmation: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'agent_requires_confirmation must be a boolean' } },
   signups_enabled: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_enabled must be a boolean' } },
+  moments_enabled: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'moments_enabled must be a boolean' } },
   signups_require_approval: { default: 'true', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_require_approval must be a boolean' } },
 }
 

@@ -4,6 +4,7 @@
 //     same preview with needs_confirm: true),
 //   - is applied all-or-nothing,
 //   - is written to the activity log with a journal of inverse steps (see journal.js) so it can be undone.
+import { mergeMomentTags, removeMomentTags } from './moments.js'
 import { existsSync, renameSync } from 'fs'
 import path from 'path'
 import { HttpError } from './errors.js'
@@ -192,6 +193,7 @@ function mergeTagInto(db, journal, src, dst) {
     db.prepare('DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?').run(file_id, src.id)
     journal.fileTagRemoved(file_id, src.id, source)
   }
+  mergeMomentTags(db, journal, src.id, dst.id)
   journal.removed('tags', src.id)
   db.prepare('DELETE FROM tags WHERE id = ?').run(src.id)
   return moved
@@ -200,6 +202,7 @@ function mergeTagInto(db, journal, src, dst) {
 function deleteTagRow(db, journal, t) {
   const files = tagFiles(db, t.id)
   for (const { file_id, source } of files) { db.prepare('DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?').run(file_id, t.id); journal.fileTagRemoved(file_id, t.id, source) }
+  removeMomentTags(db, journal, t.id)
   journal.removed('tags', t.id)
   db.prepare('DELETE FROM tags WHERE id = ?').run(t.id)
   return files.length

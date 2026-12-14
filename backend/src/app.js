@@ -4,6 +4,8 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import { config } from './config.js'
 import filesRouter from './routes/files.js'
+import momentsRouter from './routes/moments.js'
+import { HttpError } from './services/errors.js'
 import groupsRouter from './routes/groups.js'
 import scanRouter from './routes/scan.js'
 import tagsRouter from './routes/tags.js'
@@ -46,6 +48,7 @@ export function createApp({ serveFrontend = config.isProd } = {}) {
   app.use('/thumbnails', express.static(config.thumbnailsDir))
 
   app.use('/api/files', filesRouter)
+  app.use('/api', momentsRouter)
   app.use('/api/groups', groupsRouter)
   app.use('/api/scan', scanRouter)
   app.use('/api/tags', tagsRouter)
@@ -77,7 +80,8 @@ export function createApp({ serveFrontend = config.isProd } = {}) {
     if (res.headersSent) return next(err)
     const status = err.status || err.statusCode || 500
     if (status === 500) console.error(err)
-    res.status(status).json({ error: status >= 500 ? 'Internal server error' : err.message })
+    const extra = err instanceof HttpError && status < 500 ? Object.fromEntries(['code', 'current'].filter((k) => err[k] !== undefined).map((k) => [k, err[k]])) : {}
+    res.status(status).json({ error: status >= 500 ? 'Internal server error' : err.message, ...extra })
   })
 
   return app
