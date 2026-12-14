@@ -99,9 +99,9 @@ export default function Library() {
 
   const query = useInfiniteQuery({
     queryKey: ['files', 'library', queryParams],
-    queryFn: ({ pageParam }) => getFiles({ ...queryParams, page: pageParam, limit: PAGE_SIZE }),
-    initialPageParam: 1,
-    getNextPageParam: (last, all) => (all.length * PAGE_SIZE < last.total ? all.length + 1 : undefined),
+    queryFn: ({ pageParam }) => getFiles({ ...queryParams, keyset: '1', cursor: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
   const files = useMemo(() => {
     const seen = new Set()

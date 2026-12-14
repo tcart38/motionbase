@@ -4,6 +4,11 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- **Library and Inbox page with a cursor instead of offsets.** `GET /api/files?keyset=1` returns `next_cursor` (and `total` on the first page); pass it back as `cursor`. Files that arrive, change or leave between requests can no longer cause skips or repeats. `page`/offset still works.
+- **Every list order now ends in the file id**, so equal dates, names and durations (and the file list without `collapse`) have one fixed order.
+- **"Next file" uses an indexed neighbour lookup** instead of loading every matching id. From a file that no longer matches the filter (just reviewed, say) it lands on that file's neighbour rather than the first file. Migration 13 adds sort indexes (additive).
+
 ## [0.11.2]
 
 ### Security
