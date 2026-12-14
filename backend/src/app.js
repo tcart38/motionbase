@@ -1,3 +1,4 @@
+import catalogRouter from './routes/catalog.js'
 import express from 'express'
 import cors from 'cors'
 import path from 'path'
@@ -47,6 +48,7 @@ export function createApp({ serveFrontend = config.isProd } = {}) {
   // Serve generated thumbnails
   app.use('/thumbnails', express.static(config.thumbnailsDir))
 
+  app.use('/api/catalog', catalogRouter)
   app.use('/api/files', filesRouter)
   app.use('/api', momentsRouter)
   app.use('/api/groups', groupsRouter)

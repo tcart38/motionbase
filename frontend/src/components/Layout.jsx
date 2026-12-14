@@ -1,7 +1,8 @@
+import { useAuth } from '@/context/AuthContext.jsx'
 import React, { Suspense, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  RiFilmLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
+  RiFilmLine, RiSparklingLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
 } from '@remixicon/react'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
@@ -20,12 +21,14 @@ import { useFileCounts } from '@/hooks/useInboxCount.js'
 const navItems = [
   { to: '/library', icon: RiFilmLine, label: 'Library', total: true },
   { to: '/inbox', icon: RiInboxLine, label: 'Inbox', badge: true },
+  { to: '/catalog', icon: RiSparklingLine, label: 'AI Catalog', admin: true },
   { to: '/add-media', icon: RiAddCircleLine, label: 'Add Media' },
   { to: '/trash', icon: RiDeleteBinLine, label: 'Trash', trash: true },
   { to: '/settings', icon: RiSettings3Line, label: 'Settings' },
 ]
 
 export default function Layout() {
+  const { isAdmin } = useAuth()
   const { scanning, scan } = useScan()
   const { data: counts } = useFileCounts()
   const inboxCount = counts?.inbox ?? 0
@@ -68,7 +71,7 @@ export default function Layout() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {navItems.map(({ to, icon: Icon, label, badge, total, trash }) => (
+                {navItems.filter(item => !item.admin || isAdmin).map(({ to, icon: Icon, label, badge, total, trash }) => (
                   <SidebarMenuItem key={to}>
                     <SidebarMenuButton
                       tooltip={label}

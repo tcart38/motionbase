@@ -11,7 +11,7 @@ Base URL: `http://<host>:<port>/api/agent/v1`
 - **Attribution.** Agent changes appear in each file's History as `<token name> (agent)` and are attributed to the token's owner (the env token `AGENT_API_TOKEN` has no owner). Files added by people show an `uploader`.
 - **Agents cannot touch system categories** (currently "Aspect Ratio"); such tags are preserved and any attempt to add/remove them is rejected.
 - **Atomic bulk writes.** Up to 500 updates per request. Every item is validated first; if any fails, nothing is applied and the response is `422` with per-item errors. `dry_run: true` returns exactly what would change and writes nothing.
-- **Undo.** Every write is recorded in the activity log with before/after snapshots. Revert from the UI or `POST /api/activity/{id}/revert`. Reverting restores the affected files to their earlier state (tags, notes, folder, favorite, review state); it overwrites later edits to those files.
+- **Undo.** Legacy batch changes are recorded in the activity log with before/after snapshots. Revert from the UI or `POST /api/activity/{id}/revert`. Reverting restores the affected files to their earlier state (tags, notes, folder, favorite, review state); a stale snapshot returns 409 to preserve later edits. Catalog runs use their own selective undo.
 - **Provenance.** Tags added through the API are stored with `source: "agent"` (UI tags are `"user"`, automatic aspect-ratio tags `"system"`), so the UI can show an AI badge and filter by it.
 - **Confirmation mode.** The setting `agent_requires_confirmation` (default `false`; `PUT /api/settings {"agent_requires_confirmation": true}`) controls what `mark_reviewed` does. Off: the file is marked reviewed and leaves the Inbox. On: only `agent_reviewed_at` is stamped; the file has status `needs_review` and stays in the Inbox until a person confirms it.
 
@@ -212,7 +212,9 @@ curl -X POST http://localhost:3001/api/activity/17/revert    # UI endpoint, no t
 
 Taxonomy creations appear in the log but cannot be reverted (delete the tag/category/folder in Settings instead).
 
-## Suggested agent workflow prompt
+## Legacy triage prompt
+
+For cataloging with original video review, use the [catalog workflow](MCP.md#full-video-cataloging). The following example is for thumbnail triage only.
 
 Copy this into an agent's instructions (replace the base URL, keep the token in an environment variable or secret store, never in the prompt):
 
@@ -262,3 +264,17 @@ Named time ranges inside a clip. Off by default: while an admin has not turned o
 - `POST /files/{id}/analysis-proposals` proposes moments, tags, a description and measurements as drafts for a person to review in the Inbox (see `docs/MOMENTS.md`). Body: `idempotency_key` (required), `dry_run`, `media_rev`, `moments[]`, `fields[]`, `measurements[]`, `model`, `provider`, `prompt_version`, `input_modes`. Never marks the file reviewed. Identical proposals a person rejected come back as `skipped: previously_rejected`. `GET` on the same path lists proposals and decisions.
 
 MCP: `motionbase_get_moments`, `motionbase_search_moments`, `motionbase_propose_moments`, `motionbase_get_proposals`. To look at a moment use `motionbase_view_contact_sheet` with `start` / `end` in seconds.
+
+## Catalog API
+
+Use the [full-video workflow](MCP.md#full-video-cataloging) for library sweeps. Catalog-only tokens can read status, taxonomy and the style guide and call the following routes under `/api/agent/v1`. Admins manage runs in the dashboard.
+
+| Method and path | Request |
+|---|---|
+| GET /catalog | List run IDs and progress |
+| POST /catalog/next | `run_id`, optional `owner`. A waiting response indicates open leases |
+| POST /catalog/renew | `lease` |
+| POST /catalog/sequence | `lease`, `start` and `end` in seconds, optional `count` |
+| POST /catalog/submit | `lease`, `model`, `evidence`, `outcome` (done, review, failed), `watched_full_video`, `dry_run`, optional `tags` array of {category_id, name} |
+
+Preview with `dry_run: true` before submitting. Successful submission consumes the lease. Check progress after any ambiguous network failure. Expired leases return to the queue. Legacy queue claims skip flagged clips and still images. Use the next-batch queue counts to distinguish remaining work from active leases.

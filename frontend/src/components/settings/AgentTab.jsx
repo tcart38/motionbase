@@ -40,8 +40,8 @@ function ConfirmationCard() {
         <div className="grid gap-1">
           <Label htmlFor="agent-confirm" className="text-sm">Require my confirmation</Label>
           <p className="text-xs text-muted-foreground">
-            When on, files an agent has tagged stay in your Inbox under "Needs review" until you confirm them.
-            When off, agent changes count as reviewed straight away (you can still revert them below).
+            When on, catalog runs send all tag additions to AI Catalog for approval. Other agent reviews stay in your Inbox.
+            Catalog runs always preserve your Inbox decisions.
             {!isAdmin && ' Only an administrator can change this.'}
           </p>
         </div>
@@ -56,10 +56,11 @@ function TokenCard() {
   const qc = useQueryClient()
   const { data: tokens, isLoading } = useQuery({ queryKey: ['tokens'], queryFn: getTokens })
   const [name, setName] = useState('')
+  const [catalogOnly, setCatalogOnly] = useState(true)
   const [created, setCreated] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const create = useMutation({
-    mutationFn: () => createApiToken(name.trim()),
+    mutationFn: () => createApiToken(name.trim(), catalogOnly),
     onSuccess: (t) => { setCreated(t); setName(''); qc.invalidateQueries({ queryKey: ['tokens'] }) },
     onError: (e) => toast.error(e.message),
   })
@@ -90,6 +91,12 @@ function TokenCard() {
             <Label htmlFor="token-name">Token name</Label>
             <Input id="token-name" placeholder="e.g. triage agent" className="w-56" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
+          <label className="grid gap-1.5 text-xs">Access
+            <select className="h-8 rounded-md border bg-background px-2" value={catalogOnly ? 'catalog' : 'full'} onChange={e => setCatalogOnly(e.target.value === 'catalog')}>
+              <option value="catalog">Video cataloging only</option>
+              <option value="full">Full agent access</option>
+            </select>
+          </label>
           <Button type="submit" disabled={!name.trim() || create.isPending}><RiAddLine /> Create token</Button>
         </form>
 
@@ -109,7 +116,7 @@ function TokenCard() {
               <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 truncate text-sm font-medium">
-                    {t.name} {t.revoked_at && <Badge variant="secondary">revoked</Badge>}
+                    {t.name} <Badge variant="secondary">{t.catalog_only ? "Catalog only" : "Full access"}</Badge> {t.revoked_at && <Badge variant="secondary">revoked</Badge>}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     <code>{t.token_prefix}…</code> · created {when(t.created_at)} · last used {when(t.last_used_at)}

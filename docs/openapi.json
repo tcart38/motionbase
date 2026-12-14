@@ -1018,6 +1018,225 @@
         }
       }
     },
+    "/catalog": {
+      "get": {
+        "summary": "List catalog runs and progress",
+        "responses": {
+          "200": {
+            "description": "Run summaries"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/catalog/next": {
+      "post": {
+        "summary": "Claim one full video",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "run_id"
+                ],
+                "properties": {
+                  "run_id": {
+                    "type": "integer"
+                  },
+                  "owner": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
+    "/catalog/renew": {
+      "post": {
+        "summary": "Extend lease by an hour",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lease"
+                ],
+                "properties": {
+                  "lease": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
+    "/catalog/sequence": {
+      "post": {
+        "summary": "Sample a short motion sequence",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lease",
+                  "start",
+                  "end"
+                ],
+                "properties": {
+                  "lease": {
+                    "type": "string"
+                  },
+                  "start": {
+                    "type": "number"
+                  },
+                  "end": {
+                    "type": "number"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 12
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
+    "/catalog/submit": {
+      "post": {
+        "summary": "Submit full-video review",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "lease",
+                  "model",
+                  "outcome",
+                  "evidence",
+                  "dry_run",
+                  "watched_full_video"
+                ],
+                "properties": {
+                  "lease": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "enum": [
+                      "done",
+                      "review",
+                      "failed"
+                    ]
+                  },
+                  "evidence": {
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "watched_full_video": {
+                    "type": "boolean"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "category_id",
+                        "name"
+                      ],
+                      "properties": {
+                        "category_id": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
     "/queue/next-batch": {
       "post": {
         "summary": "Claim the next batch AND get taxonomy, style guide, examples and workflow rules in one call",

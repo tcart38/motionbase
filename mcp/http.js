@@ -7,7 +7,7 @@ import { createServer } from './src.js'
  * `publicBase` the address the client used to reach this server (for download links). The token is forwarded so every tool call runs with the caller's own permissions and audit trail.
  */
 export async function handleMcpHttp(req, res, { baseUrl, token, publicBase }) {
-  const server = createServer({ MOTIONBASE_URL: baseUrl, MOTIONBASE_TOKEN: token, MOTIONBASE_PUBLIC_URL: publicBase })
+  const server = createServer({ MOTIONBASE_CATALOG_ONLY: req.agent?.catalogOnly, MOTIONBASE_URL: baseUrl, MOTIONBASE_TOKEN: token, MOTIONBASE_PUBLIC_URL: publicBase })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
   res.on('close', () => { transport.close(); server.close() })
   await server.connect(transport)

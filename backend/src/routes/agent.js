@@ -1,3 +1,4 @@
+import { agentCatalog } from './catalog.js'
 import { Router } from 'express'
 import { existsSync, readFileSync } from 'fs'
 import path from 'path'
@@ -50,6 +51,7 @@ router.get('/', (req, res) => {
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [
+      'GET /catalog', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
       'GET /status', 'GET /taxonomy', 'GET /files/{id}/moments', 'GET /moments/search', 'POST|GET /files/{id}/analysis-proposals',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',
@@ -70,6 +72,11 @@ router.get('/', (req, res) => {
 router.get('/openapi.json', (req, res) => res.json(buildOpenApi(version)))
 
 router.use(agentAuth)
+router.use('/catalog', agentCatalog)
+router.use((req,res,next) => {
+  if (!req.agent.catalogOnly || (req.method === 'GET' && ['/taxonomy','/status','/style-guide'].includes(req.path))) return next()
+  res.status(403).json({error:'Catalog-only token. Use motionbase_catalog_next and motionbase_catalog_submit.'})
+})
 
 // ---- helpers ----------------------------------------------------------------
 
@@ -195,7 +202,7 @@ export function buildTaxonomy(db) {
   return {
     categories: cats.map((c) => ({
       id: c.id, name: c.name, description: c.description, selection: c.selection,
-      is_system: !!c.is_system, // system categories are read-only for agents
+      catalog_policy: c.catalog_policy, is_system: !!c.is_system, // system categories are read-only for agents
       tags: tags.filter((t) => t.category_id === c.id).map(({ category_id, ...t }) => t),
     })),
     folders: folders.map((f) => ({
@@ -627,7 +634,7 @@ function claimFiles(db, agent, body) {
   const rows = db.transaction(() => {
     const picked = db.prepare(`
       SELECT f.* FROM files f
-      WHERE ${where} AND (f.lease_until IS NULL OR f.lease_until <= ?)
+      WHERE ${where} AND f.file_type='video' AND f.flagged_at IS NULL AND (f.lease_until IS NULL OR f.lease_until <= ?)
       ORDER BY f.id LIMIT ?
     `).all(...params, now.toISOString(), limit)
     const upd = db.prepare('UPDATE files SET lease_owner = ?, lease_until = ? WHERE id = ?')
@@ -646,6 +653,9 @@ router.post('/queue/claim', (req, res) => {
 router.post('/queue/next-batch', (req, res) => {
   const db = getDb()
   const claim = claimFiles(db, req.agent, { limit: 8, ...req.body })
+  const {where,params} = buildFileFilter(db,{status:req.body?.status || 'pending'})
+  const queue = db.prepare(`SELECT COUNT(*) AS eligible, COUNT(CASE WHEN lease_until>? THEN 1 END) AS leased
+    FROM files f WHERE ${where} AND f.file_type='video' AND f.flagged_at IS NULL`).get(new Date().toISOString(),...params)
   const nEx = clampInt(req.body?.examples, 3, 0, 10)
   const examples = nEx ? serializeFiles(db, db.prepare(`
     SELECT f.* FROM files f WHERE f.reviewed_at IS NOT NULL AND f.deleted_at IS NULL AND f.is_missing = 0
@@ -655,6 +665,7 @@ router.post('/queue/next-batch', (req, res) => {
   res.json({
     ...claim,
     claimed: claim.files.length,
+    queue: { ...queue, available: queue.eligible - queue.leased, finished: queue.eligible === 0 },
     remaining: { pending: count('pending'), flagged: count('flagged') },
     taxonomy: buildTaxonomy(db),
     style_guide: getStyleGuide(db),

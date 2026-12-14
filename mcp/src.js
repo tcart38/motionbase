@@ -39,9 +39,33 @@ export function createServer(env = process.env, fetchImpl = fetch) {
 
   const server = new McpServer({ name: 'motionbase', version: '0.11.2' })
   const tool = (name, description, shape, handler) =>
+    (!env.MOTIONBASE_CATALOG_ONLY || name.startsWith('motionbase_catalog_') || ['motionbase_taxonomy','motionbase_status'].includes(name)) &&
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
     })
+
+  tool('motionbase_catalog_runs', 'List video catalog runs and progress. Choose the user-requested run, then read motionbase_taxonomy for category policies and style guide.', {},
+    async () => text(await call('GET','/catalog')))
+  tool('motionbase_catalog_next', 'Claim one original video. Download the URL in a single GET to a temporary file and use video understanding across its entire duration, including audio. Never substitute stills. If unavailable submit failed. Waiting means another lease is active.',
+    {run_id:z.number().int().positive(), owner:z.string().optional()},
+    async a => {
+      const item = await call('POST','/catalog/next',{body:a})
+      const result = text(item)
+      if (item.url) result.content.push({type:'resource_link',uri:item.url,name:item.filename,mimeType:item.mime_type,size:item.bytes})
+      return result
+    })
+  tool('motionbase_catalog_renew','Extend the current video lease by one hour during a long review.',
+    {lease:z.string()},async a => text(await call('POST','/catalog/renew',{body:a})))
+  tool('motionbase_catalog_sequence','Optional close inspection of a motion detail in seconds. Does not count as watching the video.',
+    {lease:z.string(),start:z.number().nonnegative(),end:z.number().positive(),count:z.number().int().min(2).max(12).optional()},
+    async a => {
+      const {frames} = await call('POST','/catalog/sequence',{body:a})
+      return {content:frames.flatMap(f=>[{type:'text',text:f.ms+' ms'},{type:'image',mimeType:'image/jpeg',data:f.data}])}
+    })
+  tool('motionbase_catalog_submit','Preview with dry_run:true then repeat with false. Only attest watched_full_video after reviewing the entire video with a video tool. Give time-specific observations. Use review for uncertainty, failed without tags for inaccessible or incomplete video.',
+    {lease:z.string(),model:z.string(),evidence:z.string().min(1).max(2000),outcome:z.enum(['done','review','failed']),
+      watched_full_video:z.boolean(),dry_run:z.boolean(),tags:z.array(z.object({category_id:z.number().int(),name:z.string()})).max(60).optional()},
+    async a => text(await call('POST','/catalog/submit',{body:a})))
 
   tool('motionbase_status',
     'Start here. Counts of pending / needs-review / reviewed / untagged videos in the MotionBase library, and whether frame extraction is available.',
@@ -330,17 +354,18 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   // ---- autonomy ----------------------------------------------------------------------------------------------------
 
   tool('motionbase_next_batch',
-    'Start of the categorize loop in ONE call: claims the next batch of videos and returns them with the taxonomy, the style guide, a few already-reviewed examples and the workflow rules. With images:true each file also comes back as a contact-sheet image so you can decide straight away. Then tag with motionbase_update_files (dry_run first); when unsure use flag instead of guessing; call this again for the next batch.',
+    'Legacy thumbnail triage only. Use motionbase_catalog_next for full-video cataloging. This tool claims the next batch of videos and returns them with the taxonomy, the style guide, a few already-reviewed examples and the workflow rules. With images:true each file also comes back as a contact-sheet image so you can decide straight away. Then tag with motionbase_update_files (dry_run first); when unsure use flag instead of guessing; call this again for the next batch.',
     {
       limit: z.number().int().min(1).max(100).optional().describe('Default 8'), status: z.enum(['pending', 'untagged', 'needs_review']).optional(),
       lease_seconds: z.number().int().min(30).max(3600).optional(), owner: z.string().optional(), examples: z.number().int().min(0).max(10).optional(),
-      images: z.boolean().optional().describe('Include one contact sheet image per file (first 6 files)'),
+      images: z.boolean().optional().describe('Include one contact sheet image per file (up to 6 claims per image batch)'),
     },
     async ({ images, ...body }) => {
+      if (images) body.limit = Math.min(body.limit ?? 6, 6)
       const data = await call('POST', '/queue/next-batch', { body })
       const out = [{ type: 'text', text: JSON.stringify(data, null, 2) }]
       if (images) {
-        for (const f of data.files.slice(0, 6)) {
+        for (const f of data.files) {
           try {
             const r = await call('GET', `/files/${f.id}/contact-sheet.jpg`, { query: { count: 9 }, binary: true })
             out.push({ type: 'text', text: `File ${f.id} (${f.filename}), tile timestamps: ${r.headers.get('x-frame-times') || ''}` })

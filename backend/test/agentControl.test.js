@@ -364,7 +364,8 @@ test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simula
   const id = addFile(ctx, 'cpp.mp4', { filepath: p, duration: 3 })
   const { hooks, resetDetection } = await import('../src/services/transcribe.js')
   const orig = hooks.run, env = { bin: process.env.WHISPER_CPP_BIN, model: process.env.WHISPER_MODEL }
-  process.env.WHISPER_CPP_BIN = '/usr/local/bin/whisper-cli'; process.env.WHISPER_MODEL = '/opt/whisper/model.bin'
+  process.env.WHISPER_CPP_BIN = '/usr/local/bin/whisper-cli'; process.env.WHISPER_MODEL = path.join(ctx.dataDir, 'mock-model.bin')
+  writeFileSync(process.env.WHISPER_MODEL, 'mock')
   let called
   hooks.run = async (cmd, args, o) => {
     if (cmd === '/usr/local/bin/whisper-cli') {
@@ -383,7 +384,7 @@ test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simula
     assert.equal(r.status, 'ok'); assert.equal(r.text, 'Hello world. Second part.'); assert.equal(r.language, 'en')
     assert.deepEqual(r.segments[1], { start: 1.5, end: 2.8, text: 'Second part.' })
     assert.match(r.model, /^whisper\.cpp:/)
-    assert.deepEqual(called.slice(0, 4), ['-m', '/opt/whisper/model.bin', '-f', called[3]])
+    assert.deepEqual(called.slice(0, 4), ['-m', process.env.WHISPER_MODEL, '-f', called[3]])
     assert.match(called[3], /audio\.wav$/)
   } finally {
     hooks.run = orig; resetDetection()

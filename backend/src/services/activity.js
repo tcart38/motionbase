@@ -66,8 +66,7 @@ export function getActivity(db, id) {
   }
 }
 
-// Restore every file in the entry to its pre-change snapshot. Later edits to the same
-// files (by anyone) are overwritten.
+// Refuse a stale snapshot rather than overwriting edits made since the batch.
 export function revertActivity(db, id, { by } = {}) {
   return db.transaction(() => {
     const row = db.prepare('SELECT * FROM agent_activity WHERE id = ?').get(id)
@@ -79,6 +78,13 @@ export function revertActivity(db, id, { by } = {}) {
     if (row.undo_json) applyUndo(db, row.undo_json)
     const before = row.before_json ? JSON.parse(row.before_json) : {}
     const tagExists = db.prepare('SELECT 1 FROM tags WHERE id = ?')
+    const after = row.after_json ? JSON.parse(row.after_json) : {}
+    const paths = getPathMap(db)
+    for (const id of Object.keys(before)) {
+      if (after[id] && JSON.stringify(snapshotFile(db, Number(id), paths)) !== JSON.stringify(after[id])) {
+        throw new HttpError(409, `File ${id} changed after this batch. Later edits were preserved.`)
+      }
+    }
     let restored = 0
     for (const [fileId, snap] of Object.entries(before)) {
       if (!snap || !db.prepare('SELECT 1 FROM files WHERE id = ?').get(fileId)) continue

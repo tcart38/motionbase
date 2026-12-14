@@ -113,7 +113,7 @@ export const updateSettings = (body) => request('/settings', { method: 'PUT', bo
 
 // Agent API: tokens and activity
 export const getTokens = () => request('/tokens')
-export const createApiToken = (name) => request('/tokens', { method: 'POST', body: { name } })
+export const createApiToken = (name, catalog_only = false) => request('/tokens', { method: 'POST', body: { name, catalog_only } })
 export const revokeApiToken = (id) => request(`/tokens/${id}`, { method: 'DELETE' })
 export const getActivity = (params = {}) => {
   const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null)).toString()
@@ -167,3 +167,5 @@ export async function importMetadata(text, { dryRun, overwriteNotes }) {
   if (!res.ok) throw await parseError(res)
   return res.json()
 }
+
+export const catalog = (path = '', body) => request('/catalog' + path, body ? { method: 'POST', body } : {})

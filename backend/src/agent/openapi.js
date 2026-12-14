@@ -41,6 +41,11 @@ export function buildOpenApi(version) {
     confirm: { type: 'boolean', default: false, description: 'Required to apply a destructive change; without it nothing changes and needs_confirm is true in the preview.' },
     dry_run: flags.dry_run,
   }
+  const catalogOp = (summary, required, properties) => ({post:{
+    summary, requestBody:{required:true,...json({type:'object',required,properties})},
+    responses:{200:{description:'Catalog result'},400:{description:'Invalid request'},401:errs[401],409:{description:'Run, lease or source changed'}}
+  }})
+  const lease = {type:'string'}
   const op = (summary, properties) => ({ post: { summary, requestBody: { required: true, ...json({ type: 'object', properties: { ...properties, ...safety } }) }, responses: { 200: { description: 'Result: {action, applied, dry_run, needs_confirm, activity_id, ...}. Applied changes can be undone with POST /activity/{id}/undo.', ...json(ref('OpResult')) }, ...errs } } })
 
   return {
@@ -106,6 +111,14 @@ export function buildOpenApi(version) {
       '/taxonomy/edit': op('Rename, update, move, merge, delete, reorder categories and tags (action: rename_category, update_category, rename_tag, update_tag, move_tag, merge_tags, merge_categories, delete_tag, delete_category, reorder_categories, reorder_tags). merge_* and delete_* need confirm', { action: { type: 'string' }, category: { type: 'string' }, tag: { type: 'string' }, new_name: { type: 'string' }, description: { type: ['string', 'null'] }, selection: { enum: ['single', 'multi'] }, to_category: { type: 'string' }, into_category: { type: 'string' }, into_tag: { type: 'string' }, order: { type: 'array', items: { type: 'string' } } }),
       '/folders/edit': op('Rename, move or delete a folder (action: rename, move, delete). Delete moves contents up one level and needs confirm', { action: { enum: ['rename', 'move', 'delete'] }, folder: { type: ['string', 'integer'] }, new_name: { type: 'string' }, to: { type: ['string', 'integer', 'null'] }, position: { type: 'integer' } }),
       '/style-guide': { get: { summary: 'The stored taxonomy style guide', responses: { 200: { description: '{style_guide}' }, 401: errs[401] } }, put: { summary: 'Set or append to the style guide (logged, undoable)', requestBody: { required: true, ...json({ type: 'object', required: ['text'], properties: { text: { type: 'string' }, mode: { enum: ['replace', 'append'] }, dry_run: flags.dry_run } }) }, responses: { 200: { description: 'Result with activity_id' }, ...errs } } },
+      '/catalog': { get: { summary:'List catalog runs and progress', responses:{200:{description:'Run summaries'},401:errs[401]} } },
+      '/catalog/next': catalogOp('Claim one full video',['run_id'],{run_id:{type:'integer'},owner:{type:'string'}}),
+      '/catalog/renew': catalogOp('Extend lease by an hour',['lease'],{lease}),
+      '/catalog/sequence': catalogOp('Sample a short motion sequence',['lease','start','end'],{lease,start:{type:'number'},end:{type:'number'},count:{type:'integer',minimum:2,maximum:12}}),
+      '/catalog/submit': catalogOp('Submit full-video review',['lease','model','outcome','evidence','dry_run','watched_full_video'],{
+        lease, model:{type:'string'}, outcome:{enum:['done','review','failed']}, evidence:{type:'string'}, dry_run:{type:'boolean'},watched_full_video:{type:'boolean'},
+        tags:{type:'array',items:{type:'object',required:['category_id','name'],properties:{category_id:{type:'integer'},name:{type:'string'}}}}
+      }),
       '/queue/next-batch': { post: { summary: 'Claim the next batch AND get taxonomy, style guide, examples and workflow rules in one call', requestBody: { ...json({ type: 'object', properties: { limit: { type: 'integer', default: 8, maximum: 100 }, status: { type: 'string', default: 'pending' }, lease_seconds: { type: 'integer' }, owner: { type: 'string' }, examples: { type: 'integer', default: 3, maximum: 10 } } }) }, responses: { 200: { description: '{files, taxonomy, style_guide, examples, remaining, workflow, ...lease}' }, 401: errs[401] } } },
       '/activity/{id}/undo': { parameters: [idParam], post: { summary: 'Undo one of this token\'s own logged changes', responses: { 200: { description: 'Reverted' }, 403: { description: 'Not your change' }, 404: { description: 'Not found' }, 409: { description: 'Already reverted' }, 401: errs[401] } } },
       '/health': { get: { summary: 'Health check: missing files, failed imports, files without thumbnail/duration, unused tags, tool availability, disk space', responses: { 200: { description: '{ok, errors, warnings, issues[], tools, disk, counts}' }, 401: errs[401] } } },

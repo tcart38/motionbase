@@ -41,3 +41,53 @@ test('/mcp GET is not allowed (stateless)', async () => {
   const res = await fetch(`${ctx.baseUrl}/mcp`, { headers: H })
   assert.equal(res.status, 405)
 })
+
+test('video catalog: full download, dry run, policy review and selective undo', async () => {
+  const { addFile } = await import('./helpers.js')
+  const { execFileSync } = await import('node:child_process')
+  const { hasFfmpeg } = await import('./helpers.js')
+  const { db } = ctx
+  const folder = db.prepare("INSERT INTO folders(name) VALUES('Pilot')").run().lastInsertRowid
+  const file = addFile(ctx,'watch.mp4',{folder_id:folder,reviewed_at:'2025-01-01',duration:3})
+  if (hasFfmpeg) execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','testsrc=size=160x90:rate=10:duration=3','-pix_fmt','yuv420p',ctx.mediaDir+'/watch.mp4'])
+  addFile(ctx,'skip.jpg',{folder_id:folder,file_type:'image'})
+  const cat = (await ctx.post('/api/categories',{name:'Animation'})).data.id
+  const t = (await ctx.post('/api/tokens',{name:'cataloger',catalog_only:true})).data
+  const headers = {...H, Authorization:'Bearer '+t.token}
+  const tools = (await rpc('tools/list',{},headers)).data.result.tools
+  assert(!tools.some(t=>t.name==='motionbase_update_files'))
+  assert.equal((await ctx.post('/api/agent/v1/files/bulk',{},headers)).status,403)
+  const call = async (name,args,fail=false) => {
+    const r = (await rpc('tools/call',{name:'motionbase_catalog_'+name,arguments:args},headers)).data.result
+    assert.equal(!!r.isError,fail,r.content[0].text)
+    if (!fail) return name==='sequence' ? r.content : JSON.parse(r.content[0].text)
+  }
+  const run = (await ctx.post('/api/catalog',{scope:'folder',folder,name:'Test'})).data
+  assert.equal(run.total,1)
+  const next = () => call('next',{run_id:run.id})
+  const video = await next()
+  assert.equal(video.file_id,file)
+  assert.equal((await next()).status,'waiting')
+  const args = {lease:video.lease,model:'test',outcome:'done',watched_full_video:true,evidence:'test fixture',tags:[{category_id:cat,name:'Motion'}],dry_run:true}
+  await call('submit',args,true)
+  const partial = await fetch(video.url,{headers:{Range:'bytes=0-0'}})
+  assert.equal(partial.status,206)
+  await partial.arrayBuffer()
+  await call('submit',args,true)
+  assert.equal((await (await fetch(video.url)).arrayBuffer()).byteLength,video.bytes)
+  if (hasFfmpeg) {
+    const frames = await call('sequence',{lease:video.lease,start:0,end:1,count:2})
+    assert.equal(frames.filter(f=>f.type==='image' && Buffer.from(f.data,'base64')[0]===255).length,2)
+  }
+  await call('submit',{...args,watched_full_video:false},true)
+  assert.equal((await call('submit',args)).state,'review')
+  assert.equal((await call('submit',{...args,dry_run:false})).state,'review')
+  assert.equal((await next()).status,'finished')
+  const root = '/api/catalog/'+run.id
+  assert.equal((await ctx.post(root+'/review/'+file,{approve:true})).status,200)
+  assert.equal(db.prepare('SELECT count(*) n FROM file_tags WHERE file_id=?').get(file).n,1)
+  db.prepare("UPDATE files SET notes='keep' WHERE id=?").run(file)
+  assert.equal((await ctx.post(root+'/undo',{confirm:true})).status,200)
+  assert.equal(db.prepare('SELECT notes FROM files WHERE id=?').get(file).notes,'keep')
+  assert.equal(db.prepare('SELECT count(*) n FROM tags WHERE category_id=?').get(cat).n,0)
+})

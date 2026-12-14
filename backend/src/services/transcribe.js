@@ -24,7 +24,7 @@ export async function detectBackend() {
     const forced = process.env.TRANSCRIBE_BACKEND
     const ok = async (cmd, args) => { try { await hooks.run(cmd, args, { timeout: 20000 }); return true } catch { return false } }
     const cpp = process.env.WHISPER_CPP_BIN
-    if ((!forced || forced === 'whisper.cpp') && cpp && process.env.WHISPER_MODEL && await ok(cpp, ['--help'])) return 'whisper.cpp'
+    if ((!forced || forced === 'whisper.cpp') && cpp && process.env.WHISPER_MODEL && await fs.stat(process.env.WHISPER_MODEL).then(s => s.isFile() && s.size > 0, () => false) && await ok(cpp, ['--help'])) return 'whisper.cpp'
     if ((!forced || forced === 'faster-whisper') && await ok('python3', ['-c', 'import faster_whisper'])) return 'faster-whisper'
     if ((!forced || forced === 'whisper') && await ok('python3', ['-c', 'import whisper'])) return 'whisper'
     return null

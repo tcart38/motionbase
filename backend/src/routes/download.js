@@ -1,3 +1,4 @@
+import { deliver } from '../services/catalog.js'
 import { Router } from 'express'
 import { getDb } from '../db/index.js'
 import { verifyDownload, mimeFor } from '../services/downloadLinks.js'
@@ -6,6 +7,7 @@ import { sendFile } from '../services/rangeStream.js'
 // GET /dl/:id/:filename?exp=...&sig=... : original file via a signed, expiring link (no login or token header,
 // so a plain HTTP client or another service can fetch it). Range requests are supported.
 const router = Router()
+router.get('/catalog/:lease/:filename', (req,res) => deliver(getDb(),req,res))
 
 router.get('/:id/:filename?', (req, res) => {
   const db = getDb()

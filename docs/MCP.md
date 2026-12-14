@@ -1,6 +1,26 @@
 # MotionBase MCP server
 
-MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md). An agent can run a library end to end: look at and listen to clips, categorize in batches, import, de-duplicate, rename, merge, delete (always the soft kind) and restructure the taxonomy and folders. Every write is logged and undoable, and destructive tools only apply with `confirm: true`.
+MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md). An agent can run a library end to end: look at and listen to clips, categorize in batches, import, de-duplicate, rename, merge, delete (always the soft kind) and restructure the taxonomy and folders. Catalog runs have their own progress and undo controls. Use a catalog-only token for video work.
+
+## Full-video cataloging
+
+1. In **AI Catalog**, set category rules. Locked categories accept existing tags only. Suggest queues new names for human approval. Expand creates names directly. The rules apply across runs. Turn on **Require my confirmation** in Settings to review all additions here.
+2. Create a run. The default pilot selects up to 50 videos by ID. Clear the limit for every video in scope. A run snapshots available videos and media revisions at creation, including individual clips in groups. It excludes stills, trash and missing files. New imports and replacements need another run.
+3. In **Settings → Agent API**, create a **Video cataloging only** token. Connect the agent as below. The HTTP server lists only catalog tools, taxonomy and status for this token. The API enforces the same scope for local bridges. Full-access tokens retain the separate legacy editing tools.
+4. Use the [MotionBase catalog skill](../.agents/skills/motionbase-catalog/SKILL.md) in the agent's workspace. Ask Codex to process the selected run ID. The agent needs network access to MotionBase, temporary file storage and a video understanding tool. An external video tool can upload originals for analysis. Check that the footage may be shared with the provider. Creating the queue alone never starts inference.
+5. Watch progress in AI Catalog. Pausing invalidates open leases. Resume requeues unfinished items. Retry failures after correcting the issue. Finished means the queue drained. Check failed and review counts separately. The Inbox review state is independent.
+
+| MCP tool | Purpose |
+|---|---|
+| `motionbase_catalog_runs` | List available runs with queue, review, failure and tag counts |
+| `motionbase_catalog_next` | Lease one original video for an hour. Returns a private download link, metadata and existing tags, or a waiting, failed or finished status |
+| `motionbase_catalog_renew` | Extend a lease during a long video |
+| `motionbase_catalog_sequence` | Inspect a short interval in detail with 2–12 timed frames |
+| `motionbase_catalog_submit` | Preview and apply additive decisions with model, evidence and outcome |
+
+Download the original with a single full GET. Review all time windows with the video tool and include audio when present. Use failed without tags if the tool cannot inspect the video. The app checks a completed full HTTP response and the agent's explicit review declaration. Only the agent can attest to actual viewing. A range request, contact sheet or frame sequence alone cannot qualify. Keep lease URLs private. The provider may sample frames within each window.
+
+Catalog runs preserve existing tags. Single-select conflicts go to review. **Undo run** removes links still owned by the run and unused tag names it created. It keeps human re-additions, subsequent notes and edited names. Suggestions and evidence remain in the run history.
 
 ## Tools
 
@@ -21,7 +41,7 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 | `motionbase_update_files` | Tag / note / file / mark reviewed and set `uploader`, `upload_source`, `source_url`, `description`, `source_post_id`; up to 500 at once, all-or-nothing, `dry_run` |
 | `motionbase_create` | Create a category, tag or folder (idempotent) |
 | `motionbase_recent_activity`, `motionbase_undo` | What agents changed; undo one of your own changes by `activity_id` |
-| `motionbase_next_batch` | Claim the next batch **and** get taxonomy, style guide, examples and workflow rules in one call (`images: true` adds a contact sheet per file) |
+| `motionbase_next_batch` | Claim the next batch **and** get taxonomy, style guide, examples and workflow rules in one call (`images: true` caps claims at six and returns an image or error for each) |
 | `motionbase_style_guide` | Read or write the library's naming rules, stored in MotionBase |
 | `motionbase_view_contact_sheet` with `start` / `end` | Zoom into a time range of a clip |
 | `motionbase_get_transcript` | Speech-to-text of a clip from a local whisper (optional, cached) |
@@ -128,11 +148,11 @@ Similarity is a perceptual hash of 5 frames: `0.97+` is the same footage (re-enc
 
 ### Safety model
 
-- **Preview first.** Every write takes `dry_run: true`. Destructive ones (`delete_files`, `merge_files`, merge/delete actions of `edit_taxonomy`, `edit_folder` delete, and `bulk_update` over 25 files) do nothing without `confirm: true`: the call returns the same preview with `needs_confirm: true`. Agents cannot purge: deleting only moves files to the Trash and nothing is removed from disk.
-- **Logged and undoable.** Every applied write returns an `activity_id` and appears in `motionbase_recent_activity`. `motionbase_undo` reverses it (soft deletes, merges, renames on disk, taxonomy and folder edits, style guide, tags, notes, flags). A token can only undo its own changes; the user can revert any entry in the web UI. Reads are not logged.
+- **Preview first.** Preview supported edits with `dry_run: true`. Destructive ones (`delete_files`, `merge_files`, merge/delete actions of `edit_taxonomy`, `edit_folder` delete, and `bulk_update` over 25 files) do nothing without `confirm: true`: the call returns the same preview with `needs_confirm: true`. Agents cannot purge: deleting only moves files to the Trash and nothing is removed from disk.
+- **Activity-based undo.** Outside catalog runs, a reversible write returns an `activity_id` and appears in `motionbase_recent_activity`. `motionbase_undo` reverses it (soft deletes, merges, renames on disk, taxonomy and folder edits, style guide, tags, notes, flags). A token can only undo its own changes; the user can revert any entry in the web UI. Reads are not logged.
 - **System categories** (Aspect Ratio) cannot be changed by agents.
 
-### The categorize loop
+### Legacy thumbnail triage for full-access tokens
 
 1. `motionbase_style_guide` once, to set the conventions with the user (naming, when to create a tag).
 2. `motionbase_next_batch` with `images: true`: files, taxonomy, style guide, a few reviewed examples and the rules, in one call.

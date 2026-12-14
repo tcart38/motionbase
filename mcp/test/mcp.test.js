@@ -135,6 +135,8 @@ test('next_batch can attach a contact sheet image per file', async () => {
   assert.equal(r.content.length, 1); assert.match(r.content[0].text, /Title Case/)
   r = await client.callTool({ name: 'motionbase_next_batch', arguments: { limit: 1, images: true } })
   assert.equal(r.content.length, 3)
+  await client.callTool({ name: 'motionbase_next_batch', arguments: { limit: 20, images:true } })
+  assert.equal(JSON.parse(seen.at(-2).body).limit,6)
   assert.equal(r.content[2].type, 'image'); assert.match(r.content[1].text, /File 7 \(a.mp4\)/)
 })
 

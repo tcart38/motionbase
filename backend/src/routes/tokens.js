@@ -13,7 +13,7 @@ router.get('/', (req, res) => res.json(listTokens(getDb(), scope(req))))
 // The plaintext token is only ever present in this response. It belongs to the signed-in user.
 router.post('/', (req, res) => {
   const db = getDb()
-  const created = createToken(db, req.body?.name, req.user?.id ?? null)
+  const created = createToken(db, req.body?.name, req.user?.id ?? null, req.body?.catalog_only === true)
   audit(db, userActor(req.user), 'token_created', { id: created.id, name: created.name })
   res.status(201).json(created)
 })
