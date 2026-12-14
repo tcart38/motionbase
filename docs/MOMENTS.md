@@ -33,4 +33,15 @@ With the flag on, a video's page has a Moments tab and these controls under the 
 
 Click a moment to play just that range. The link button copies `/player/{id}?...&start_ms=18230&end_ms=19170`: it keeps the current Library filters, never contains the media URL, and is clamped to the clip when opened. Next, previous, back and group links drop `start_ms` / `end_ms`. Deleting shows an Undo toast.
 
-Not built yet: representative frames in the list, Moments search and Library views, agent/MCP endpoints, AI proposals (tables exist, unused), export and restore of moments.
+## Search
+`GET /api/moments/search?q=pill typography&moment_tags=3,9&...` (session) and `GET /api/agent/v1/moments/search` (agent).
+
+- Every word in `q` and every tag condition must hold on the **same moment**. A word matches the moment's title, description, sound cue or one of its tag names; `moment_tags` are tag ids, OR within a category and AND across categories.
+- All other filters (`folder`, `tags`, `favorites`, `status`, `duration_min/max`, ...) are whole-clip conditions. They only narrow which files are looked at; `tags` here means tags on the file, not on the moment.
+- Only accepted, undeleted moments are searched. Files come newest first (cursor paging), each with its matching moments and `matched` (which words and tags hit, so a UI can say why).
+- Plain file search (`search=`) also matches the file's description and original uploader, and, while Moments is on, the titles, descriptions and sound cues of its accepted moments.
+
+## Agents
+Read-only for now: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`, MCP tools `motionbase_get_moments` and `motionbase_search_moments`. Agents cannot create or change moments yet; AI-drafted moments will arrive as proposals that never mark a file reviewed.
+
+Not built yet: representative frames in the list, Library Files/Moments views, export and restore of moments, AI proposals (tables exist, unused).

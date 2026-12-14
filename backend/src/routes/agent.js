@@ -16,6 +16,8 @@ import {
 } from '../services/frames.js'
 import { actorFromAgent } from '../services/history.js'
 import { buildOpenApi } from '../agent/openapi.js'
+import { requireMoments, listMoments } from '../services/moments.js'
+import { searchMoments } from '../services/momentSearch.js'
 import { startUrlImport, startFolderImport, retryJob, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
 import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
 import { csvRow } from '../services/exporter.js'
@@ -47,7 +49,7 @@ router.get('/', (req, res) => {
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [
-      'GET /status', 'GET /taxonomy',
+      'GET /status', 'GET /taxonomy', 'GET /files/{id}/moments', 'GET /moments/search',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',
       'POST /files/delete', 'POST /files/merge', 'POST /files/{id}/rename', 'POST /files/bulk-update', 'GET /files/{id}/transcript',
@@ -423,6 +425,28 @@ router.post('/files/:id/download-url', (req, res) => {
     size_bytes: size, mime_type: mimeFor(file.filepath), range_requests: true,
     note: 'Anyone with this URL can download this one file until it expires. It must be reachable from where you fetch it.',
   })
+})
+
+// ---- moments (read-only for agents; answer 404 moments_disabled while the setting is off) --------------------------
+router.get('/files/:id/moments', (req, res) => {
+  const db = getDb()
+  requireMoments(db)
+  const id = parseId(req.params.id)
+  requireFile(db, id)
+  const moments = listMoments(db, id).filter((m) => m.review_state === 'accepted')
+  const rev = db.prepare('SELECT media_rev FROM files WHERE id = ?').get(id)?.media_rev
+  res.json({ file_id: id, media_rev: rev, moments: moments.map((m) => ({
+    id: m.id, start_ms: m.start_ms, end_ms: m.end_ms, title: m.title, description: m.description, sound_cue: m.sound_cue,
+    review_state: m.review_state, revision: m.revision, stale: m.stale, tags: m.tags.map((t) => `${t.category}/${t.name}`),
+  })) })
+})
+
+// q + moment_tags must match the same moment; every other filter is the usual file filter (whole-clip tags etc.).
+router.get('/moments/search', (req, res) => {
+  const db = getDb()
+  requireMoments(db)
+  const filter = filterFromParams(db, req.query)
+  res.json(searchMoments(db, { filter, q: req.query.q, momentTags: req.query.moment_tags, limit: req.query.limit, cursor: req.query.cursor }))
 })
 
 router.get('/files/:id', (req, res) => {

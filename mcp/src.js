@@ -84,6 +84,21 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   tool('motionbase_get_file', 'Full details for one video: tags by category, notes, folder, review state, duration, size.',
     { id: z.number().int() }, async ({ id }) => text(await call('GET', `/files/${id}`)))
 
+  tool('motionbase_search_moments',
+    'Search MOMENTS: named time ranges inside clips (e.g. "Pill typography", 18.23 s to 19.17 s). Everything you give in q (words) and moment_tags (tag ids) must match the SAME moment: words match its title, description, sound cue or tag names. The file filters (folder, tags, favorites, status, duration, ...) are whole-clip conditions that only narrow which files are searched. Returns files with their matching moments (start_ms/end_ms, tags, which words/tags matched, media_rev, stale). Only accepted moments are searched. To look at one, use motionbase_view_contact_sheet with start and end in seconds (start_ms and end_ms divided by 1000). Paginated: pass next_cursor back as cursor. Answers moments_disabled when the feature is off in Settings.',
+    {
+      q: z.string().optional().describe('Words that must all match one moment, e.g. "pill typography"'),
+      moment_tags: z.string().optional().describe('Comma-separated tag ids that must be on the moment (AND across categories, OR within a category)'),
+      folder: z.string().optional(), tags: z.string().optional().describe('Comma-separated tag ids on the WHOLE clip'),
+      favorites: z.boolean().optional(), duration_min: z.number().min(0).optional(), duration_max: z.number().min(0).optional(),
+      limit: z.number().int().min(1).max(100).optional(), cursor: z.string().optional(),
+    },
+    async (a) => text(await call('GET', '/moments/search', { query: a })))
+
+  tool('motionbase_get_moments',
+    'The accepted moments of one video: named time ranges with title, description, sound cue and tags, plus the file\'s media_rev. stale:true on a moment means the file changed since it was marked, so check the range before relying on it.',
+    { id: z.number().int() }, async ({ id }) => text(await call('GET', `/files/${id}/moments`)))
+
   tool('motionbase_get_file_url',
     'Get a short-lived download link to the ORIGINAL video/audio file (the whole file, not frames), plus its size and MIME type. Use it when you or a downstream service need the full file: fetch the URL with plain HTTP GET (Range supported, no auth header). The link expires (default 1 h) and grants access to this one file only; request a new one after expiry. The URL must be reachable from wherever you fetch it: set PUBLIC_URL on the MotionBase server if it points at an internal address.',
     { id: z.number().int(), ttl_seconds: z.number().int().min(60).max(604800).optional().describe('Link lifetime, default 3600') },

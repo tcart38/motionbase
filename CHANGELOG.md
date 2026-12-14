@@ -5,6 +5,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
+- **Moments search and agent tools.** `GET /api/moments/search` (and the agent API `GET /moments/search`, `GET /files/{id}/moments`, MCP `motionbase_search_moments` / `motionbase_get_moments`): words and tags must all match the same moment; file filters only narrow which files are searched. File search now also matches description and original uploader, and (Moments on) accepted moment titles.
 - **Moments (preview, off by default): data model and API.** Named, taggable time ranges inside a clip, with revision-checked edits, soft delete and restore, file history, undo, and tag merges/deletions that carry moment tags along. Enable under Settings, General (`moments_enabled`); see `docs/MOMENTS.md`. Migration 15 (additive) adds `moments`, `moment_tags`, `media_analysis_runs` and `analysis_proposals`. Player controls (I / O / P, Save moment), a Moments tab and deep links (`?start_ms=&end_ms=`) are in; search and agent tools are not yet.
 
 ### Added
