@@ -56,3 +56,45 @@ test('a trashed file no longer downloads', async () => {
   assert.equal((await fetch(data.url)).status, 404)
   ctx.db.prepare('UPDATE files SET deleted_at = NULL WHERE id = ?').run(id)
 })
+
+const rangeOf = async (url, range) => {
+  const r = await fetch(url, { headers: { Range: range } })
+  return { status: r.status, text: r.status === 416 ? '' : await r.text(), cr: r.headers.get('content-range') }
+}
+
+for (const where of ['/dl link', '/api/files/:id/stream']) {
+  test(`range handling on ${where}: suffix, clamped end, 416, ignored junk`, async () => {
+    const url = where === '/dl link'
+      ? (await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, H)).data.url
+      : `${ctx.baseUrl}/api/files/${id}/stream`
+    assert.deepEqual(await rangeOf(url, 'bytes=-4'), { status: 206, text: '6789', cr: 'bytes 6-9/10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=7-'), { status: 206, text: '789', cr: 'bytes 7-9/10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=8-999'), { status: 206, text: '89', cr: 'bytes 8-9/10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=-999'), { status: 206, text: '0123456789', cr: 'bytes 0-9/10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=10-'), { status: 416, text: '', cr: 'bytes */10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=5-2'), { status: 416, text: '', cr: 'bytes */10' })
+    assert.deepEqual(await rangeOf(url, 'bytes=-0'), { status: 416, text: '', cr: 'bytes */10' })
+    assert.equal((await rangeOf(url, 'bytes=0-1,4-5')).status, 200)
+    assert.equal((await rangeOf(url, 'items=0-1')).status, 200)
+  })
+}
+
+test('link host: forwarded headers are ignored without TRUST_PROXY, PUBLIC_URL wins', async () => {
+  const { config } = await import('../src/config.js')
+  const ask = async (h) => (await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, { ...H, ...h })).data.url
+  assert.ok((await ask({ 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'https' })).startsWith(ctx.baseUrl + '/dl/'))
+  process.env.TRUST_PROXY = '1'
+  assert.ok((await ask({ 'X-Forwarded-Host': 'files.example.com', 'X-Forwarded-Proto': 'https' })).startsWith('https://files.example.com/dl/'))
+  assert.ok((await ask({ 'X-Forwarded-Host': 'bad host/x' })).startsWith(ctx.baseUrl + '/dl/'))
+  process.env.PUBLIC_URL = 'https://mb.example.org/'
+  assert.ok((await ask({ 'X-Forwarded-Host': 'files.example.com' })).startsWith('https://mb.example.org/dl/'))
+  delete process.env.PUBLIC_URL; delete process.env.TRUST_PROXY
+  assert.equal(config.publicUrl, '')
+})
+
+test('no link is issued for a file flagged missing', async () => {
+  ctx.db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(id)
+  assert.equal((await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, H)).status, 404)
+  ctx.db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(id)
+  assert.equal((await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, H)).status, 200)
+})

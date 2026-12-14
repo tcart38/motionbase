@@ -10,6 +10,8 @@ import { requireAdmin } from '../middleware/session.js'
 import { actorFromReq, recordEvent, getHistory } from '../services/history.js'
 import { audit, userActor } from '../services/auth.js'
 import { expandGroups, dissolveIfSmall } from '../services/groups.js'
+import { sendFile } from '../services/rangeStream.js'
+import { mimeFor } from '../services/downloadLinks.js'
 
 const truthy = (v) => v === true || v === 1 || ['1', 'true', 'yes'].includes(String(v).toLowerCase())
 
@@ -294,44 +296,8 @@ router.get('/:id/stream', (req, res) => {
   const file = db.prepare('SELECT filepath, file_type FROM files WHERE id = ?').get(req.params.id)
   if (!file) return res.status(404).json({ error: 'Not found' })
 
-  let stat
-  try {
-    stat = statSync(file.filepath)
-  } catch {
+  if (!sendFile(req, res, file.filepath, { contentType: mimeFor(file.filepath) })) {
     return res.status(404).json({ error: 'File not found on disk' })
-  }
-
-  const ext = file.filepath.split('.').pop().toLowerCase()
-  const mimeMap = {
-    mp4: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo',
-    mkv: 'video/x-matroska', webm: 'video/webm', m4v: 'video/mp4',
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
-    gif: 'image/gif', webp: 'image/webp',
-  }
-  const contentType = mimeMap[ext] || 'application/octet-stream'
-  const total = stat.size
-  const range = req.headers.range
-
-  if (range) {
-    const [startStr, endStr] = range.replace(/bytes=/, '').split('-')
-    const start = parseInt(startStr, 10)
-    const end = endStr ? parseInt(endStr, 10) : total - 1
-    const chunkSize = end - start + 1
-
-    res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${total}`,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': chunkSize,
-      'Content-Type': contentType,
-    })
-    createReadStream(file.filepath, { start, end }).pipe(res)
-  } else {
-    res.writeHead(200, {
-      'Content-Length': total,
-      'Content-Type': contentType,
-      'Accept-Ranges': 'bytes',
-    })
-    createReadStream(file.filepath).pipe(res)
   }
 })
 
