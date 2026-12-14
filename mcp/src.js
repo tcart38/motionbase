@@ -99,6 +99,29 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     'The accepted moments of one video: named time ranges with title, description, sound cue and tags, plus the file\'s media_rev. stale:true on a moment means the file changed since it was marked, so check the range before relying on it.',
     { id: z.number().int() }, async ({ id }) => text(await call('GET', `/files/${id}/moments`)))
 
+  tool('motionbase_propose_moments',
+    'PROPOSE what you saw in one video: moments (time ranges with title, description, sound cue, tags), a suggested description, and measurements. Everything is saved as a DRAFT for a person to accept in the Inbox. Drafts are not searchable and this NEVER marks the file reviewed, so keep using motionbase_update_files for whole-clip tags. Always send a fresh idempotency_key per analysis (resending the same key returns the first result) and the file\'s media_rev. Use dry_run:true first. Identical moments a person already rejected come back as skipped (previously_rejected): do not argue, move on. Measurements need a unit and the method used and are facts, not opinions. Tags must already exist ("Category/name" or id); unknown ones are skipped. Max 50 per list. Times are milliseconds on media time. Answers moments_disabled when the feature is off.',
+    {
+      id: z.number().int(), idempotency_key: z.string().min(1).max(120), dry_run: z.boolean().optional(), media_rev: z.number().int().optional(),
+      model: z.string().optional(), provider: z.string().optional(), prompt_version: z.string().optional(), input_modes: z.array(z.string()).optional(),
+      moments: z.array(z.object({
+        start_ms: z.number().int().min(0), end_ms: z.number().int().min(1), title: z.string(), description: z.string().optional(), sound_cue: z.string().optional(),
+        tags: z.array(z.union([z.number().int(), z.string()])).optional().describe('Existing tags: ids or "Category/name"'),
+        confidence: z.number().min(0).max(1).optional(), evidence: z.string().optional().describe('What you saw or heard that supports it'),
+      })).max(50).optional(),
+      measurements: z.array(z.object({
+        name: z.string(), value: z.union([z.number(), z.string()]), unit: z.string().optional(), method: z.string().describe('How it was measured'),
+        start_ms: z.number().int().optional(), end_ms: z.number().int().optional(),
+      })).max(50).optional(),
+      fields: z.array(z.object({ field: z.literal('description'), value: z.string(), confidence: z.number().optional(), evidence: z.string().optional() })).max(50).optional(),
+    },
+    async ({ id, ...body }) => text(await call('POST', `/files/${id}/analysis-proposals`, { body })))
+
+  tool('motionbase_get_proposals',
+    'What was proposed for one video and what people decided: pending suggestions, ones a person rejected (do not resubmit those), suggested description changes and measurements. state: open (default), pending or all.',
+    { id: z.number().int(), state: z.enum(['open', 'pending', 'all']).optional() },
+    async ({ id, state }) => text(await call('GET', `/files/${id}/analysis-proposals`, { query: { state } })))
+
   tool('motionbase_get_file_url',
     'Get a short-lived download link to the ORIGINAL video/audio file (the whole file, not frames), plus its size and MIME type. Use it when you or a downstream service need the full file: fetch the URL with plain HTTP GET (Range supported, no auth header). The link expires (default 1 h) and grants access to this one file only; request a new one after expiry. The URL must be reachable from wherever you fetch it: set PUBLIC_URL on the MotionBase server if it points at an internal address.',
     { id: z.number().int(), ttl_seconds: z.number().int().min(60).max(604800).optional().describe('Link lifetime, default 3600') },

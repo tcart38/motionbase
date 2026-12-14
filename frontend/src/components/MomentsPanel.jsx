@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea.jsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command.jsx'
 import { getMoments, createMoment, patchMoment, deleteMoment, restoreMoment, momentFrameUrl } from '@/api/client.js'
+import SuggestionsPanel from '@/components/SuggestionsPanel.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { checkTimes, formatMs } from '@/lib/moments.js'
 import { cn } from '@/lib/utils.js'
@@ -121,7 +122,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
   const qc = useQueryClient()
   const key = momentsKey(file.id)
   const { data, isLoading, isError } = useQuery({ queryKey: key, queryFn: () => getMoments(file.id) })
-  const moments = data?.moments ?? []
+  const moments = (data?.moments ?? []).filter((m) => m.review_state === 'accepted') // drafts and rejected live in Suggestions
   const [editing, setEditing] = useState(null) // moment | { start_ms, end_ms } | null
   const durationMs = Math.round((file.duration || 0) * 1000)
   useEffect(() => { if (draft) { setEditing({ start_ms: draft.start_ms, end_ms: draft.end_ms }); onDraftHandled?.() } }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -148,6 +149,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
 
   return (
     <div className="grid gap-2 p-3">
+      <SuggestionsPanel file={file} onAudition={onPlay} />
       {editing && (
         <MomentForm initial={editing} durationMs={durationMs} controllerRef={controllerRef} busy={save.isPending}
           onCancel={() => setEditing(null)} onSubmit={(b) => save.mutate(b)} />

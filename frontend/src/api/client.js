@@ -101,6 +101,10 @@ export const searchMomentsApi = (params = {}) => {
   return request(`/moments/search${qs ? `?${qs}` : ''}`)
 }
 export const momentFrameUrl = (m, width = 320) => `/api/moments/${m.id}/frame.jpg?width=${width}&rev=${m.revision ?? m.media_rev ?? 0}`
+// Suggestions from agents (drafts a person accepts or rejects)
+export const getProposals = (fileId, state = 'open') => request(`/files/${fileId}/proposals?state=${state}`)
+export const decideProposals = (fileId, body) => request(`/files/${fileId}/proposals/decide`, { method: 'POST', body })
+export const getPendingProposals = () => request('/proposals/pending')
 export const restoreMoment = (id) => request(`/moments/${id}/restore`, { method: 'POST' })
 
 // Settings

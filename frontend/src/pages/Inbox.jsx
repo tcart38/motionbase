@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   RiInboxLine, RiCheckDoubleLine, RiSkipForwardLine, RiArrowGoBackLine, RiFolderTransferLine, RiFolderLine,
   RiImageLine, RiArrowUpSLine, RiArrowDownSLine, RiSparklingLine,
@@ -18,7 +18,8 @@ import NotesEditor, { SaveIndicator } from '@/components/NotesEditor.jsx'
 import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
 import QueueList from '@/components/inbox/QueueList.jsx'
 import QuickTagDialog from '@/components/inbox/QuickTagDialog.jsx'
-import { getFiles, streamUrl, thumbnailUrl } from '@/api/client.js'
+import SuggestionsPanel from '@/components/SuggestionsPanel.jsx'
+import { getFiles, streamUrl, thumbnailUrl, getSettings, getPendingProposals } from '@/api/client.js'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
@@ -96,6 +97,10 @@ export default function Inbox() {
   const [quickTag, setQuickTag] = useState(false)
   const [saveState, setSaveState] = useState('idle')
   const toggleRef = useRef(null)
+  const controllerRef = useRef(null)
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: 60_000 })
+  const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
+  const { data: pendingProposals } = useQuery({ queryKey: ['pending-proposals'], queryFn: getPendingProposals, enabled: momentsOn, staleTime: 15_000 })
   const lastReviewed = useRef(null)
 
   const confirm = useCallback(async () => {
@@ -201,6 +206,9 @@ export default function Inbox() {
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2.5">
         <h1 className="text-lg font-semibold tracking-tight">Inbox</h1>
         <p className="text-xs text-muted-foreground" aria-live="polite">{query.isLoading ? 'Loading…' : `${total} to review`}</p>
+        {momentsOn && pendingProposals?.files?.length > 0 && (
+          <Badge variant="outline" className="gap-1" title="Clips with moment suggestions from an agent"><RiSparklingLine className="size-3 text-primary" />{pendingProposals.files.length} with suggestions</Badge>
+        )}
         <div className="ml-auto">{filterBar}</div>
       </header>
 
@@ -243,7 +251,7 @@ export default function Inbox() {
 
               <div className="min-h-0 flex-1 px-4 pb-2">
                 {isVideo ? (
-                  <VideoPlayer file={current} autoPlay reservedKeys={RESERVED} />
+                  <VideoPlayer file={current} autoPlay reservedKeys={RESERVED} controllerRef={controllerRef} />
                 ) : (
                   <div className="flex size-full items-center justify-center overflow-hidden rounded-xl bg-muted">
                     {thumbnailUrl(current) ? (
@@ -291,6 +299,9 @@ export default function Inbox() {
                     showNewCategory={false}
                   />
                 </div>
+                {momentsOn && isVideo && (
+                  <SuggestionsPanel key={current.id} file={current} onAudition={(m) => controllerRef.current?.playRange(m.start_ms, m.end_ms)} />
+                )}
                 <div>
                   <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</h2>
                   <div className="h-36"><NotesEditor file={current} onSaved={onSaved} /></div>

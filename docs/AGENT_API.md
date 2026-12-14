@@ -254,9 +254,11 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
 
 ## Moments (preview)
 
-Named time ranges inside a clip. Off by default: while an admin has not turned on Settings, General, "Moments", both endpoints answer `404 {"code": "moments_disabled"}`. Read-only for agents.
+Named time ranges inside a clip. Off by default: while an admin has not turned on Settings, General, "Moments", both endpoints answer `404 {"code": "moments_disabled"}`. Agents read moments and may propose new ones for review.
 
 - `GET /files/{id}/moments` returns the file's accepted moments (`start_ms`, `end_ms`, `title`, `description`, `sound_cue`, `tags`, `revision`) and the file's `media_rev`. `stale: true` means the file changed after the moment was marked.
 - `GET /moments/search?q=pill typography&moment_tags=3,9` returns files with their matching moments. Every word and tag condition must match the **same** moment. Other filters are the usual file filters and only narrow the files; `tags` there means whole-clip tags. Page with `next_cursor`.
 
-MCP: `motionbase_get_moments`, `motionbase_search_moments`. To look at a moment use `motionbase_view_contact_sheet` with `start` / `end` in seconds.
+- `POST /files/{id}/analysis-proposals` proposes moments, tags, a description and measurements as drafts for a person to review in the Inbox (see `docs/MOMENTS.md`). Body: `idempotency_key` (required), `dry_run`, `media_rev`, `moments[]`, `fields[]`, `measurements[]`, `model`, `provider`, `prompt_version`, `input_modes`. Never marks the file reviewed. Identical proposals a person rejected come back as `skipped: previously_rejected`. `GET` on the same path lists proposals and decisions.
+
+MCP: `motionbase_get_moments`, `motionbase_search_moments`, `motionbase_propose_moments`, `motionbase_get_proposals`. To look at a moment use `motionbase_view_contact_sheet` with `start` / `end` in seconds.

@@ -53,7 +53,7 @@ function FeaturesCard({ settings }) {
     <Card>
       <CardHeader>
         <CardTitle>Moments (preview)</CardTitle>
-        <CardDescription>Name, tag and search time ranges inside a clip. Turning this off hides moments; nothing is deleted.</CardDescription>
+        <CardDescription>Name, tag and search time ranges inside a clip. Agents can also suggest moments, which wait in the Inbox for you to accept or reject. Turning this off hides moments and suggestions; nothing is deleted.</CardDescription>
       </CardHeader>
       <CardContent className="flex items-center gap-3">
         <Switch id="moments-enabled" checked={on} disabled={!settings || save.isPending} onCheckedChange={(v) => save.mutate(v)} />

@@ -42,11 +42,25 @@ Click a moment to play just that range. The link button copies `/player/{id}?...
 - Plain file search (`search=`) also matches the file's description and original uploader, and, while Moments is on, the titles, descriptions and sound cues of its accepted moments.
 
 ## Agents
-Read-only for now: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`, MCP tools `motionbase_get_moments` and `motionbase_search_moments`. Agents cannot create or change moments yet; AI-drafted moments will arrive as proposals that never mark a file reviewed.
+Read: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`, MCP `motionbase_get_moments` and `motionbase_search_moments`. Agents cannot create or edit real moments; they **propose** (below).
+
+## Proposals: agents suggest, people decide
+`POST /api/agent/v1/files/{id}/analysis-proposals` (MCP `motionbase_propose_moments`) records what an agent saw as **drafts**:
+
+- `moments`: `start_ms`, `end_ms`, `title`, optional `description`, `sound_cue`, `tags` (existing tag ids or `"Category/name"`; unknown tags are skipped, never created), `confidence` (0 to 1) and `evidence`.
+- `fields`: a suggested file `description`.
+- `measurements`: `name`, `value`, `unit` and the `method` used. These are facts, shown apart from suggestions, and need no review.
+- Needs an `idempotency_key` (resending it returns the first result). `dry_run: true` validates and previews. Pass the file's `media_rev` and a changed file answers `409 stale_media_rev`. At most 50 of each per request. Run details (`provider`, `model`, `prompt_version`, `input_modes`) are kept with the run.
+- A proposal **never marks the file reviewed**, never touches its tags or status, and is invisible to search, export and `GET /files/{id}/moments` until a person accepts it.
+- Identical proposals are not recorded twice. If a person rejected one, the same thing submitted again comes back as `skipped` with `previously_rejected` (same range and title, ignoring case and spacing) until someone reopens it. An agent can read decisions with `GET /files/{id}/analysis-proposals` (MCP `motionbase_get_proposals`).
+- The whole submission is one undoable activity entry.
+
+Reviewers see them in the Inbox (right-hand panel, plus a count in the header) and in the player's Moments tab. Each row shows the suggested range and tags, an Audition button, Edit bounds, and tag checkboxes; a suggested description is shown next to the current one. Accept selected makes the moment real (and applies the chosen tags), Reject hides it (kept so identical retries stay skipped), Reopen puts a rejected one back. Accepting a clip that was already reviewed works the same: the file's review state is never changed. Decisions go through `POST /api/files/{id}/proposals/decide` and can be undone from the toast (admins) or the activity log.
+
+The server does not call a model itself; agents bring their own and submit the result.
 
 ## Library, frames and export
 - Library has a Files / Moments switch (URL `mview=moments`, so Back returns to the same search). The search box holds the moment words, the tag picker next to the switch holds moment tags, and the filters above are whole-clip filters. Results are files with their matching moments as time chips and a line saying what matched (`Matched: pill (title), typography (tag)`); a chip opens the player at that range. Clips of one media group stay separate.
 - Each moment has a representative frame (the middle of its range): `GET /api/moments/{id}/frame.jpg?width=320`.
 - Export `metadata.json` (format_version 3) carries accepted moments; restore re-creates the ones that fit and are not already there (see EXPORT.md). Nothing is overwritten, and the dry run reports the same counts.
 
-Not built yet: AI proposals and Inbox review (tables exist, unused).
