@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs'
+import { promises as fs, rmSync } from 'fs'
 import path from 'path'
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
@@ -21,7 +21,7 @@ export function claimUpload(filepath, claim) {
 const CLAIM_TTL_MS = 24 * 3600 * 1000
 
 export async function listMediaFiles() {
-  return (await walkDirectory(config.mediaDir)).map((f) => f.filepath)
+  return (await walkDirectory(config.mediaDir)).files.map((f) => f.filepath)
 }
 
 export function getScanState() {
@@ -39,36 +39,54 @@ export async function runScan() {
 
   isScanning = true
   for (const [k, c] of pendingClaims) if (Date.now() - c.at > CLAIM_TTL_MS) pendingClaims.delete(k)
-  const result = { added: 0, missing: 0, restored: 0, errors: [] }
+  const result = { added: 0, missing: 0, restored: 0, updated: 0, errors: [] }
 
   try {
     await fs.mkdir(config.thumbnailsDir, { recursive: true })
 
     const db = getDb()
 
-    const dbFiles = db.prepare('SELECT id, filepath FROM files WHERE is_missing = 0').all()
-    const dbMap = new Map(dbFiles.map((f) => [f.filepath, f.id]))
+    const dbFiles = db.prepare('SELECT id, filepath, file_size, file_mtime_ms FROM files WHERE is_missing = 0').all()
+    const dbMap = new Map(dbFiles.map((f) => [f.filepath, f]))
 
     // Files flagged missing that are back on disk: restore instead of re-inserting (UNIQUE filepath would fail)
-    const missingMap = new Map(db.prepare('SELECT id, filepath FROM files WHERE is_missing = 1').all().map((f) => [f.filepath, f.id]))
+    const missingMap = new Map(db.prepare('SELECT id, filepath, file_size, file_mtime_ms FROM files WHERE is_missing = 1').all().map((f) => [f.filepath, f]))
 
-    const diskFiles = await walkDirectory(config.mediaDir)
+    // If the media root (or a mount under it) can't be read, an empty walk means "unknown", not "everything was deleted".
+    let walk
+    try {
+      walk = await walkDirectory(config.mediaDir)
+    } catch (err) {
+      result.aborted = true
+      result.errors.push({ file: config.mediaDir, error: `Media folder is not readable (${err.code || err.message}); scan aborted, nothing was changed` })
+      lastScanResult = { ...result, scannedAt: new Date().toISOString() }
+      return result
+    }
+    const diskFiles = walk.files
     const diskSet = new Set(diskFiles.map((f) => f.filepath))
+    for (const f of walk.failedDirs) result.errors.push({ file: f.dir, error: `Folder could not be read (${f.error}); files under it were left as they are` })
+    const underFailed = (fp) => walk.failedDirs.some((f) => fp.startsWith(f.dir + path.sep))
 
-    // Mark disappeared files as missing
-    for (const [filepath, id] of dbMap) {
-      if (!diskSet.has(filepath)) {
-        db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(id)
+    // Mark disappeared files as missing, except under folders we could not read
+    for (const [filepath, row] of dbMap) {
+      if (!diskSet.has(filepath) && !underFailed(filepath)) {
+        db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(row.id)
         result.missing++
       }
     }
 
-    // Process new files
+    // Process new, restored and replaced files
     for (const fileInfo of diskFiles) {
-      if (dbMap.has(fileInfo.filepath)) continue
-      if (missingMap.has(fileInfo.filepath)) {
-        db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(missingMap.get(fileInfo.filepath))
+      const known = dbMap.get(fileInfo.filepath)
+      if (known) {
+        await refreshIfChanged(db, known, fileInfo, result)
+        continue
+      }
+      const gone = missingMap.get(fileInfo.filepath)
+      if (gone) {
+        db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(gone.id)
         result.restored++
+        await refreshIfChanged(db, gone, fileInfo, result)
         continue
       }
       try {
@@ -95,31 +113,78 @@ export async function runScan() {
   }
 }
 
+// Returns { files, failedDirs }. Throws if the root itself can't be read. Unreadable subfolders are reported
+// in failedDirs so the scan never treats their contents as deleted.
 async function walkDirectory(dir) {
-  const results = []
+  const files = []
+  const failedDirs = []
 
-  async function recurse(current) {
+  async function recurse(current, isRoot) {
     let entries
     try {
       entries = await fs.readdir(current, { withFileTypes: true })
-    } catch {
+    } catch (err) {
+      if (isRoot) throw err
+      failedDirs.push({ dir: current, error: err.code || err.message })
       return
     }
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
       const full = path.join(current, entry.name)
       if (entry.isDirectory()) {
-        await recurse(full)
+        await recurse(full, false)
       } else if (entry.isFile()) {
         const ext = path.extname(entry.name).toLowerCase()
-        if (VIDEO_EXT.has(ext)) results.push({ filepath: full, filename: entry.name, file_type: 'video' })
-        else if (IMAGE_EXT.has(ext)) results.push({ filepath: full, filename: entry.name, file_type: 'image' })
+        const file_type = VIDEO_EXT.has(ext) ? 'video' : IMAGE_EXT.has(ext) ? 'image' : null
+        if (!file_type) continue
+        let size = null, mtimeMs = null
+        try { const st = await fs.stat(full); size = st.size; mtimeMs = Math.floor(st.mtimeMs) } catch { /* fingerprint unknown */ }
+        files.push({ filepath: full, filename: entry.name, file_type, size, mtimeMs })
       }
     }
   }
 
-  await recurse(dir)
-  return results
+  await recurse(dir, true)
+  return { files, failedDirs }
+}
+
+// Compare the file's size/mtime to what the last scan recorded. First sight of an existing row (no mtime yet)
+// just records the fingerprint; a real change re-probes, rebuilds the thumbnail, bumps media_rev and drops
+// cached derivatives (transcript, extracted frames).
+async function refreshIfChanged(db, row, fileInfo, result) {
+  if (fileInfo.mtimeMs == null) return
+  const sizeChanged = row.file_size != null && fileInfo.size != null && row.file_size !== fileInfo.size
+  const mtimeChanged = row.file_mtime_ms != null && row.file_mtime_ms !== fileInfo.mtimeMs
+  if (!sizeChanged && !mtimeChanged) {
+    if (row.file_mtime_ms == null) db.prepare('UPDATE files SET file_mtime_ms = ?, file_size = COALESCE(file_size, ?) WHERE id = ?').run(fileInfo.mtimeMs, fileInfo.size, row.id)
+    return
+  }
+  try {
+    let meta = {}
+    try {
+      meta = fileInfo.file_type === 'video' ? await probeVideo(fileInfo.filepath) : await probeImage(fileInfo.filepath)
+    } catch { /* leave nulls */ }
+    let thumbnailPath = null
+    try {
+      const outPath = path.join(config.thumbnailsDir, `${row.id}.jpg`)
+      await generateThumbnail(fileInfo.filepath, fileInfo.file_type, outPath, meta.duration)
+      thumbnailPath = outPath
+    } catch { /* leave null */ }
+    const aspectRatio = detectAspectRatio(meta.width, meta.height)
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE files SET duration = ?, width = ?, height = ?, fps = ?, aspect_ratio = ?, thumbnail_path = ?,
+          file_size = ?, file_mtime_ms = ?, media_rev = media_rev + 1 WHERE id = ?
+      `).run(meta.duration ?? null, meta.width ?? null, meta.height ?? null, meta.fps ?? null, aspectRatio, thumbnailPath, fileInfo.size, fileInfo.mtimeMs, row.id)
+      db.prepare('DELETE FROM transcripts WHERE file_id = ?').run(row.id)
+      if (aspectRatio) applyAspectRatioTag(db, row.id, aspectRatio)
+      recordEvent(db, row.id, { user_id: null, token_id: null, label: 'Library scan' }, 'file_replaced', { filename: fileInfo.filename })
+    })()
+    try { rmSync(path.join(config.framesDir, String(row.id)), { recursive: true, force: true }) } catch { /* best effort */ }
+    result.updated++
+  } catch (err) {
+    result.errors.push({ file: fileInfo.filename, error: err.message })
+  }
 }
 
 async function processFile(db, fileInfo) {
@@ -144,10 +209,7 @@ async function processFile(db, fileInfo) {
       : await probeImage(fileInfo.filepath)
   } catch { /* leave nulls */ }
 
-  let fileSize = null
-  try {
-    fileSize = (await fs.stat(fileInfo.filepath)).size
-  } catch { /* leave null */ }
+  const fileSize = fileInfo.size ?? null
 
   let thumbnailPath = null
   try {
@@ -161,10 +223,10 @@ async function processFile(db, fileInfo) {
   db.prepare(`
     UPDATE files
     SET duration = ?, width = ?, height = ?, fps = ?,
-        aspect_ratio = ?, thumbnail_path = ?, file_size = ?
+        aspect_ratio = ?, thumbnail_path = ?, file_size = ?, file_mtime_ms = ?
     WHERE id = ?
   `).run(meta.duration ?? null, meta.width ?? null, meta.height ?? null,
-         meta.fps ?? null, aspectRatio, thumbnailPath, fileSize, id)
+         meta.fps ?? null, aspectRatio, thumbnailPath, fileSize, fileInfo.mtimeMs ?? null, id)
 
   if (aspectRatio) applyAspectRatioTag(db, id, aspectRatio)
 }

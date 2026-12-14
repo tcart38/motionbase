@@ -20,6 +20,8 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - Range requests share one streaming helper (`/dl/...` and `/api/files/:id/stream`): suffix ranges (`bytes=-500`) work, an end past the file size is clamped, unsatisfiable ranges answer `416` with `Content-Range: bytes */size`, and unsupported syntax (several ranges, other units) is ignored. `/stream` used to return `NaN` ranges or invalid responses for these.
 - Download links take their host from `PUBLIC_URL`, else the `Host` header; `X-Forwarded-Host`/`-Proto` are honoured only with `TRUST_PROXY=1` (they were trusted unconditionally). The MCP endpoint now passes its own computed base instead of relying on a client-supplied header.
 - `POST /files/{id}/download-url` (and `motionbase_get_file_url`) refuse files flagged as missing (`404`).
+- Library scans are safe against unreachable storage: if the media folder can't be read the scan aborts without changing anything, and files under an unreadable subfolder are no longer flagged missing.
+- A file replaced at the same path is detected by size/mtime (migration 11, `files.media_rev`): the scan re-probes it, rebuilds the thumbnail, and drops its cached transcript and extracted frames.
 - Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
 
 ## [0.11.1]
