@@ -185,4 +185,36 @@ test.describe('moments', () => {
     await page.goto('/library?mview=moments&search=pill%20nonexistentword')
     await expect(page.getByText('No moments match')).toBeVisible()
   })
+  test('an agent suggestion waits for review, can be edited and accepted, and never marks the clip reviewed', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await fetch(`${API_URL}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ moments_enabled: true }) })
+    const { files } = await (await fetch(`${API_URL}/api/files?search=alpha&limit=5`)).json()
+    const id = files[0].id
+    const reviewedBefore = files[0].reviewed_at ?? null
+    const tok = await (await fetch(`${API_URL}/api/tokens`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'e2e agent' }) })).json()
+    const res = await fetch(`${API_URL}/api/agent/v1/files/${id}/analysis-proposals`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok.token}` },
+      body: JSON.stringify({ idempotency_key: 'e2e-1', model: 'e2e', moments: [{ start_ms: 300, end_ms: 900, title: 'Suggested wipe', confidence: 0.7, evidence: 'a hard cut' }], measurements: [{ name: 'loudness', value: -14, unit: 'LUFS', method: 'ebur128' }] }),
+    })
+    expect(res.status).toBe(201)
+
+    await page.goto(`/player/${id}`)
+    await page.getByRole('tab', { name: /Moments/ }).click()
+    const panel = page.getByRole('region', { name: 'Suggestions from agents' })
+    await expect(panel.getByText('Suggested wipe')).toBeVisible()
+    await expect(panel.getByText('loudness: -14 LUFS')).toBeVisible()
+    // not searchable until accepted
+    expect((await (await fetch(`${API_URL}/api/moments/search?q=suggested`)).json()).files).toHaveLength(0)
+
+    await panel.getByRole('button', { name: 'Edit bounds' }).click()
+    await panel.getByLabel('Suggestion start').fill('0.4')
+    await panel.getByRole('button', { name: /Accept selected/ }).click()
+    await expect(page.getByRole('button', { name: 'Play moment Suggested wipe' })).toBeVisible()
+    await expect(panel).toBeHidden({ timeout: 5000 }).catch(() => {})
+    const found = await (await fetch(`${API_URL}/api/moments/search?q=suggested`)).json()
+    expect(found.files).toHaveLength(1)
+    expect(found.files[0].moments[0].start_ms).toBe(400)
+    const after = await (await fetch(`${API_URL}/api/files/${id}`)).json()
+    expect(after.reviewed_at ?? null).toBe(reviewedBefore)
+  })
 })

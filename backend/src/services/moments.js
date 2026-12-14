@@ -18,11 +18,11 @@ export function requireMoments(db) {
   if (!momentsEnabled(db)) throw new HttpError(404, 'Moments are turned off (Settings, General)', { code: 'moments_disabled' })
 }
 
-const int = (v, name) => {
+export const int = (v, name) => {
   if (typeof v !== 'number' || !Number.isInteger(v)) throw new HttpError(400, `${name} must be a whole number of milliseconds`)
   return v
 }
-const text = (v, name, max, { required = false } = {}) => {
+export const text = (v, name, max, { required = false } = {}) => {
   if (v === undefined) return undefined
   if (v === null || (typeof v === 'string' && !v.trim())) {
     if (required) throw new HttpError(400, `${name} is required`)
@@ -33,7 +33,7 @@ const text = (v, name, max, { required = false } = {}) => {
   return v.trim()
 }
 
-function getFile(db, fileId) {
+export function getFile(db, fileId) {
   const f = db.prepare('SELECT id, filename, file_type, duration, media_rev, deleted_at FROM files WHERE id = ? AND is_missing = 0').get(fileId)
   if (!f || f.deleted_at) throw new HttpError(404, 'File not found')
   return f
@@ -48,7 +48,7 @@ export function checkRange(file, start_ms, end_ms) {
   if (end_ms > dur) throw new HttpError(400, `end_ms is past the end of the clip (${dur} ms)`)
 }
 
-function checkTags(db, tagIds) {
+export function checkTags(db, tagIds) {
   if (!Array.isArray(tagIds) || tagIds.some((n) => !Number.isInteger(n))) throw new HttpError(400, 'tag_ids must be an array of tag ids')
   const ids = [...new Set(tagIds)]
   if (ids.length > MAX_TAGS) throw new HttpError(400, `At most ${MAX_TAGS} tags per moment`)

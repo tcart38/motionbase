@@ -22,9 +22,10 @@ import TagEditor from '@/components/TagEditor.jsx'
 import NotesEditor, { SaveIndicator } from '@/components/NotesEditor.jsx'
 import HistoryPanel from '@/components/HistoryPanel.jsx'
 import MomentsPanel, { momentsKey } from '@/components/MomentsPanel.jsx'
+import { proposalsKey } from '@/components/SuggestionsPanel.jsx'
 import { readRangeParams, withoutRange, formatMs } from '@/lib/moments.js'
 import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
-import { getFile, getGroup, getNextFile, patchFile, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup, streamUrl, thumbnailUrl, downloadUrl, getSettings, getMoments } from '@/api/client.js'
+import { getFile, getGroup, getNextFile, patchFile, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup, streamUrl, thumbnailUrl, downloadUrl, getSettings, getMoments, getProposals } from '@/api/client.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
 import { useIsMobile } from '@/hooks/use-mobile.js'
@@ -206,6 +207,8 @@ export default function Player() {
   const [selection, setSelection] = useState(null)
   const [draft, setDraft] = useState(null)
   const { data: momentData } = useQuery({ queryKey: momentsKey(id), queryFn: () => getMoments(id), enabled: momentsOn && file?.file_type === 'video' })
+  const { data: proposalData } = useQuery({ queryKey: proposalsKey(id), queryFn: () => getProposals(id), enabled: momentsOn && file?.file_type === 'video' })
+  const suggestionCount = proposalData?.pending_count ?? 0
   // A range in the URL (?start_ms=&end_ms=) belongs to the clip it was made for: next / back / group links drop it.
   const linkRange = useMemo(() => readRangeParams(searchParams), [searchParams])
   const navParams = useMemo(() => withoutRange(searchParams), [searchParams])
@@ -275,7 +278,7 @@ export default function Player() {
   }, [selection])
   const momentProps = useMemo(() => (momentsOn ? {
     selection, onSelect: setSelection, onSave: saveSelection,
-    markers: (momentData?.moments ?? []).map((m) => ({ start: m.start_ms, end: m.end_ms })),
+    markers: (momentData?.moments ?? []).filter((m) => m.review_state === 'accepted').map((m) => ({ start: m.start_ms, end: m.end_ms })),
     startRange: linkRange,
   } : undefined), [momentsOn, selection, saveSelection, momentData, linkRange])
 
@@ -440,7 +443,7 @@ export default function Player() {
       <div className="flex items-center justify-between border-b px-3 py-2">
         <TabsList>
           <TabsTrigger value="tags">Tags</TabsTrigger>
-          {momentsOn && file.file_type === 'video' && <TabsTrigger value="moments">Moments</TabsTrigger>}
+          {momentsOn && file.file_type === 'video' && <TabsTrigger value="moments">Moments{suggestionCount > 0 && <Badge className="ml-1 h-4 px-1" aria-label={`${suggestionCount} suggestions`}>{suggestionCount}</Badge>}</TabsTrigger>}
           <TabsTrigger value="notes">Notes</TabsTrigger>
           <TabsTrigger value="info">Info</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>

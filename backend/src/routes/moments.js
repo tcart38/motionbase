@@ -4,6 +4,7 @@ import { actorFromReq } from '../services/history.js'
 import { buildFileFilter } from '../services/fileQuery.js'
 import { searchMoments } from '../services/momentSearch.js'
 import { getFrameAt } from '../services/frames.js'
+import { listProposals, decideProposals, filesWithPending } from '../services/proposals.js'
 import { requireMoments, listMoments, createMoment, updateMoment, deleteMoment, restoreMoment, getMoment, serializeMoment } from '../services/moments.js'
 
 // Mounted at /api. Everything answers 404 {code: 'moments_disabled'} while the moments_enabled setting is off.
@@ -36,6 +37,15 @@ router.get('/moments/:id/frame.jpg', gate, async (req, res, next) => {
     const jpg = await getFrameAt(file, { ms: Math.round((m.start_ms + m.end_ms) / 2), width: req.query.width })
     res.set('Cache-Control', 'private, max-age=300').type('image/jpeg').sendFile(jpg)
   } catch (e) { next(e) }
+})
+// Suggestions from agents, waiting for a person. GET /api/proposals/pending lists files with something to review (Inbox badge).
+router.get('/proposals/pending', gate, (req, res) => { res.json({ files: filesWithPending(getDb()) }) })
+router.get('/files/:id/proposals', gate, (req, res) => {
+  res.json(listProposals(getDb(), id(req), { state: ['pending', 'all'].includes(req.query.state) ? req.query.state : 'open' }))
+})
+// { accept: [proposal ids], reject: [...], reopen: [...], edits: { "<proposal id>": {start_ms, end_ms, title, description, sound_cue, revision} } }
+router.post('/files/:id/proposals/decide', gate, (req, res) => {
+  res.json(decideProposals(getDb(), id(req), req.body || {}, actorFromReq(req)))
 })
 router.get('/moments/:id', gate, (req, res) => {
   const db = getDb()

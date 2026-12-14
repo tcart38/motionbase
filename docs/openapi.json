@@ -1436,6 +1436,216 @@
         }
       }
     },
+    "/files/{id}/analysis-proposals": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "PROPOSE moments (and tags on them), a suggested description and measurements for one video. Everything is recorded as a DRAFT for a person to review in the Inbox: drafts are not searchable, and the file is never marked reviewed. Send idempotency_key (resending returns the first result). dry_run:true validates and previews without writing. Identical proposals a person already rejected are skipped (skipped[].reason previously_rejected). Pass media_rev from the file so a changed file answers 409 stale_media_rev. At most 50 moments, 50 measurements, 50 fields per request. Unknown tags are skipped, never created. 404 moments_disabled while Moments is off",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "idempotency_key"
+                ],
+                "properties": {
+                  "idempotency_key": {
+                    "type": "string"
+                  },
+                  "dry_run": {
+                    "type": "boolean"
+                  },
+                  "media_rev": {
+                    "type": "integer"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "prompt_version": {
+                    "type": "string"
+                  },
+                  "schema_version": {
+                    "type": "string"
+                  },
+                  "taxonomy_version": {
+                    "type": "string"
+                  },
+                  "input_modes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "e.g. frames, audio, transcript"
+                  },
+                  "moments": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "start_ms",
+                        "end_ms",
+                        "title"
+                      ],
+                      "properties": {
+                        "start_ms": {
+                          "type": "integer"
+                        },
+                        "end_ms": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "sound_cue": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {},
+                          "description": "Existing tags: ids or \"Category/name\""
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "evidence": {
+                          "type": "string",
+                          "description": "What you saw or heard that supports it"
+                        }
+                      }
+                    }
+                  },
+                  "measurements": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "name",
+                        "value",
+                        "method"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {},
+                        "unit": {
+                          "type": "string"
+                        },
+                        "method": {
+                          "type": "string",
+                          "description": "How it was measured (tool, settings)"
+                        },
+                        "start_ms": {
+                          "type": "integer"
+                        },
+                        "end_ms": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "description": "Facts with a unit and a method, kept apart from suggestions"
+                  },
+                  "fields": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "field",
+                        "value"
+                      ],
+                      "properties": {
+                        "field": {
+                          "enum": [
+                            "description"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        },
+                        "confidence": {
+                          "type": "number"
+                        },
+                        "evidence": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "dry_run preview, a replayed idempotency_key, or nothing new to record"
+          },
+          "201": {
+            "description": "{applied, run_id, added: {moments, measurements, fields, skipped}, skipped: [{kind, index, reason}], activity_id}"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Unknown file, or moments are turned off"
+          },
+          "409": {
+            "description": "stale_media_rev"
+          }
+        }
+      },
+      "get": {
+        "summary": "What was proposed for this file and what people decided. state: open (pending + rejected, default), pending, all. suggestions[].decision tells you which were rejected",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "open",
+                "pending",
+                "all"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{pending_count, suggestions, fields, measurements}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Unknown file, or moments are turned off"
+          }
+        }
+      }
+    },
     "/moments/search": {
       "get": {
         "summary": "Search moments. q (words) and moment_tags (tag ids) must ALL match the SAME moment: words match title, description, sound cue or tag names; tags are AND across categories, OR within one. The usual file filters (folder, tags = whole-clip tags, favorites, status, duration_min/max, ...) only narrow which files are searched. Files come newest first with their matching moments (matched says which words/tags hit); only accepted, undeleted moments are searched",
