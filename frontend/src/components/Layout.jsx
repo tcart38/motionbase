@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { Suspense, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   RiFilmLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
@@ -13,6 +13,7 @@ import CommandPalette from '@/components/CommandPalette.jsx'
 import ShortcutsDialog from '@/components/ShortcutsDialog.jsx'
 import { useHotkeys } from '@/hooks/useHotkeys.js'
 import { useScan } from '@/hooks/useScan.js'
+import { Spinner } from '@/components/ui/spinner.jsx'
 import UserMenu from '@/components/account/UserMenu.jsx'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
 
@@ -127,7 +128,9 @@ export default function Layout() {
           <span className="text-sm font-semibold">MotionBase</span>
         </header>
         <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto outline-none">
-          <Outlet />
+          <Suspense fallback={<div className="flex min-h-40 items-center justify-center" aria-busy="true" aria-label="Loading"><Spinner /></div>}>
+            <Outlet />
+          </Suspense>
         </main>
       </SidebarInset>
 

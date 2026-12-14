@@ -10,36 +10,57 @@ export function SaveIndicator({ state }) {
   return null
 }
 
-/** Notes textarea that autosaves 800 ms after typing stops (and on blur). */
+/**
+ * Notes textarea that autosaves 800 ms after typing stops (and on blur).
+ * Drafts are kept per file id: switching files flushes the previous file's pending edit to that
+ * file (never the new one) and restores any unsaved draft if you come back before it saved.
+ */
 export default function NotesEditor({ file, onSaved }) {
   const [value, setValue] = useState(file.notes || '')
   const [state, setState] = useState('idle')
   const timer = useRef(null)
-  const latest = useRef({ id: file.id, value, saved: file.notes || '' })
-  latest.current.id = file.id
+  const currentId = useRef(file.id)
+  // id -> { value, saved }: what is in the textarea vs what the server has, per file.
+  const drafts = useRef(new Map([[file.id, { value: file.notes || '', saved: file.notes || '' }]]))
 
-  useEffect(() => {
-    setValue(file.notes || '')
-    latest.current = { id: file.id, value: file.notes || '', saved: file.notes || '' }
-    setState('idle')
-  }, [file.id]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const save = useCallback(async () => {
-    clearTimeout(timer.current)
-    const { id, value: v, saved } = latest.current
-    if (v === saved) return
-    setState('saving')
+  const saveFile = useCallback(async (id) => {
+    const d = drafts.current.get(id)
+    if (!d || d.value === d.saved) return
+    const sent = d.value
+    const isCurrent = () => currentId.current === id
+    if (isCurrent()) setState('saving')
     try {
-      const updated = await patchFile(id, { notes: v })
-      latest.current.saved = v
+      const updated = await patchFile(id, { notes: sent })
+      d.saved = sent
+      if (d.value === d.saved && !isCurrent()) drafts.current.delete(id)
       onSaved(updated)
-      setState('saved')
-      setTimeout(() => setState((s) => (s === 'saved' ? 'idle' : s)), 1500)
+      if (isCurrent()) {
+        setState('saved')
+        setTimeout(() => setState((s) => (s === 'saved' ? 'idle' : s)), 1500)
+      }
     } catch (err) {
       toast.error(`Could not save notes: ${err.message}`)
-      setState('idle')
+      if (isCurrent()) setState('idle')
     }
   }, [onSaved])
+
+  const save = useCallback(() => {
+    clearTimeout(timer.current)
+    return saveFile(currentId.current)
+  }, [saveFile])
+
+  useEffect(() => {
+    if (currentId.current === file.id) return
+    // Switching files: save the old file's edit to the old file, then load the new file's text.
+    clearTimeout(timer.current)
+    saveFile(currentId.current)
+    currentId.current = file.id
+    const draft = drafts.current.get(file.id)
+    const next = draft ? draft.value : file.notes || ''
+    if (!draft) drafts.current.set(file.id, { value: next, saved: next })
+    setValue(next)
+    setState('idle')
+  }, [file.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => { save() }, [save])
 
@@ -49,7 +70,7 @@ export default function NotesEditor({ file, onSaved }) {
         value={value}
         onChange={(e) => {
           setValue(e.target.value)
-          latest.current.value = e.target.value
+          drafts.current.get(currentId.current).value = e.target.value
           clearTimeout(timer.current)
           timer.current = setTimeout(save, 800)
         }}

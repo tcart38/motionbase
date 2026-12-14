@@ -5,9 +5,15 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
+- Browser tests (Playwright; `cd frontend && npm run build && npx playwright install chromium && npm run test:e2e`) covering the System theme default, the filter dropdown layout, notes drafts and code splitting. They start the API on :3001 with a throwaway data dir and need `ffmpeg`.
 - MCP tool `motionbase_get_file_url` (and Agent API `POST /files/{id}/download-url`): a short-lived HMAC-signed link (`/dl/<id>/<name>?exp&sig`, Range supported, `410` once expired) to the original file, returned as a `resource_link` with size and MIME type, so agents and downstream services can fetch the whole video. New `PUBLIC_URL` setting for the address used in links.
 
+### Fixed
+- Filter dropdowns: long tag and uploader names now truncate with an ellipsis. The list's grid track was sizing to the longest name, so the label ran under the scrollbar and hid the file count (the earlier overflow fix did not cover this).
+
 ### Changed
+- Frontend pages are loaded on demand (route-level code splitting plus stable react and react-query vendor chunks); the entry bundle drops from about 1.03 MB to 0.64 MB.
+- Inbox/Player notes keep a draft per file: switching files saves the pending edit to the file it was typed on and restores unsaved text if you come back.
 - Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
 
 ## [0.11.1]
