@@ -7,6 +7,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ### Added
 - MCP tool `motionbase_get_file_url` (and Agent API `POST /files/{id}/download-url`): a short-lived HMAC-signed link (`/dl/<id>/<name>?exp&sig`, Range supported, `410` once expired) to the original file, returned as a `resource_link` with size and MIME type, so agents and downstream services can fetch the whole video. New `PUBLIC_URL` setting for the address used in links.
 
+### Fixed
+- Metadata export/restore round trip: `source_url`, author (stored uploader name), `description` and `source_post_id` are exported from their columns instead of being parsed from notes (files with blank notes lost them), `metadata.json` carries `format_version: 2`, and restore fills those fields when empty. Old exports still restore.
+
 ### Changed
 - Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
 
