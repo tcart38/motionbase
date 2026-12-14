@@ -12,43 +12,52 @@ const { version } = JSON.parse(readFileSync(path.join(__dirname, '../../package.
 
 const router = Router()
 
+const isBool = (v) => typeof v === 'boolean'
+// The only settings this API reads or writes. Anything else in the settings table (style guide, internal flags)
+// is never returned and cannot be set here. Secrets do not belong in this table at all (see the `secrets` table).
+const PUBLIC = {
+  scan_interval: { default: '30', parse: (v) => { const n = parseInt(v, 10); return Number.isNaN(n) || n < 0 ? { error: 'Invalid scan_interval' } : { value: String(n) } } },
+  agent_requires_confirmation: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'agent_requires_confirmation must be a boolean' } },
+  signups_enabled: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_enabled must be a boolean' } },
+  signups_require_approval: { default: 'true', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_require_approval must be a boolean' } },
+}
+
+function publicSettings(db) {
+  const out = {}
+  for (const [key, def] of Object.entries(PUBLIC)) {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
+    out[key] = row ? row.value : def.default
+  }
+  return out
+}
+
 router.get('/', (req, res) => {
-  const db = getDb()
-  const rows = db.prepare('SELECT key, value FROM settings').all()
-  const settings = Object.fromEntries(rows.map((r) => [r.key, r.value]))
-  res.json({ ...settings, version })
+  res.json({ ...publicSettings(getDb()), version })
 })
 
 router.put('/', requireAdmin, (req, res) => {
   const db = getDb()
-  const { scan_interval, agent_requires_confirmation, signups_enabled, signups_require_approval } = req.body
+  const body = req.body && typeof req.body === 'object' ? req.body : {}
 
-  if (scan_interval !== undefined) {
-    const val = parseInt(scan_interval, 10)
-    if (isNaN(val) || val < 0) return res.status(400).json({ error: 'Invalid scan_interval' })
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('scan_interval', ?)").run(String(val))
-    reschedule()
+  // Validate everything first so a bad value never leaves a half-applied update.
+  const updates = {}
+  for (const [key, def] of Object.entries(PUBLIC)) {
+    if (body[key] === undefined) continue
+    const r = def.parse(body[key])
+    if (r.error) return res.status(400).json({ error: r.error })
+    updates[key] = r.value
   }
 
-  if (agent_requires_confirmation !== undefined) {
-    if (typeof agent_requires_confirmation !== 'boolean') {
-      return res.status(400).json({ error: 'agent_requires_confirmation must be a boolean' })
-    }
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('agent_requires_confirmation', ?)")
-      .run(String(agent_requires_confirmation))
+  const keys = Object.keys(updates)
+  if (keys.length) {
+    db.transaction(() => {
+      for (const k of keys) db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, updates[k])
+    })()
+    if ('scan_interval' in updates) reschedule()
+    audit(db, userActor(req.user), 'settings_changed', Object.fromEntries(keys.map((k) => [k, body[k]])))
   }
 
-  for (const k of ['signups_enabled', 'signups_require_approval']) {
-    if (req.body[k] === undefined) continue
-    if (typeof req.body[k] !== 'boolean') return res.status(400).json({ error: `${k} must be a boolean` })
-    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, String(req.body[k]))
-  }
-
-  const changed = ['scan_interval', 'agent_requires_confirmation', 'signups_enabled', 'signups_require_approval'].filter((k) => req.body[k] !== undefined)
-  if (changed.length) audit(db, userActor(req.user), 'settings_changed', Object.fromEntries(changed.map((k) => [k, req.body[k]])))
-
-  const rows = db.prepare('SELECT key, value FROM settings').all()
-  res.json(Object.fromEntries(rows.map((r) => [r.key, r.value])))
+  res.json(publicSettings(db))
 })
 
 export default router

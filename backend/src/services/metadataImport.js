@@ -30,7 +30,7 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
     dry_run: !!dryRun, total: doc.files.length, matched: 0, matched_by_path: 0, matched_by_name_size: 0,
     unmatched: [], unmatched_count: 0, files_changed: 0,
     categories_created: 0, tags_created: 0, tags_added: 0, folders_created: 0, folders_set: 0,
-    notes_set: 0, notes_skipped: 0, favorites_set: 0, reviewed_set: 0, groups_created: 0, errors: [],
+    notes_set: 0, source_fields_set: 0, notes_skipped: 0, favorites_set: 0, reviewed_set: 0, groups_created: 0, errors: [],
   }
   const err = (m) => { if (result.errors.length < 20) result.errors.push(m) }
 
@@ -77,8 +77,8 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
     }
 
     // 3. Files.
-    const byPath = db.prepare('SELECT id, notes, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE filepath = ?')
-    const byId = db.prepare('SELECT id, notes, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE id = ?')
+    const byPath = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE filepath = ?')
+    const byId = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE id = ?')
     let nameSize = null // lazily built: "filename\0size" -> [ids]
     const lookupNameSize = (filename, size) => {
       if (!nameSize) {
@@ -154,6 +154,19 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
           result.notes_set++
           detail.notes = true
         } else result.notes_skipped++
+      }
+
+      // source metadata: fills only empty columns, so existing values are never clobbered. Exports before
+      // format_version 2 carry source_url/author (parsed from notes) but no description or source_post_id.
+      const src = {
+        source_url: str(rec.source_url)?.trim(), uploader_name: str(rec.author)?.trim(),
+        description: str(rec.description)?.trim(), source_post_id: str(rec.source_post_id)?.trim(),
+      }
+      const fill = Object.keys(src).filter((k) => src[k] && !row[k]?.trim())
+      if (fill.length) {
+        db.prepare(`UPDATE files SET ${fill.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...fill.map((k) => src[k]), row.id)
+        result.source_fields_set++
+        detail.source_fields = fill
       }
 
       if (rec.favorite && !row.is_favorite) {
