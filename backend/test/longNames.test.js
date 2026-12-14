@@ -53,9 +53,12 @@ test('yt-dlp writes short names and keeps metadata next to the download', async 
 
 test('long titles import with a short, valid file name and metadata from yt-dlp', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const { hooks } = await import('../src/services/importJobs.js')
-  const orig = { download: hooks.download, fetchInfo: hooks.fetchInfo, fetchPage: hooks.fetchPage }
+  const orig = { download: hooks.download, fetchInfo: hooks.fetchInfo, fetchPage: hooks.fetchPage, downloadPost: hooks.downloadPost }
   const URL1 = `https://www.linkedin.com/feed/update/urn:li:activity:${ID}/`
+  // every network path is stubbed so the test never leaves the machine
   hooks.fetchPage = async () => { throw new Error('offline') }
+  hooks.fetchInfo = async () => { throw new Error('offline') }
+  hooks.downloadPost = async () => { throw new Error('offline') }
   hooks.download = async (url, { outputDir }) => {
     // what the real downloader does now: short names, metadata json beside the video
     copyFileSync(path.join(fx, 'v.mp4'), path.join(outputDir, `${ID}.mp4`))
