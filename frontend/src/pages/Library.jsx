@@ -21,7 +21,7 @@ import FilterBar from '@/components/library/FilterBar.jsx'
 import BulkBar from '@/components/library/BulkBar.jsx'
 import GroupDialog from '@/components/GroupDialog.jsx'
 import PlayerDialog from '@/components/library/PlayerDialog.jsx'
-import { getFiles, getUserDirectory, bulkUpdateFiles } from '@/api/client.js'
+import { getFiles, getDurationRange, getUserDirectory, bulkUpdateFiles } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useFolders } from '@/hooks/useFolders.js'
@@ -55,6 +55,8 @@ export default function Library() {
   const untagged = searchParams.get('untagged') === '1'
   const ai = searchParams.get('source') === 'agent'
   const uploader = searchParams.get('uploader') || ''
+  const durationMin = searchParams.get('duration_min') || ''
+  const durationMax = searchParams.get('duration_max') || ''
   const folder = searchParams.get('folder') || ''
   const subfolders = searchParams.get('subfolders') !== '0'
   const gridSize = (() => {
@@ -93,9 +95,11 @@ export default function Library() {
     untagged: untagged ? '1' : undefined,
     source: ai ? 'agent' : undefined,
     uploader: uploader || undefined,
+    duration_min: durationMin || undefined,
+    duration_max: durationMax || undefined,
     folder: folder || undefined,
     subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
-  }), [selectedTags, sort, order, search, favorites, untagged, ai, uploader, folder, subfolders])
+  }), [selectedTags, sort, order, search, favorites, untagged, ai, uploader, durationMin, durationMax, folder, subfolders])
 
   const query = useInfiniteQuery({
     queryKey: ['files', 'library', queryParams],
@@ -110,6 +114,7 @@ export default function Library() {
   const total = query.data?.pages[0]?.total ?? 0
 
   // People to offer in "Uploaded by": everyone with an account (disabled ones too, they may have uploaded files).
+  const { data: durationBounds } = useQuery({ queryKey: ['duration-range'], queryFn: getDurationRange, staleTime: 60_000 })
   const { data: userData } = useQuery({ queryKey: ['user-directory'], queryFn: getUserDirectory, enabled: loginOn, staleTime: 60_000 })
   const seenUploaders = useRef(new Map())
   for (const f of files) if (f.uploader) seenUploaders.current.set(f.uploader.id, f.uploader)
@@ -236,8 +241,8 @@ export default function Library() {
       if (flag === 'untagged') p.delete('tags')
     }
   })
-  const clearFilters = () => updateParams((p) => { ['tags', 'favorites', 'untagged', 'source', 'search', 'uploader'].forEach((k) => p.delete(k)) })
-  const filtersActive = selectedTags.size > 0 || favorites || untagged || ai || !!search || !!uploader
+  const clearFilters = () => updateParams((p) => { ['tags', 'favorites', 'untagged', 'source', 'search', 'uploader', 'duration_min', 'duration_max'].forEach((k) => p.delete(k)) })
+  const filtersActive = selectedTags.size > 0 || favorites || untagged || ai || !!search || !!uploader || !!durationMin || !!durationMax
 
   const folders = folderData?.folders ?? []
   const folderParts = folder && folder !== 'none' ? folderPath(folders, Number(folder)) : []
@@ -300,7 +305,9 @@ export default function Library() {
         <FilterBar
           groups={groups}
           tags={tags}
-          filters={{ tags: selectedTags, favorites, untagged, ai, uploader }}
+          filters={{ tags: selectedTags, favorites, untagged, ai, uploader, durationMin, durationMax }}
+          durationBounds={durationBounds}
+          onSetDuration={(lo, hi) => updateParams((p) => { lo ? p.set('duration_min', lo) : p.delete('duration_min'); hi ? p.set('duration_max', hi) : p.delete('duration_max') })}
           onToggleTag={toggleTag}
           onToggleFlag={toggleFlag}
           onClear={clearFilters}
