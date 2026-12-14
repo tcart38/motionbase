@@ -29,7 +29,7 @@ function UploaderFilter({ value, options, onChange }) {
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 gap-1">
         <ScrollArea className="max-h-64">
-          <ul className="grid gap-0.5" role="listbox" aria-label="Uploaded by">
+          <ul className="grid gap-0.5 pr-3" role="listbox" aria-label="Uploaded by">
             {items.map((it) => (
               <li key={it.value} role="option" aria-selected={value === it.value}>
                 <button
@@ -38,7 +38,7 @@ function UploaderFilter({ value, options, onChange }) {
                   className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-muted"
                 >
                   <RiCheckLine className={`size-3.5 ${value === it.value ? '' : 'invisible'}`} />
-                  <span className="flex-1 truncate">{it.label}</span>
+                  <span className="min-w-0 flex-1 truncate" title={it.label}>{it.label}</span>
                 </button>
               </li>
             ))}
@@ -69,13 +69,13 @@ function CategoryFilter({ cat, selected, onToggle }) {
           <Input placeholder={`Search ${cat.name.toLowerCase()}…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={`Search ${cat.name} tags`} />
         )}
         <ScrollArea className="max-h-64">
-          <ul className="grid gap-0.5">
+          <ul className="grid min-w-0 gap-0.5 pr-3">
             {shown.map((t) => (
               <li key={t.id}>
-                <label className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted">
-                  <Checkbox checked={selected.has(t.id)} onCheckedChange={() => onToggle(t.id)} />
-                  <span className="flex-1 truncate">{t.name}</span>
-                  <span className="tabular-nums text-muted-foreground">{t.file_count}</span>
+                <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted">
+                  <Checkbox className="shrink-0" checked={selected.has(t.id)} onCheckedChange={() => onToggle(t.id)} />
+                  <span className="min-w-0 flex-1 truncate" title={t.name}>{t.name}</span>
+                  <span className="shrink-0 pl-1 tabular-nums text-muted-foreground">{t.file_count}</span>
                 </label>
               </li>
             ))}
