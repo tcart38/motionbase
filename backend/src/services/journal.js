@@ -4,7 +4,7 @@
 import { existsSync, renameSync } from 'fs'
 import { HttpError } from './errors.js'
 
-const PK = { files: 'id', tags: 'id', tag_categories: 'id', folders: 'id', settings: 'key' }
+const PK = { files: 'id', tags: 'id', tag_categories: 'id', folders: 'id', settings: 'key', moments: 'id', moment_tags: 'id' }
 
 export class Journal {
   constructor(db) { this.db = db; this.steps = [] }

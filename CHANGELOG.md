@@ -5,6 +5,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 ### Added
+- **Moments (preview, off by default): data model and API.** Named, taggable time ranges inside a clip, with revision-checked edits, soft delete and restore, file history, undo, and tag merges/deletions that carry moment tags along. Enable under Settings, General (`moments_enabled`); see `docs/MOMENTS.md`. Migration 15 (additive) adds `moments`, `moment_tags`, `media_analysis_runs` and `analysis_proposals`. No player UI or search yet.
+
+### Added
 - Browser tests (Playwright; `cd frontend && npm run build && npx playwright install chromium && npm run test:e2e`) covering the System theme default, the filter dropdown layout, notes drafts and code splitting. They start the API on :3001 with a throwaway data dir and need `ffmpeg`.
 
 ### Fixed
