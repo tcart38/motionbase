@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge.jsx'
 import { Button } from '@/components/ui/button.jsx'
 import { Input } from '@/components/ui/input.jsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx'
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command.jsx'
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command.jsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { cn } from '@/lib/utils.js'
@@ -102,13 +102,179 @@ function InlineAdd({ placeholder, onSubmit, label }) {
   )
 }
 
+function NewTagForm({ choices, category, initialName, selectedIds, onCreate, onNewCategory, onToggle, onCancel, onDone }) {
+  const [name, setName] = useState(initialName)
+  const [categoryId, setCategoryId] = useState(category ? String(category.id) : choices.length ? '' : 'new')
+  const [categoryName, setCategoryName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const cat = choices.find((c) => String(c.id) === categoryId)
+  const existing = cat?.tags.find((t) => t.name.toLowerCase() === name.trim().toLowerCase())
+  const applied = existing && selectedIds.has(existing.id)
+  const ready = name.trim() && (cat || (categoryId === 'new' && categoryName.trim()))
+
+  const submit = async (event) => {
+    event.preventDefault()
+    if (!ready || busy || applied) return
+    setBusy(true)
+    try {
+      if (existing) {
+        onToggle(existing.id)
+      } else {
+        const target = cat ?? await onNewCategory(categoryName.trim())
+        if (!cat) setCategoryId(String(target.id))
+        await onCreate(target, name.trim())
+      }
+      onDone()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="space-y-3 p-3" onSubmit={submit} onChange={() => setError('')}>
+      <h3 className="text-sm font-semibold">New tag</h3>
+      <label className="grid gap-1.5 font-medium">
+        Tag name
+        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
+      </label>
+      <label className="grid gap-1.5 font-medium">
+        Category
+        <select className="h-8 w-full min-w-0 rounded-md border border-input bg-popover px-2 focus-visible:ring-2 focus-visible:ring-ring"
+          value={categoryId} onChange={(e) => setCategoryId(e.target.value)} disabled={busy}>
+          <option value="" disabled>Choose a category</option>
+          {choices.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <option value="new">+ New category…</option>
+        </select>
+      </label>
+      {categoryId === 'new' && (
+        <label className="grid gap-1.5 font-medium">
+          Category name
+          <Input autoFocus value={categoryName} onChange={(e) => setCategoryName(e.target.value)} disabled={busy} />
+        </label>
+      )}
+      {existing && <p role="status">{applied ? 'Already applied to this video.' : 'This tag already exists in this category.'}</p>}
+      {!applied && cat?.selection === 'single' && cat.tags.some((t) => selectedIds.has(t.id)) && (
+        <p>This will replace the current tag in {cat.name}.</p>
+      )}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <div className="flex justify-end gap-2 pt-1">
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Back</Button>
+        <Button type="submit" disabled={busy || !ready || applied}>
+          {busy ? 'Saving…' : existing ? 'Apply tag' : 'Create and apply'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function TagPicker({ groups, category, selectedIds, onToggle, onCreate, onNewCategory }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [creating, setCreating] = useState(false)
+  const editable = groups.filter((g) => !g.is_system)
+  const choices = category ? [category] : editable
+  const changeOpen = (next) => {
+    setOpen(next)
+    setQuery('')
+    setCreating(false)
+  }
+
+  return (
+    <Popover open={open} onOpenChange={changeOpen}>
+      <PopoverTrigger
+        aria-label={category ? `Add tag to ${category.name}` : 'Add tag'}
+        render={category
+          ? <Button variant="ghost" size="icon-sm" />
+          : <Button variant="outline" className="w-full border-dashed" />}
+      >
+        <RiAddLine />{!category && 'Add tag'}
+      </PopoverTrigger>
+      <PopoverContent align={category ? 'end' : 'start'} className="max-h-[var(--available-height)] gap-0 overflow-y-auto p-0">
+        {creating ? (
+          <NewTagForm choices={editable} category={category} initialName={query.trim()} selectedIds={selectedIds}
+            onCreate={onCreate} onNewCategory={onNewCategory} onToggle={onToggle}
+            onCancel={() => setCreating(false)} onDone={() => changeOpen(false)} />
+        ) : (
+          <>
+            <Command className="h-auto shrink-0" label="Add tag">
+              <CommandInput autoFocus value={query} onValueChange={setQuery}
+                placeholder={category ? `Search ${category.name}…` : 'Search all tags…'} />
+              <CommandList className="max-h-52">
+                <CommandEmpty>{query.trim() ? 'No matching tags to add.' : 'No more tags to add.'}</CommandEmpty>
+                {choices.filter((cat) => cat.tags.some((t) => !selectedIds.has(t.id))).map((cat) => (
+                  <CommandGroup key={cat.id} heading={cat.name + (cat.selection === 'single' ? ' · Pick one' : '')}>
+                    {cat.tags.filter((t) => !selectedIds.has(t.id)).map((t) => (
+                      <CommandItem key={t.id} value={String(t.id)} keywords={[cat.name, t.name]}
+                        onSelect={() => { onToggle(t.id); changeOpen(false) }}>
+                        <span className="break-all">{t.name}</span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ))}
+              </CommandList>
+            </Command>
+            <div className="border-t p-1">
+              <Button variant="ghost" className="h-8 w-full justify-start font-medium text-foreground" onClick={() => setCreating(true)}>
+                <RiAddLine /><span className="truncate">{query.trim() ? `Create “${query.trim()}”` : 'Create new tag'}</span>
+              </Button>
+            </div>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
+  const picker = { groups, selectedIds, ...actions }
+  return (
+    <div className="flex flex-col gap-4">
+      {groups.map((cat) => {
+        const applied = cat.tags.filter((t) => selectedIds.has(t.id))
+        if (!applied.length) return null
+        return (
+          <section key={cat.id} aria-label={cat.name}>
+            <div className="mb-1 flex min-h-6 items-center justify-between text-muted-foreground">
+              <h3 className="text-xs font-medium">{cat.name}</h3>
+              {cat.is_system
+                ? <RiLockLine className="mx-1.5 size-3" aria-label="Set automatically" />
+                : <TagPicker {...picker} category={cat} />}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {applied.map((t) => (
+                <span key={t.id} className={cn(
+                  'inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border pl-2.5 text-xs',
+                  cat.is_system ? 'bg-muted pr-2.5' : 'border-primary/20 bg-primary/10 text-primary'
+                )}>
+                  {aiIds.has(t.id) && <RiSparklingLine className="size-3 shrink-0" aria-label="Added by AI" />}
+                  <span className="break-all">{t.name}</span>
+                  {!cat.is_system && (
+                    <Button size="icon-sm" variant="ghost" className="rounded-full hover:bg-primary/15"
+                      aria-label={`Remove ${t.name} from ${cat.name}`} onClick={() => actions.onToggle(t.id)}>
+                      <RiCloseLine />
+                    </Button>
+                  )}
+                </span>
+              ))}
+            </div>
+          </section>
+        )
+      })}
+      <TagPicker {...picker} />
+    </div>
+  )
+}
+
 /**
  * Tag editor for one file. Changes autosave 600 ms after the last toggle.
  * Categories with selection "single" behave like radio groups; system categories are read-only.
  * `toggleRef` receives the toggle function so a parent can bind keyboard shortcuts.
  * `hotkeys` (Map tagId -> key label) shows a key hint on a tag; the caller binds the keys (Inbox triage).
  */
-export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCategory = true, hotkeys, toggleRef }) {
+export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCategory = true, appliedOnly = false, hotkeys, toggleRef }) {
   const { groups, isLoading } = useTaxonomy()
   const qc = useQueryClient()
   const [selectedIds, setSelectedIds] = useState(() => new Set((file?.tags ?? []).map((t) => t.id)))
@@ -198,14 +364,20 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
   }
 
   const addCategory = async (name) => {
-    await createCategory({ name })
+    const category = await createCategory({ name })
     qc.invalidateQueries({ queryKey: ['categories'] })
+    return { ...category, tags: [] }
   }
 
   if (!file) return null
   if (isLoading) return <div className="space-y-4"><Skeleton className="h-16" /><Skeleton className="h-16" /></div>
 
   const aiIds = new Set((file.tags ?? []).filter((t) => t.source === 'agent').map((t) => t.id))
+
+  if (appliedOnly) {
+    return <AppliedTags key={file.id} groups={groups} selectedIds={selectedIds} aiIds={aiIds}
+      onToggle={toggle} onCreate={addTag} onNewCategory={addCategory} />
+  }
 
   return (
     <div className="flex flex-col gap-5">
