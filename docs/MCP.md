@@ -9,6 +9,7 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 | `motionbase_status` | Counts of pending / needs-review / reviewed videos |
 | `motionbase_taxonomy` | Categories (with descriptions, single/multi), tags, folders. Read first |
 | `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos. `list_files` takes `fields`, `compact` (one line per video), `export: "csv"`, `page_size` up to 1000 and filters `has_source`, `uploader`, `source_post_id`, `duration_min`, `duration_max` |
+| `motionbase_get_file_url` | Short-lived signed download link to the **original, whole file** (`resource_link` plus size, MIME type, expiry). See [Getting the whole file](#getting-the-whole-file) |
 | `motionbase_view_contact_sheet` | One image of evenly spaced frames + timestamps |
 | `motionbase_view_frame` | One full frame, for a closer look |
 | `motionbase_claim_files`, `motionbase_release_files` | Lease batches so parallel agents don't overlap |
@@ -91,6 +92,14 @@ ssh user@vm-host docker exec -i -e MOTIONBASE_TOKEN=mb_xxxxxxxx motionbase node 
 ```
 
 Environment: `MOTIONBASE_URL` (default `http://localhost:3001`) and `MOTIONBASE_TOKEN` (required). Tests: `cd mcp && npm test`.
+
+## Getting the whole file
+
+MCP has no video content type, and base64 inside a tool result is impractical for real clips, so MotionBase hands out a **link** instead. `motionbase_get_file_url` (`id`, optional `ttl_seconds`, 60 s to 7 days, default 1 h) returns a `resource_link` and JSON with `url`, `expires_at`, `size_bytes`, `mime_type`. The agent (or a service it drives, e.g. a model's Files API upload or a `video_read` bridge) fetches the URL with a plain `GET`; `Range` requests work, no `Authorization` header is needed.
+
+- **Auth and expiry:** the link is an HMAC-signed `/dl/<id>/<name>?exp=...&sig=...` URL. It opens exactly one file until `exp`, then answers `410` (ask for a new link). A tampered link or another file's id gives `403`; a trashed or missing file gives `404`. The signing key is stored in the database (setting `download_link_secret`), so links survive restarts; deleting that setting revokes every outstanding link. Anyone holding a link can download that file, so treat it like a secret.
+- **Reachability:** the URL must be reachable from where it is fetched. Set `PUBLIC_URL` (e.g. `https://motionbase.example.com`) on the server. Without it the link uses the address the MCP client connected to (`Host` / `X-Forwarded-Host` and `X-Forwarded-Proto`, so set `TRUST_PROXY`-style forwarding headers on your proxy). Links built from `localhost` or a LAN address only work for clients on that network, not for a cloud-hosted agent.
+- **Limits:** the original file is served as is (no size cap or transcoding), so very large files are the fetching side's problem. Whether a model can take the file depends on the client and model: the link gives access, it does not make a client forward the video to the model.
 
 ## Try it
 

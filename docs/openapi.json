@@ -732,6 +732,35 @@
         }
       }
     },
+    "/files/{id}/download-url": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Short-lived signed link to the original file (GET /dl/{id}/{name}?exp&sig, Range supported, no auth header). Body: {ttl_seconds?: 60..604800, default 3600}",
+        "responses": {
+          "200": {
+            "description": "{file_id, filename, url, expires_at, expires_in_seconds, size_bytes, mime_type, range_requests}"
+          },
+          "400": {
+            "description": "Bad ttl_seconds"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found, trashed or missing on disk"
+          }
+        }
+      }
+    },
     "/files/{id}/transcript": {
       "parameters": [
         {

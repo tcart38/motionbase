@@ -20,6 +20,7 @@ before(async () => {
       if (req.url.startsWith('/api/agent/v1/files/7/contact-sheet.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg', 'x-frame-times': '1.0,2.0' }); return res.end(JPEG) }
       if (req.url.startsWith('/api/agent/v1/files?') && req.url.includes('export=csv')) { res.writeHead(200, { 'content-type': 'text/csv', 'x-total-count': '2', 'x-next-cursor': '42' }); return res.end('id,filename\r\n1,a.mp4\r\n') }
       if (req.url === '/api/agent/v1/queue/next-batch') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ claimed: 1, files: [{ id: 7, filename: 'a.mp4' }], taxonomy: { categories: [] }, style_guide: 'Title Case' })) }
+      if (req.url === '/api/agent/v1/files/7/download-url') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ file_id: 7, filename: 'a.mp4', url: 'http://h/dl/7/a.mp4?exp=1&sig=s', expires_at: '2030-01-01T00:00:00.000Z', size_bytes: 2097152, mime_type: 'video/mp4' })) }
       if (req.url === '/api/agent/v1/export') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ saved: false, format: 'csv', bytes: 5, content: 'a,b\r\n' })) }
       if (req.url === '/api/agent/v1/files/bulk') { res.writeHead(422, { 'content-type': 'application/json' }); return res.end('{"error":"validation failed","errors":[{"index":0,"errors":["unknown tag"]}]}') }
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"pending":3}')
@@ -39,7 +40,7 @@ after(async () => { await client?.close(); api?.close() })
 test('lists the tools', async () => {
   const { tools } = await client.listTools()
   const names = tools.map((t) => t.name)
-  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job', 'motionbase_find_duplicates', 'motionbase_match_candidates', 'motionbase_delete_files', 'motionbase_rename_file', 'motionbase_merge_files', 'motionbase_edit_taxonomy', 'motionbase_edit_folder', 'motionbase_bulk_update', 'motionbase_undo', 'motionbase_next_batch', 'motionbase_style_guide', 'motionbase_get_transcript', 'motionbase_import_list', 'motionbase_health', 'motionbase_export']) assert.ok(names.includes(n), n)
+  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job', 'motionbase_find_duplicates', 'motionbase_match_candidates', 'motionbase_delete_files', 'motionbase_rename_file', 'motionbase_merge_files', 'motionbase_edit_taxonomy', 'motionbase_edit_folder', 'motionbase_bulk_update', 'motionbase_undo', 'motionbase_next_batch', 'motionbase_style_guide', 'motionbase_get_transcript', 'motionbase_import_list', 'motionbase_health', 'motionbase_export', 'motionbase_get_file_url']) assert.ok(names.includes(n), n)
 })
 
 test('status calls the API with the bearer token', async () => {
@@ -149,4 +150,12 @@ test('intake, transcript, range sheet, health and export', async () => {
   assert.equal(last().url, '/api/agent/v1/health')
   const r = await client.callTool({ name: 'motionbase_export', arguments: { format: 'csv' } })
   assert.equal(r.content[0].text, 'a,b\r\n')
+})
+
+test('get_file_url returns a resource_link with size and type', async () => {
+  const r = await client.callTool({ name: 'motionbase_get_file_url', arguments: { id: 7 } })
+  assert.equal(r.content[0].type, 'resource_link')
+  assert.equal(r.content[0].uri, 'http://h/dl/7/a.mp4?exp=1&sig=s')
+  assert.equal(r.content[0].mimeType, 'video/mp4')
+  assert.match(r.content[0].description, /2\.0 MB/)
 })

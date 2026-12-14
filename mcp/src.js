@@ -11,6 +11,7 @@ const fail = (msg) => ({ isError: true, content: [{ type: 'text', text: msg }] }
 export function createServer(env = process.env, fetchImpl = fetch) {
   const base = String(env.MOTIONBASE_URL || 'http://localhost:3001').replace(/\/+$/, '').replace(/\/api\/agent\/v1$/, '') + '/api/agent/v1'
   const token = env.MOTIONBASE_TOKEN
+  const publicBase = env.MOTIONBASE_PUBLIC_URL // set by the HTTP endpoint: the address the MCP client used to reach us
 
   async function call(method, path, { query, body, binary, raw } = {}) {
     if (!token) throw new Error('MOTIONBASE_TOKEN is not set. Create a token in MotionBase under Settings > Agent API.')
@@ -19,7 +20,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     try {
       res = await fetchImpl(base + path + qs, {
         method,
-        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: `Bearer ${token}`, ...(publicBase ? { 'X-MotionBase-Public-Base': publicBase } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(120000),
       })
@@ -82,6 +83,18 @@ export function createServer(env = process.env, fetchImpl = fetch) {
 
   tool('motionbase_get_file', 'Full details for one video: tags by category, notes, folder, review state, duration, size.',
     { id: z.number().int() }, async ({ id }) => text(await call('GET', `/files/${id}`)))
+
+  tool('motionbase_get_file_url',
+    'Get a short-lived download link to the ORIGINAL video/audio file (the whole file, not frames), plus its size and MIME type. Use it when you or a downstream service need the full file: fetch the URL with plain HTTP GET (Range supported, no auth header). The link expires (default 1 h) and grants access to this one file only; request a new one after expiry. The URL must be reachable from wherever you fetch it: set PUBLIC_URL on the MotionBase server if it points at an internal address.',
+    { id: z.number().int(), ttl_seconds: z.number().int().min(60).max(604800).optional().describe('Link lifetime, default 3600') },
+    async ({ id, ttl_seconds }) => {
+      const r = await call('POST', `/files/${id}/download-url`, { body: ttl_seconds ? { ttl_seconds } : {} })
+      const mb = (r.size_bytes / 1048576).toFixed(1)
+      return { content: [
+        { type: 'resource_link', uri: r.url, name: r.filename, mimeType: r.mime_type, description: `Original file, ${mb} MB, link expires ${r.expires_at}` },
+        { type: 'text', text: JSON.stringify(r, null, 2) },
+      ] }
+    })
 
   tool('motionbase_view_contact_sheet',
     'See a video: returns ONE image tiling evenly spaced frames (reading order, left to right, top to bottom) plus the timestamp of each tile. Use this to decide what a video is. Pass start/end (seconds) to look closely at a time range: e.g. a first pass over the whole clip, then count 12 over 20-30 s.',
