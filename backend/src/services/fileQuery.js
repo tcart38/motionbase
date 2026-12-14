@@ -89,8 +89,11 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
   if (wantSource) extra.push(HAS)
   else if (wantNoSource) extra.push(`NOT ${HAS}`)
   if (sourcePostId !== '' && sourcePostId != null) { extra.push('f.source_post_id = ?'); uploaderParams.push(String(sourcePostId)) }
-  if (durationMin !== '' && durationMin != null) { extra.push('f.duration >= ?'); uploaderParams.push(Number(durationMin)) }
-  if (durationMax !== '' && durationMax != null) { extra.push('f.duration <= ?'); uploaderParams.push(Number(durationMax)) }
+  // Non-numeric bounds are ignored. A duration filter excludes files with no known duration (images).
+  const dMin = durationMin === '' || durationMin == null ? NaN : Number(durationMin)
+  const dMax = durationMax === '' || durationMax == null ? NaN : Number(durationMax)
+  if (Number.isFinite(dMin)) { extra.push('f.duration >= ?'); uploaderParams.push(dMin) }
+  if (Number.isFinite(dMax)) { extra.push('f.duration <= ?'); uploaderParams.push(dMax) }
 
   // "Untagged" ignores the auto-applied Aspect Ratio category (is_system = 1) —
   // a file with only its aspect ratio tag still counts as having no real tags.

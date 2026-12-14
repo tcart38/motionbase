@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- **Video length is a duration range, not a tag.** The Library filter bar has a Duration slider (min/max) over the stored duration; `GET /api/files` and `/api/files/:id/next` accept `duration_min` / `duration_max` (seconds), and `GET /api/files/duration-range` gives the slider bounds. The agent API and MCP search already took the same two parameters. Migration 13 removes a user-made "Length" (or "Video Length" / "Duration") tag category when all its tags are duration buckets like "1-2 min"; one holding anything else is kept.
+
 ## [0.11.2]
 
 ### Security

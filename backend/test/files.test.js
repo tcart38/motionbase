@@ -56,3 +56,18 @@ test('inbox view, counts, status and agent-source filters', async () => {
   const next = (await ctx.get(`/api/files/${b}/next?source=agent`)).data
   assert.equal(next.nextId, b)
 })
+
+test('duration range filter on the file list, next-file and bounds', async () => {
+  const a = addFile(ctx, 'dur-a.mp4', { duration: 20 })
+  const b = addFile(ctx, 'dur-b.mp4', { duration: 90 })
+  const c = addFile(ctx, 'dur-c.mp4', { duration: 400 })
+  const ids = async (q) => (await ctx.get(`/api/files?search=dur-&${q}`)).data.files.map((f) => f.id).sort((x, y) => x - y)
+  assert.deepEqual(await ids('duration_min=60&duration_max=120'), [b])
+  assert.deepEqual(await ids('duration_max=60'), [a])
+  assert.deepEqual(await ids('duration_min=60'), [b, c])
+  assert.deepEqual(await ids('duration_min=abc'), [a, b, c]) // junk bound ignored
+  const r = await ctx.get(`/api/files/${b}/next?search=dur-&duration_min=60`)
+  assert.equal(r.data.nextId, c)
+  const range = (await ctx.get('/api/files/duration-range')).data
+  assert.ok(range.min <= 20 && range.max >= 400)
+})

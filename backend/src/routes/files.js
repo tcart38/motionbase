@@ -38,6 +38,8 @@ router.get('/', (req, res) => {
     uploader = '',
     group = '',
     collapse = '',
+    duration_min: durationMin = '',
+    duration_max: durationMax = '',
   } = req.query
 
   const sortDir = order === 'asc' ? 'ASC' : 'DESC'
@@ -45,7 +47,7 @@ router.get('/', (req, res) => {
   const offset = (Math.max(1, parseInt(page, 10)) - 1) * Math.max(1, parseInt(limit, 10))
   const limitVal = Math.max(1, parseInt(limit, 10))
 
-  const { where, params: allParams } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, group })
+  const { where, params: allParams } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, group, durationMin, durationMax })
 
   let total, rows
   if (truthy(collapse)) {
@@ -76,6 +78,15 @@ router.get('/counts', (req, res) => {
     total: one(''),
     trash: db.prepare('SELECT COUNT(*) AS n FROM files WHERE is_missing = 0 AND deleted_at IS NOT NULL').get().n,
   })
+})
+
+// GET /api/files/duration-range -> { min, max } seconds across live videos (null when none have a duration).
+// Bounds for the Library duration slider.
+router.get('/duration-range', (req, res) => {
+  const r = getDb().prepare(
+    "SELECT MIN(duration) AS min, MAX(duration) AS max FROM files WHERE is_missing = 0 AND deleted_at IS NULL AND file_type = 'video' AND duration > 0"
+  ).get()
+  res.json({ min: r.min ?? null, max: r.max ?? null })
 })
 
 // POST /api/files/trash { file_ids: [..<=500], deleted: true|false }
@@ -197,11 +208,11 @@ router.get('/:id', (req, res) => {
 // collapse=1 steps over groups: the rest of the current file's group is skipped.
 router.get('/:id/next', (req, res) => {
   const db = getDb()
-  const { view = 'all', tags = '', sort = 'date_added', order = 'desc', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', collapse = '' } = req.query
+  const { view = 'all', tags = '', sort = 'date_added', order = 'desc', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', collapse = '', duration_min: durationMin = '', duration_max: durationMax = '' } = req.query
 
   const sortDir = order === 'asc' ? 'ASC' : 'DESC'
 
-  const { where, params } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader })
+  const { where, params } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, durationMin, durationMax })
 
   let list
   if (truthy(collapse)) {

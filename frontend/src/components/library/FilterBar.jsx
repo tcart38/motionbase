@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import {
-  RiArrowDownSLine, RiCheckLine, RiUserLine, RiStarLine, RiStarFill, RiPriceTag3Line, RiSparklingLine, RiCloseLine,
+  RiArrowDownSLine, RiCheckLine, RiUserLine, RiStarLine, RiStarFill, RiPriceTag3Line, RiSparklingLine, RiCloseLine, RiTimeLine,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox.jsx'
 import { Input } from '@/components/ui/input.jsx'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.jsx'
 import { ScrollArea } from '@/components/ui/scroll-area.jsx'
+import { Slider } from '@/components/ui/slider.jsx'
 import { Toggle } from '@/components/ui/toggle.jsx'
 
 /** "Uploaded by" filter: one person, or files whose uploader is unknown. */
@@ -48,6 +49,70 @@ function UploaderFilter({ value, options, onChange }) {
       </PopoverContent>
     </Popover>
   )
+}
+
+const STEPS = 1000
+// Slider position (0..STEPS) <-> seconds. Squared so short clips get most of the travel.
+const posToSecs = (pos, max) => Math.round(max * (pos / STEPS) ** 2)
+const secsToPos = (secs, max) => Math.round(Math.sqrt(Math.min(Math.max(secs, 0) / max, 1)) * STEPS)
+
+export function formatSecs(s) {
+  s = Math.round(s)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  if (m < 60) return r ? `${m}m ${r}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+}
+
+/** Duration range filter: a two-handle slider over the library's stored durations (seconds). */
+function DurationFilter({ min, max, bounds, onChange }) {
+  const top = Math.max(1, Math.ceil(bounds?.max ?? 0))
+  const lo = min === '' ? 0 : Number(min)
+  const hi = max === '' ? top : Number(max)
+  const [drag, setDrag] = useState(null)
+  const pos = drag ?? [secsToPos(lo, top), secsToPos(hi, top)]
+  const active = min !== '' || max !== ''
+  const curLo = drag ? posToSecs(drag[0], top) : lo
+  const curHi = drag ? posToSecs(drag[1], top) : hi
+  const commit = ([a, b]) => {
+    setDrag(null)
+    onChange(a <= 0 ? '' : String(posToSecs(a, top)), b >= STEPS ? '' : String(posToSecs(b, top)))
+  }
+  return (
+    <Popover>
+      <PopoverTrigger render={<Button variant={active ? 'secondary' : 'outline'} size="lg" aria-label={`Filter by duration${active ? `, ${durationLabel(min, max)}` : ''}`} />}>
+        <RiTimeLine data-icon="inline-start" />
+        Duration
+        {active && <span className="text-xs tabular-nums">{durationLabel(min, max)}</span>}
+        <RiArrowDownSLine data-icon="inline-end" />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 gap-3">
+        {bounds?.max ? (
+          <>
+            <div className="flex justify-between text-xs tabular-nums">
+              <span>{formatSecs(curLo)}</span>
+              <span>{curHi >= top ? `${formatSecs(top)}+` : formatSecs(curHi)}</span>
+            </div>
+            <Slider
+              min={0} max={STEPS} step={1} value={pos} minStepsBetweenValues={1}
+              onValueChange={setDrag} onValueCommitted={commit}
+              aria-label="Duration range"
+            />
+            {active && <Button variant="ghost" size="sm" onClick={() => { setDrag(null); onChange('', '') }}>Any length</Button>}
+          </>
+        ) : <p className="text-xs text-muted-foreground">No videos with a known duration yet.</p>}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function durationLabel(min, max) {
+  if (min !== '' && max !== '') return `${formatSecs(Number(min))} – ${formatSecs(Number(max))}`
+  if (min !== '') return `≥ ${formatSecs(Number(min))}`
+  if (max !== '') return `≤ ${formatSecs(Number(max))}`
+  return ''
 }
 
 function CategoryFilter({ cat, selected, onToggle }) {
@@ -91,12 +156,12 @@ function CategoryFilter({ cat, selected, onToggle }) {
  * Filter controls and the row of active-filter chips.
  * `filters`: { tags:Set, favorites, untagged, ai }; `groups`: categories with tags.
  */
-export default function FilterBar({ groups, tags, filters, onToggleTag, onToggleFlag, onClear, uploaderOptions, onSetUploader }) {
-  const { tags: selected, favorites, untagged, ai, uploader = '' } = filters
+export default function FilterBar({ groups, tags, filters, onToggleTag, onToggleFlag, onClear, uploaderOptions, onSetUploader, durationBounds, onSetDuration }) {
+  const { tags: selected, favorites, untagged, ai, uploader = '', durationMin = '', durationMax = '' } = filters
   const showUploader = !!onSetUploader
   const uploaderName = uploader === 'none' ? 'Unknown' : (uploaderOptions ?? []).find((u) => String(u.id) === uploader)?.display_name ?? `User ${uploader}`
   const tagById = new Map(tags.map((t) => [t.id, t]))
-  const active = selected.size > 0 || favorites || untagged || ai || !!uploader
+  const active = selected.size > 0 || favorites || untagged || ai || !!uploader || durationMin !== '' || durationMax !== ''
   const visibleGroups = groups.filter((g) => g.tags.length > 0)
 
   return (
@@ -105,6 +170,7 @@ export default function FilterBar({ groups, tags, filters, onToggleTag, onToggle
         {visibleGroups.map((cat) => (
           <CategoryFilter key={cat.id} cat={cat} selected={selected} onToggle={onToggleTag} />
         ))}
+        {onSetDuration && <DurationFilter min={durationMin} max={durationMax} bounds={durationBounds} onChange={onSetDuration} />}
         {showUploader && <UploaderFilter value={uploader} options={uploaderOptions ?? []} onChange={onSetUploader} />}
         <Toggle variant="outline" size="lg" pressed={favorites} onPressedChange={() => onToggleFlag('favorites')} aria-label="Favorites only">
           {favorites ? <RiStarFill className="text-amber-500" /> : <RiStarLine />} Favorites
@@ -126,6 +192,7 @@ export default function FilterBar({ groups, tags, filters, onToggleTag, onToggle
           {favorites && <Chip onRemove={() => onToggleFlag('favorites')}>Favorites</Chip>}
           {untagged && <Chip onRemove={() => onToggleFlag('untagged')}>No tags</Chip>}
           {ai && <Chip onRemove={() => onToggleFlag('ai')}>AI-tagged</Chip>}
+          {(durationMin !== '' || durationMax !== '') && <Chip onRemove={() => onSetDuration('', '')}>Duration: {durationLabel(durationMin, durationMax)}</Chip>}
           {uploader && <Chip onRemove={() => onSetUploader('')}>Uploaded by: {uploaderName}</Chip>}
           <Button variant="ghost" size="sm" onClick={onClear}>Clear all</Button>
         </div>
