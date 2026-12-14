@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- MCP tool `motionbase_get_file_url` (and Agent API `POST /files/{id}/download-url`): a short-lived HMAC-signed link (`/dl/<id>/<name>?exp&sig`, Range supported, `410` once expired) to the original file, returned as a `resource_link` with size and MIME type, so agents and downstream services can fetch the whole video. New `PUBLIC_URL` setting for the address used in links.
+
 ### Changed
 - Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
 

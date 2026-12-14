@@ -26,5 +26,8 @@ export const config = {
     return [process.env.IMPORT_DIR || '/import', ...String(process.env.IMPORT_ALLOWED_DIRS || '').split(',')]
       .map((d) => d.trim()).filter(Boolean)
   },
+  // Address clients outside the server use to reach MotionBase (e.g. https://motionbase.example.com). Used to build
+  // download links; when unset it is taken from the request's Host header.
+  get publicUrl() { return String(process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '') },
   get agentApiToken() { return process.env.AGENT_API_TOKEN || '' },
 }

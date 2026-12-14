@@ -247,3 +247,7 @@ Rules: never delete or rename anything (the API cannot). Be consistent across fi
 If anything looks wrong afterwards, tell the user the activity_id so they can revert it.
 When finished, report counts: reviewed, left pending (with reasons), tags created.
 ```
+
+## Download link for the original file
+
+`POST /files/{id}/download-url` with optional `{ttl_seconds}` (60 to 604800, default 3600) returns `{url, expires_at, size_bytes, mime_type, ...}`. `GET` the URL (no auth header, `Range` supported) to download the whole file. Expired links answer `410`. Set `PUBLIC_URL` so the URL is reachable from the caller.

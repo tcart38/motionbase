@@ -17,6 +17,7 @@ import activityRouter from './routes/activity.js'
 import cookiesRouter from './routes/cookies.js'
 import agentRouter from './routes/agent.js'
 import mcpRouter from './routes/mcp.js'
+import downloadRouter from './routes/download.js'
 import authRouter from './routes/auth.js'
 import usersRouter from './routes/users.js'
 import adminRouter from './routes/admin.js'
@@ -60,6 +61,7 @@ export function createApp({ serveFrontend = config.isProd } = {}) {
   app.use('/api/activity', activityRouter)
   app.use('/api/agent/v1', agentRouter)
   app.use('/mcp', mcpRouter)
+  app.use('/dl', downloadRouter) // signed, expiring file links (no session needed)
 
   // Serve built frontend in production (Docker)
   if (serveFrontend) {
