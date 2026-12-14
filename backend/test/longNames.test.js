@@ -54,6 +54,8 @@ test('yt-dlp writes short names and keeps metadata next to the download', async 
 test('long titles import with a short, valid file name and metadata from yt-dlp', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const { hooks } = await import('../src/services/importJobs.js')
   const orig = { download: hooks.download, fetchInfo: hooks.fetchInfo, fetchPage: hooks.fetchPage, downloadPost: hooks.downloadPost }
+  const realFetch = globalThis.fetch // enrichLinkedIn() reads the live post page with global fetch; block it
+  globalThis.fetch = async (u, ...a) => { if (String(u).startsWith(ctx.baseUrl)) return realFetch(u, ...a); throw new Error('offline') }
   const URL1 = `https://www.linkedin.com/feed/update/urn:li:activity:${ID}/`
   // every network path is stubbed so the test never leaves the machine
   hooks.fetchPage = async () => { throw new Error('offline') }
@@ -108,5 +110,5 @@ test('long titles import with a short, valid file name and metadata from yt-dlp'
     j = await waitJob((await ctx.post(`${A}/import/urls`, { items: [{ url: URL1, description: 'Mine' }], on_duplicate: 'enrich' }, H)).data.id)
     const e = ctx.db.prepare('SELECT uploader_name, description, source_post_id FROM files WHERE id = ?').get(row.id)
     assert.deepEqual({ ...e }, { uploader_name: 'Zapier', description: 'Mine', source_post_id: ID })
-  } finally { Object.assign(hooks, orig) }
+  } finally { Object.assign(hooks, orig); globalThis.fetch = realFetch }
 })
