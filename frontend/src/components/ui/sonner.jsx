@@ -7,11 +7,11 @@ import { RiCheckboxCircleLine, RiInformationLine, RiErrorWarningLine, RiCloseCir
 const Toaster = ({
   ...props
 }) => {
-  const { theme } = useTheme()
+  const { resolvedTheme } = useTheme()
 
   return (
     <Sonner
-      theme={theme}
+      theme={resolvedTheme}
       className="toaster group"
       icons={{
         success: (
