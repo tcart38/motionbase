@@ -14,9 +14,12 @@ import { groupImportedFiles, postGroupTitle } from './groups.js'
 import { claimUpload, listMediaFiles, runScanAndWait } from './scanner.js'
 import { buildYtdlpArgs, buildInfoArgs, importMetaDir } from '../routes/import.js'
 
-// Background import jobs for the agent API / MCP. Jobs live in memory (last 50); imports are idempotent
-// (URLs are de-duplicated by source_url, folder files by destination + size), so after a restart just
-// submit the same list again.
+// Background import jobs for the agent API / MCP. Jobs and per-item status are persisted in SQLite
+// (import_jobs / import_job_items) and the newest 50 are cached in memory. A job that was queued or running
+// when the server stopped is marked "interrupted" on the next load (its unfinished items too) and is NOT
+// restarted automatically: retryJob() re-runs only the interrupted (and optionally failed) items with the
+// job's original options and attribution, after reconciling them against what is already in the library.
+// Imports are idempotent (URLs by source_url, folder files by destination + size).
 
 const MEDIA_EXT = new Set([
   '.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.wmv', '.flv', '.mxf',
@@ -29,11 +32,46 @@ const MAX_JOBS = 50
 const jobs = new Map()
 let queue = Promise.resolve()
 
-function newJob(kind, inputs, extra = {}) {
+const KEEP_JOBS = 200
+const ACTIVE_ITEM = ['pending', 'downloading', 'copying']
+// Fields that are not options of the job (everything else is stored in params_json).
+const NOT_PARAMS = new Set(['id', 'kind', 'status', 'created_at', 'started_at', 'finished_at', 'items', 'scan', 'agent'])
+
+const agentRecord = (agent) => (agent ? { tokenId: agent.tokenId ?? null, name: agent.name ?? null, userId: agent.userId ?? null } : null)
+
+function persistJob(job) {
+  try {
+    const db = getDb()
+    const params = Object.fromEntries(Object.entries(job).filter(([k]) => !NOT_PARAMS.has(k)))
+    db.transaction(() => {
+      db.prepare(`INSERT INTO import_jobs (id, kind, status, params_json, agent_json, scan_json, created_at, started_at, finished_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET status = excluded.status, params_json = excluded.params_json, scan_json = excluded.scan_json,
+          started_at = excluded.started_at, finished_at = excluded.finished_at`)
+        .run(job.id, job.kind, job.status, JSON.stringify(params), JSON.stringify(job.agent ?? null), job.scan === undefined ? null : JSON.stringify(job.scan),
+          job.created_at, job.started_at ?? null, job.finished_at)
+      job.items.forEach((_, i) => writeItem(db, job, i))
+    })()
+  } catch (err) { console.error('import job persist failed:', err.message) }
+}
+
+function writeItem(db, job, i) {
+  const { input, status, ...rest } = job.items[i]
+  db.prepare(`INSERT INTO import_job_items (job_id, idx, input, status, data_json) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(job_id, idx) DO UPDATE SET status = excluded.status, data_json = excluded.data_json`)
+    .run(job.id, i, input, status, JSON.stringify(rest))
+}
+
+function persistItem(job, it) {
+  try { writeItem(getDb(), job, job.items.indexOf(it)) } catch (err) { console.error('import item persist failed:', err.message) }
+}
+
+function newJob(kind, inputs, extra = {}, agent = null) {
   const job = {
     id: randomUUID().slice(0, 8), kind, status: 'queued',
-    created_at: new Date().toISOString(), finished_at: null,
+    created_at: new Date().toISOString(), started_at: null, finished_at: null,
     ...extra,
+    agent: agentRecord(agent),
     items: inputs.map((input) => ({ input, status: 'pending' })),
   }
   jobs.set(job.id, job)
@@ -41,37 +79,87 @@ function newJob(kind, inputs, extra = {}) {
   return job
 }
 
+let loadedFor = null
+// Test seam: forget the cache so the next call reloads from SQLite (what a restart does).
+export function reloadJobs() { loadedFor = null }
+// Load the newest jobs from SQLite once per database. Anything still queued/running was cut off by a restart.
+export function loadJobs() {
+  const db = getDb()
+  if (loadedFor === db) return
+  loadedFor = db
+  jobs.clear()
+  queue = Promise.resolve()
+  const rows = db.prepare('SELECT * FROM import_jobs ORDER BY created_at DESC, id DESC LIMIT ?').all(MAX_JOBS).reverse()
+  for (const r of rows) {
+    const job = {
+      id: r.id, kind: r.kind, status: r.status, created_at: r.created_at, started_at: r.started_at, finished_at: r.finished_at,
+      ...JSON.parse(r.params_json), agent: r.agent_json ? JSON.parse(r.agent_json) : null,
+      items: db.prepare('SELECT * FROM import_job_items WHERE job_id = ? ORDER BY idx').all(r.id)
+        .map((i) => ({ input: i.input, status: i.status, ...JSON.parse(i.data_json) })),
+    }
+    if (r.scan_json) job.scan = JSON.parse(r.scan_json)
+    if (job.status === 'queued' || job.status === 'running') {
+      job.status = 'interrupted'
+      job.finished_at = new Date().toISOString()
+      for (const it of job.items) if (ACTIVE_ITEM.includes(it.status)) { it.status = 'interrupted'; it.error = 'Interrupted by a server restart'; it.error_code = 'interrupted' }
+      persistJob(job)
+    }
+    jobs.set(job.id, job)
+  }
+}
+
+function prune() {
+  try {
+    getDb().prepare(`DELETE FROM import_jobs WHERE status NOT IN ('queued', 'running') AND id NOT IN
+      (SELECT id FROM import_jobs ORDER BY created_at DESC, id DESC LIMIT ?)`).run(KEEP_JOBS)
+  } catch { /* best effort */ }
+}
+
 function summarize(job, { onlyProblems = false } = {}) {
   const counts = {}
   for (const it of job.items) counts[it.status] = (counts[it.status] || 0) + 1
-  const done = job.status === 'done'
-  return { ...job, items: onlyProblems ? job.items.filter((i) => i.status === 'failed') : job.items, counts, done }
+  const done = job.status === 'done' || job.status === 'interrupted'
+  const retryable = job.status === 'interrupted' || (job.status === 'done' && !!counts.interrupted)
+  const { agent, ...pub } = job
+  return {
+    ...pub, items: onlyProblems ? job.items.filter((i) => i.status === 'failed' || i.status === 'interrupted') : job.items,
+    counts, done, ...(retryable ? { retryable: true } : {}),
+  }
 }
 
+// Runs jobs one at a time. `worker(job)` processes the items that are still pending.
 function enqueue(job, worker) {
   queue = queue.then(async () => {
     job.status = 'running'
+    job.started_at ??= new Date().toISOString()
+    job.finished_at = null
+    persistJob(job)
     try { await worker(job) } catch (err) {
-      for (const it of job.items) if (['pending', 'downloading', 'copying'].includes(it.status)) { it.status = 'failed'; it.error = err.message }
+      for (const it of job.items) if (ACTIVE_ITEM.includes(it.status)) { it.status = 'failed'; it.error = err.message }
     }
     job.status = 'done'
     job.finished_at = new Date().toISOString()
+    persistJob(job)
+    prune()
   })
 }
 
 export function getJob(id, opts) {
+  loadJobs()
   const job = jobs.get(id)
   return job ? summarize(job, opts) : null
 }
 
 export function listJobs() {
+  loadJobs()
   return [...jobs.values()].reverse().map((j) => ({ ...summarize(j), items: undefined }))
 }
 
 // Failed items of the jobs still in memory (newest first), for the health check.
 export function recentFailures(limit = 50) {
+  loadJobs()
   const out = []
-  for (const j of [...jobs.values()].reverse()) for (const it of j.items) if (it.status === 'failed') out.push({ job_id: j.id, kind: j.kind, input: it.input, error: it.error, error_code: it.error_code ?? null })
+  for (const j of [...jobs.values()].reverse()) for (const it of j.items) if (it.status === 'failed' || it.status === 'interrupted') out.push({ job_id: j.id, kind: j.kind, input: it.input, error: it.error, error_code: it.error_code ?? null })
   return out.slice(0, limit)
 }
 
@@ -425,8 +513,8 @@ export function startUrlImport(input, agent) {
   if (typeof min_similarity !== 'number' || min_similarity < 0.5 || min_similarity > 1) throw new HttpError(400, 'min_similarity must be a number between 0.5 and 1')
   const entries = normalizeUrlItems(body)
   const db = getDb()
-  const by = actorFromAgent(agent)
-  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video })
+  loadJobs()
+  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video }, agent)
   job.items.forEach((it, i) => { if (Object.keys(entries[i].meta).length) it.meta = entries[i].meta })
 
   for (const it of job.items) {
@@ -441,14 +529,20 @@ export function startUrlImport(input, agent) {
     }
   }
 
-  enqueue(job, async () => {
-    try { mkdirSync(importMetaDir(), { recursive: true }) } catch {}
-    for (const it of job.items) {
-      if (it.status !== 'pending') continue
-      try { await processUrlItem(job, it, { db, by, agent }) } catch (err) { it.status = 'failed'; it.error = err.message }
-    }
-  })
+  enqueue(job, urlWorker)
   return summarize(job)
+}
+
+async function urlWorker(job) {
+  const db = getDb()
+  const agent = job.agent
+  const by = actorFromAgent(agent)
+  try { mkdirSync(importMetaDir(), { recursive: true }) } catch {}
+  for (const it of job.items) {
+    if (it.status !== 'pending') continue
+    try { await processUrlItem(job, it, { db, by, agent }) } catch (err) { it.status = 'failed'; it.error = err.message }
+    persistItem(job, it)
+  }
 }
 
 // ---- folders ----------------------------------------------------------------------------------------------
@@ -488,48 +582,93 @@ export async function startFolderImport(folder, agent, { mode = 'copy' } = {}) {
     throw new HttpError(403, `Folder is outside the allowed import locations (${[config.mediaDir, ...config.importDirs].join(', ')}). Mount it there, or set IMPORT_DIR / IMPORT_ALLOWED_DIRS.`)
   }
 
-  const by = actorFromAgent(agent)
-  const db = getDb()
+  loadJobs()
   const files = await walk(src)
-  const job = newJob('folder', files, { source: src, mode })
+  const mediaReal = (await realOrNull(config.mediaDir)) || config.mediaDir
+  const job = newJob('folder', files, { source: src, mode, in_place: isInside(mediaReal, src) }, agent)
+  enqueue(job, folderWorker)
+  return summarize(job)
+}
+
+async function folderWorker(job) {
+  const db = getDb()
+  const by = actorFromAgent(job.agent)
+  const { source: src, mode } = job
   const mediaReal = (await realOrNull(config.mediaDir)) || config.mediaDir
 
-  if (isInside(mediaReal, src)) {
-    enqueue(job, async () => {
-      job.scan = await runScanAndWait()
-      for (const it of job.items) {
-        it.status = 'in_place'
-        const row = db.prepare('SELECT id FROM files WHERE filepath IN (?, ?)').get(it.input, path.join(config.mediaDir, path.relative(mediaReal, it.input)))
-        if (row) it.file_id = row.id
-        else { it.status = 'failed'; it.error = 'Not indexed (unreadable or unsupported file)' }
-      }
-    })
-    return summarize(job)
+  if (job.in_place) {
+    job.scan = await runScanAndWait()
+    for (const it of job.items) {
+      if (it.status !== 'pending' && it.status !== 'in_place') continue
+      it.status = 'in_place'
+      const row = db.prepare('SELECT id FROM files WHERE filepath IN (?, ?)').get(it.input, path.join(config.mediaDir, path.relative(mediaReal, it.input)))
+      if (row) it.file_id = row.id
+      else { it.status = 'failed'; it.error = 'Not indexed (unreadable or unsupported file)' }
+    }
+    return
   }
 
   const destRoot = path.join(config.mediaDir, 'imports', path.basename(src))
-  enqueue(job, async () => {
-    for (const it of job.items) {
-      const dest = path.join(destRoot, path.relative(src, it.input))
-      it.status = 'copying'
-      try {
-        const [s, d] = await Promise.all([fs.stat(it.input), fs.stat(dest).catch(() => null)])
-        if (d && d.size === s.size) { it.status = 'duplicate'; it.dest = dest; it.note = 'Already copied (same path and size)'; continue }
-        await fs.mkdir(path.dirname(dest), { recursive: true })
-        claimUpload(dest, { source: 'import', by, detail: { folder: src } })
-        if (mode === 'link') { try { await fs.link(it.input, dest) } catch { await fs.copyFile(it.input, dest) } } else await fs.copyFile(it.input, dest)
-        it.status = 'imported'
-        it.dest = dest
-      } catch (err) { it.status = 'failed'; it.error = err.message }
+  for (const it of job.items) {
+    if (it.status !== 'pending') continue
+    const dest = path.join(destRoot, path.relative(src, it.input))
+    it.status = 'copying'
+    try {
+      const [s, d] = await Promise.all([fs.stat(it.input), fs.stat(dest).catch(() => null)])
+      if (d && d.size === s.size) { it.status = 'duplicate'; it.dest = dest; it.note = 'Already copied (same path and size)'; persistItem(job, it); continue }
+      await fs.mkdir(path.dirname(dest), { recursive: true })
+      claimUpload(dest, { source: 'import', by, detail: { folder: src } })
+      if (mode === 'link') { try { await fs.link(it.input, dest) } catch { await fs.copyFile(it.input, dest) } } else await fs.copyFile(it.input, dest)
+      it.status = 'imported'
+      it.dest = dest
+    } catch (err) { it.status = 'failed'; it.error = err.message }
+    persistItem(job, it)
+  }
+  job.scan = await runScanAndWait()
+  for (const it of job.items) {
+    if (it.dest && it.status !== 'failed') {
+      const row = db.prepare('SELECT id FROM files WHERE filepath = ?').get(it.dest)
+      if (row) it.file_id = row.id
+      else if (it.status === 'imported') { it.status = 'failed'; it.error = 'Copied but not indexed' }
     }
-    job.scan = await runScanAndWait()
-    for (const it of job.items) {
-      if (it.dest && it.status !== 'failed') {
-        const row = db.prepare('SELECT id FROM files WHERE filepath = ?').get(it.dest)
-        if (row) it.file_id = row.id
-        else if (it.status === 'imported') { it.status = 'failed'; it.error = 'Copied but not indexed' }
-      }
+  }
+}
+
+// ---- retry after an interruption -------------------------------------------------------------------------
+
+// Items whose outcome is already in the library: a URL item whose file arrived (by source_url) after the job
+// was created. Marked imported instead of being downloaded again, so clips never double up, even with
+// on_duplicate: "import_anyway".
+function reconcileUrlItem(db, job, it) {
+  const row = db.prepare('SELECT id, group_id FROM files WHERE source_url = ? AND deleted_at IS NULL AND datetime(date_added) >= datetime(?) ORDER BY id LIMIT 1').get(it.input, job.created_at)
+  if (!row) return false
+  it.status = 'imported'; it.file_id = row.id
+  if (row.group_id) it.group_id = row.group_id
+  it.note = 'Completed before the restart (found in the library)'
+  delete it.error; delete it.error_code
+  return true
+}
+
+/**
+ * Re-run an interrupted job. Only items that were interrupted (and failed ones with include_failed) run again,
+ * with the job's original options and attribution; finished items are left alone.
+ */
+export function retryJob(id, { includeFailed = false } = {}) {
+  loadJobs()
+  const job = jobs.get(id)
+  if (!job) throw new HttpError(404, `No import job ${id}`)
+  if (job.status === 'queued' || job.status === 'running') throw new HttpError(409, 'This job is still running')
+  const db = getDb()
+  let n = 0
+  for (const it of job.items) {
+    if (it.status === 'interrupted' || (includeFailed && it.status === 'failed')) {
+      it.status = 'pending'; delete it.error; delete it.error_code
+      if (job.kind === 'urls' && reconcileUrlItem(db, job, it)) continue
+      n++
     }
-  })
+  }
+  if (!n && !job.items.some((i) => i.status === 'pending')) { persistJob(job); return summarize(job) }
+  job.status = 'queued'
+  enqueue(job, job.kind === 'folder' ? folderWorker : urlWorker)
   return summarize(job)
 }

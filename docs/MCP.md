@@ -112,7 +112,7 @@ Claude can add videos two ways:
 - **By URL:** `motionbase_import_urls` with a list of links. Videos download one at a time and are tracked per item. Submitting the same URL again is safe (reported as `duplicate`).
 - **From a folder on the server:** the server can only read its own filesystem, so mount your videos into the container (read-only is fine) at **`/import`** (or at any path listed in `IMPORT_ALLOWED_DIRS`, comma separated), then ask Claude to call `motionbase_import_folder` with e.g. `/import/MyClips`. Files are copied into `MEDIA_DIR/imports/<folder>/` (`mode: "link"` hard-links instead when on the same filesystem). Alternatively mount the folder directly as `MEDIA_DIR` and use `motionbase_import_folder` on it (or just wait for the scan).
 
-Folders outside `MEDIA_DIR` and the import locations are refused. Imported files show up as `pending`, ready to tag. Jobs are kept in memory; after a restart, re-submit (imports skip what is already there).
+Folders outside `MEDIA_DIR` and the import locations are refused. Imported files show up as `pending`, ready to tag. Jobs are stored in the database and survive restarts. A job cut off by a restart comes back as `interrupted` (`retryable: true`); call `motionbase_import_job` with `retry: true` to re-run only its interrupted items. Finished items are not repeated.
 
 ### Import, de-duplicate and enrich (LinkedIn and similar)
 
