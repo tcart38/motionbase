@@ -40,6 +40,8 @@ const ENDPOINTS = [
   ['GET', '/files/:id', 'One file with tags, notes, folder and review state'],
   ['GET', '/files/:id/contact-sheet.jpg', 'One image with up to 16 frames (?count=9&cols=3)'],
   ['GET', '/files/:id/frames', 'Frame timestamps and URLs; /frames/:i.jpg returns one frame'],
+  ['GET', '/files/:id/moments', 'Named time ranges inside a clip (needs Moments turned on in Settings, General)'],
+  ['GET', '/moments/search', 'Search moments: q and moment_tags must all match the same moment; other filters are whole-clip'],
   ['PATCH', '/files/:id', 'Update one file (tags, notes, folder, favorite, mark_reviewed)'],
   ['POST', '/files/bulk', 'Different updates for many files, all-or-nothing, dry_run supported'],
   ['POST', '/files/apply', 'The same change for many files'],

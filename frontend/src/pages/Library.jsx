@@ -16,12 +16,15 @@ import {
 } from '@/components/ui/empty.jsx'
 import MediaCard from '@/components/MediaCard.jsx'
 import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
+import MomentResults from '@/components/library/MomentResults.jsx'
+import { TagPicker } from '@/components/MomentsPanel.jsx'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group.jsx'
 import LibraryToolbar, { GRID_SIZES } from '@/components/library/LibraryToolbar.jsx'
 import FilterBar from '@/components/library/FilterBar.jsx'
 import BulkBar from '@/components/library/BulkBar.jsx'
 import GroupDialog from '@/components/GroupDialog.jsx'
 import PlayerDialog from '@/components/library/PlayerDialog.jsx'
-import { getFiles, getDurationRange, getUserDirectory, bulkUpdateFiles } from '@/api/client.js'
+import { getFiles, getDurationRange, getUserDirectory, bulkUpdateFiles, getSettings } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useFolders } from '@/hooks/useFolders.js'
@@ -59,6 +62,11 @@ export default function Library() {
   const durationMax = searchParams.get('duration_max') || ''
   const folder = searchParams.get('folder') || ''
   const subfolders = searchParams.get('subfolders') !== '0'
+  // Moments (preview): the Library can switch between Files and the moments inside clips (URL: mview=moments)
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: 60_000 })
+  const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
+  const momentView = momentsOn && searchParams.get('mview') === 'moments'
+  const momentTagIds = (searchParams.get('mtags') || '').split(',').filter(Boolean).map(Number)
   const gridSize = (() => {
     let saved = null
     try { saved = localStorage.getItem('gridSize') } catch { /* ignore */ }
@@ -106,6 +114,7 @@ export default function Library() {
     queryFn: ({ pageParam }) => getFiles({ ...queryParams, keyset: '1', cursor: pageParam, limit: PAGE_SIZE }),
     initialPageParam: undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: !momentView,
   })
   const files = useMemo(() => {
     const seen = new Set()
@@ -314,6 +323,20 @@ export default function Library() {
           uploaderOptions={uploaderOptions}
           onSetUploader={loginOn ? (v) => updateParams((p) => (v ? p.set('uploader', v) : p.delete('uploader'))) : undefined}
         />
+        {momentsOn && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="What to search">
+            <ToggleGroup value={[momentView ? 'moments' : 'files']} onValueChange={(v) => { const pick = v[0]; if (pick) updateParams((p) => (pick === 'moments' ? p.set('mview', 'moments') : p.delete('mview'))) }} variant="outline" size="sm">
+              <ToggleGroupItem value="files" aria-label="Files">Files</ToggleGroupItem>
+              <ToggleGroupItem value="moments" aria-label="Moments">Moments</ToggleGroupItem>
+            </ToggleGroup>
+            {momentView && (
+              <>
+                <TagPicker value={momentTagIds} onChange={(ids) => updateParams((p) => (ids.length ? p.set('mtags', ids.join(',')) : p.delete('mtags')))} />
+                <span className="text-xs text-muted-foreground">Words and tags must be on the same moment. Tags chosen in the filters above are whole-clip tags.</span>
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       <div
@@ -321,7 +344,17 @@ export default function Library() {
         onScroll={(e) => { try { sessionStorage.setItem(SCROLL_KEY, String(e.currentTarget.scrollTop)) } catch { /* ignore */ } }}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4"
       >
-        {query.isLoading ? (
+        {momentView ? (
+          <MomentResults
+            libraryQuery={searchParams.toString()}
+            params={{
+              q: search || undefined, moment_tags: momentTagIds.join(',') || undefined,
+              tags: [...selectedTags].join(',') || undefined, favorites: favorites ? '1' : undefined, untagged: untagged ? '1' : undefined,
+              source: ai ? 'agent' : undefined, uploader: uploader || undefined, duration_min: durationMin || undefined, duration_max: durationMax || undefined,
+              folder: folder || undefined, subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
+            }}
+          />
+        ) : query.isLoading ? (
           <div className={`grid ${gridCols} gap-3 pb-4`} aria-busy="true">
             {Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="aspect-[4/3] rounded-xl" />)}
           </div>

@@ -21,7 +21,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
 - `favorite`, `reviewed`, `in_trash` are `1`/`0`.
 - `group_title` / `group_position`: the media group of the clip (title, 0-based position) or empty. Restore re-creates a group from files that share a `group_title` and are not grouped yet (reported as `groups_created`).
 - `source_url`, `author` (the stored uploader name), `description` and `source_post_id` come from the stored columns. For files where `source_url` or the uploader name is empty, they fall back to the `Source:` / `Author:` lines in notes.
-- `metadata.json` has `format_version: 2`. Version 1 exports (no `format_version`, no `description`/`source_post_id`) still restore; restore only fills source fields that are empty on the target file.
+- `metadata.json` has `format_version: 3` (3 adds an optional `moments` list per file: accepted, undeleted moments with `start_ms`, `end_ms`, `title`, `description`, `sound_cue` and tags by category and name; restore adds those that fit the file and are not already there, reports the rest, and a dry run shows the same counts). Version 2 exports still restore. Version 1 exports (no `format_version`, no `description`/`source_post_id`) still restore; restore only fills source fields that are empty on the target file.
 - `tags` is every tag as `Category: Tag` joined by `; `; each category column holds that category's tags joined by `; `.
 
 ### JSON shape
