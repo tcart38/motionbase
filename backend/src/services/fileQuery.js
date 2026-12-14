@@ -9,12 +9,48 @@ export const SORT_COLUMNS = { date_added: 'f.date_added', filename: 'f.filename'
 
 const UPLOADER_NAME = '(SELECT u.display_name FROM users u WHERE u.id = f.uploaded_by)'
 
-// ORDER BY expression for a sort key. Unknown keys fall back to date_added. sort=uploader orders by the
-// uploader's display name with unknown uploaders always last.
-export function orderBy(sort, order) {
+// ---- deterministic ordering ---------------------------------------------------------------------------------
+// Every list order ends in the file id, so equal timestamps / names / durations still give each file one fixed
+// position. The same key list drives ORDER BY, keyset ("after this row") paging and neighbour lookup, so the
+// three always agree. Keys are { expr, dir } over the alias `f`.
+export function sortKeys(sort, order) {
   const dir = order === 'asc' ? 'ASC' : 'DESC'
-  if (sort === 'uploader') return `${UPLOADER_NAME} IS NULL, ${UPLOADER_NAME} COLLATE NOCASE ${dir}, f.id ${dir}`
-  return `${SORT_COLUMNS[sort] || 'f.date_added'} ${dir}`
+  if (sort === 'group') return [{ expr: 'f.group_position IS NULL', dir: 'ASC' }, { expr: 'f.group_position', dir: 'ASC' }, { expr: 'f.id', dir: 'ASC' }]
+  // uploader: ordered by the uploader's display name, unknown uploaders always last
+  if (sort === 'uploader') return [{ expr: `${UPLOADER_NAME} IS NULL`, dir: 'ASC' }, { expr: `${UPLOADER_NAME} COLLATE NOCASE`, dir }, { expr: 'f.id', dir }]
+  return [{ expr: SORT_COLUMNS[sort] || 'f.date_added', dir }, { expr: 'f.id', dir }]
+}
+
+// ORDER BY expression for a sort key. Unknown keys fall back to date_added.
+export function orderBy(sort, order) {
+  return sortKeys(sort, order).map((k) => `${k.expr} ${k.dir}`).join(', ')
+}
+
+// Extra select columns carrying a row's key values (_k0, _k1, ...), used to build the next-page cursor.
+export const keySelect = (sort, order) => sortKeys(sort, order).map((k, i) => `${k.expr} AS _k${i}`).join(', ')
+
+// "Strictly after the row with these key values", NULL-aware (SQLite sorts NULL first ascending, last descending).
+// Returns { sql, params }, or null when the values do not fit the keys.
+export function afterKeys(sort, order, values) {
+  const keys = sortKeys(sort, order).map((k) => ({ ...k, expr: `(${k.expr})` }))
+  if (!Array.isArray(values) || values.length !== keys.length) return null
+  const terms = [], params = []
+  keys.forEach((k, i) => {
+    const v = values[i]
+    const parts = [], p = []
+    for (let j = 0; j < i; j++) { parts.push(`${keys[j].expr} IS ?`); p.push(values[j]) }
+    let cmp, cp = []
+    if (v === null) cmp = k.dir === 'ASC' ? `${k.expr} IS NOT NULL` : null          // nothing sorts after NULL when descending
+    else if (k.dir === 'ASC') { cmp = `${k.expr} > ?`; cp = [v] }
+    else { cmp = `(${k.expr} < ? OR ${k.expr} IS NULL)`; cp = [v] }
+    if (cmp) { terms.push(`(${[...parts, cmp].join(' AND ')})`); params.push(...p, ...cp) }
+  })
+  return { sql: `(${terms.join(' OR ')})`, params }
+}
+
+export const encodeCursor = (values) => Buffer.from(JSON.stringify(values)).toString('base64url')
+export function decodeCursor(c) {
+  try { const v = JSON.parse(Buffer.from(String(c), 'base64url').toString()); return Array.isArray(v) ? v : null } catch { return null }
 }
 
 // Shared WHERE-clause builder for the file list and the filter-aware "next file" lookup.

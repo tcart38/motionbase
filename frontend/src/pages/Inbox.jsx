@@ -60,9 +60,9 @@ export default function Inbox() {
 
   const query = useInfiniteQuery({
     queryKey: ['files', 'inbox', status ?? 'all'],
-    queryFn: ({ pageParam }) => getFiles({ view: 'inbox', status, sort: 'date_added', order: 'desc', page: pageParam, limit: PAGE_SIZE }),
-    initialPageParam: 1,
-    getNextPageParam: (last, all) => (all.length * PAGE_SIZE < last.total ? all.length + 1 : undefined),
+    queryFn: ({ pageParam }) => getFiles({ view: 'inbox', status, sort: 'date_added', order: 'desc', keyset: '1', cursor: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
   const files = useMemo(() => {
     const seen = new Set()

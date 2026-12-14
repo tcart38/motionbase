@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { createReadStream, statSync, renameSync, existsSync, rmSync } from 'fs'
 import path from 'path'
 import { getDb } from '../db/index.js'
-import { orderBy, buildFileFilter, attachTags, getFileWithTags, collapsedSource } from '../services/fileQuery.js'
+import { orderBy, sortKeys, keySelect, afterKeys, encodeCursor, decodeCursor, buildFileFilter, attachTags, getFileWithTags, collapsedSource } from '../services/fileQuery.js'
 import { config } from '../config.js'
 import { HttpError } from '../services/errors.js'
 import { applyFileUpdate, validateChanges } from '../services/fileMutations.js'
@@ -42,29 +42,48 @@ router.get('/', (req, res) => {
     duration_max: durationMax = '',
   } = req.query
 
-  const sortDir = order === 'asc' ? 'ASC' : 'DESC'
-
-  const offset = (Math.max(1, parseInt(page, 10)) - 1) * Math.max(1, parseInt(limit, 10))
-  const limitVal = Math.max(1, parseInt(limit, 10))
-
+  const limitVal = Math.max(1, Math.min(500, parseInt(limit, 10) || 50))
   const { where, params: allParams } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, group, durationMin, durationMax })
+  const collapsed = truthy(collapse)
+  // A group's members list in their group order
+  const sortName = group !== '' && !collapsed ? 'group' : sort
+  const ord = orderBy(sortName, order)
+  const c = collapsed ? collapsedSource(where) : null
+  const from = c ? c.from : `files f WHERE ${where}`
+  const withSql = c ? `${c.with} ` : ''
 
-  let total, rows
-  if (truthy(collapse)) {
-    const c = collapsedSource(where)
-    total = db.prepare(`${c.with} SELECT COUNT(*) AS total FROM ${c.from}`).get(...allParams).total
-    rows = db.prepare(`${c.with} SELECT f.* FROM ${c.from} ORDER BY ${orderBy(sort, order)}, f.id ${sortDir} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
-    for (const r of rows) delete r.rn
+  // keyset=1: cursor paging. The cursor is the previous page's last row, so a row that arrives, changes or
+  // leaves between requests can shift neither a skip nor a repeat into the following pages. Without it: page/offset.
+  const keyset = truthy(req.query.keyset)
+  let total, rows, next_cursor
+  if (keyset) {
+    let afterSql = '', afterParams = []
+    if (req.query.cursor) {
+      const after = afterKeys(sortName, order, decodeCursor(req.query.cursor))
+      if (!after) return res.status(400).json({ error: 'Invalid cursor' })
+      afterSql = ` AND ${after.sql}`
+      afterParams = after.params
+    } else {
+      total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...allParams).total
+    }
+    const sel = `${withSql}SELECT f.*, ${keySelect(sortName, order)} FROM ${from}${afterSql} ORDER BY ${ord} LIMIT ?`
+    rows = db.prepare(sel).all(...allParams, ...afterParams, limitVal + 1)
+    const more = rows.length > limitVal
+    rows = rows.slice(0, limitVal)
+    const nKeys = sortKeys(sortName, order).length
+    const lastKeys = rows.length ? Array.from({ length: nKeys }, (_, i) => rows.at(-1)[`_k${i}`]) : null
+    next_cursor = more && lastKeys ? encodeCursor(lastKeys) : null
+    for (const r of rows) for (let i = 0; i < nKeys; i++) delete r[`_k${i}`]
   } else {
-    total = db.prepare(`SELECT COUNT(*) AS total FROM files f WHERE ${where}`).get(...allParams).total
-    // A group's members list in their group order
-    const ord = group !== '' ? 'f.group_position IS NULL, f.group_position, f.id' : orderBy(sort, order)
-    rows = db.prepare(`SELECT f.* FROM files f WHERE ${where} ORDER BY ${ord} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
+    const offset = (Math.max(1, parseInt(page, 10) || 1) - 1) * limitVal
+    total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...allParams).total
+    rows = db.prepare(`${withSql}SELECT f.* FROM ${from} ORDER BY ${ord} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
   }
+  for (const r of rows) delete r.rn
 
   const files = attachTags(db, rows)
 
-  res.json({ files, total, page: parseInt(page, 10), limit: limitVal })
+  res.json(keyset ? { files, ...(total !== undefined ? { total } : {}), next_cursor, limit: limitVal } : { files, total, page: parseInt(page, 10) || 1, limit: limitVal })
 })
 
 // GET /api/files/counts -> { inbox, needs_review, total }
@@ -210,30 +229,35 @@ router.get('/:id/next', (req, res) => {
   const db = getDb()
   const { view = 'all', tags = '', sort = 'date_added', order = 'desc', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', collapse = '', duration_min: durationMin = '', duration_max: durationMax = '' } = req.query
 
-  const sortDir = order === 'asc' ? 'ASC' : 'DESC'
-
   const { where, params } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, durationMin, durationMax })
+  const collapsed = truthy(collapse)
+  const c = collapsed ? collapsedSource(where) : null
+  const withSql = c ? `${c.with} ` : ''
+  const from = c ? c.from : `files f WHERE ${where}`
 
-  let list
-  if (truthy(collapse)) {
-    const c = collapsedSource(where)
-    list = db.prepare(`${c.with} SELECT f.id, f.group_id FROM ${c.from} ORDER BY ${orderBy(sort, order)}, f.id ${sortDir}`).all(...params)
-  } else {
-    list = db.prepare(`SELECT f.id, f.group_id FROM files f WHERE ${where} ORDER BY ${orderBy(sort, order)}, f.id ${sortDir}`).all(...params)
-  }
+  const total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...params).total
+  if (total === 0) return res.status(404).json({ error: 'No files match the current filter' })
 
-  if (list.length === 0) return res.status(404).json({ error: 'No files match the current filter' })
-
+  // Key values of the current position. For a collapsed view a file that is another member of a group
+  // stands for the group's entry. A file that no longer matches the filter (just reviewed, say) still has a
+  // position, so "next" lands on its neighbour instead of jumping back to the start.
   const curId = Number(req.params.id)
-  let currentIdx = list.findIndex((r) => r.id === curId)
-  if (currentIdx === -1 && truthy(collapse)) {
-    // the current file is another member of a collapsed group: continue from the group's entry
+  const nKeys = sortKeys(sort, order).length
+  const keyCols = keySelect(sort, order)
+  let cur = c ? db.prepare(`${withSql}SELECT ${keyCols} FROM ${from} AND f.id = ?`).get(...params, curId) : null
+  if (!cur && c) {
     const gid = db.prepare('SELECT group_id FROM files WHERE id = ?').get(curId)?.group_id
-    if (gid) currentIdx = list.findIndex((r) => r.group_id === gid)
+    if (gid) cur = db.prepare(`${withSql}SELECT ${keyCols} FROM ${from} AND f.group_id = ?`).get(...params, gid)
   }
-  const nextId = currentIdx === -1 ? list[0].id : list[(currentIdx + 1) % list.length].id
+  if (!cur) cur = db.prepare(`SELECT ${keyCols} FROM files f WHERE f.id = ?`).get(curId)
 
-  res.json({ nextId, total: list.length })
+  const first = () => db.prepare(`${withSql}SELECT f.id FROM ${from} ORDER BY ${orderBy(sort, order)} LIMIT 1`).get(...params)
+  let next = null
+  if (cur) {
+    const after = afterKeys(sort, order, Array.from({ length: nKeys }, (_, i) => cur[`_k${i}`]))
+    next = db.prepare(`${withSql}SELECT f.id FROM ${from} AND ${after.sql} ORDER BY ${orderBy(sort, order)} LIMIT 1`).get(...params, ...after.params)
+  }
+  res.json({ nextId: (next ?? first()).id, total })
 })
 
 // PATCH /api/files/:id — update needs_tagging, tags, or filename

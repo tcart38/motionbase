@@ -1,8 +1,8 @@
-// Migration 13: video length is no longer a tag. Duration is stored on every file and filtered with a range
+// Migration 14: video length is no longer a tag. Duration is stored on every file and filtered with a range
 // (duration_min / duration_max). Removes a user-made "Length" tag category (and its tag assignments) when every tag in
 // it is a duration bucket such as "1-2 min", "Under 30s" or "30 sec". A "Length" category holding anything else is
 // left alone. Idempotent; a database backup is taken by the runner before it runs.
-export const version = 13
+export const version = 14
 export const name = 'drop-length-tags'
 
 const BUCKET = /^[<>≤≥~\s]*(under|over|up to|less than|more than)?\s*\d+(\.\d+)?\s*(s|sec|secs|seconds?|m|min|mins|minutes?)?\s*(-|–|to|\+)?\s*(\d+(\.\d+)?)?\s*(s|sec|secs|seconds?|m|min|mins|minutes?)\+?$/i

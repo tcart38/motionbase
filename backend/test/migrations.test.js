@@ -75,8 +75,8 @@ test('v3 database upgrades to accounts (v4), keeps every row and leaves login of
   }
 })
 
-test('migration 13 drops a duration-bucket Length category but keeps other ones', async () => {
-  const { up, isDurationBucket } = await import('../src/db/migrations/013-drop-length-tags.js')
+test('migration 14 drops a duration-bucket Length category but keeps other ones', async () => {
+  const { up, isDurationBucket } = await import('../src/db/migrations/014-drop-length-tags.js')
   const db = new Database(':memory:')
   runMigrations(db, { backup: false })
   const cat = (n) => db.prepare('INSERT INTO tag_categories (name, is_system) VALUES (?, 0)').run(n).lastInsertRowid

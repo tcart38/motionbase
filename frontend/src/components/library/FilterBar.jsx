@@ -30,7 +30,7 @@ function UploaderFilter({ value, options, onChange }) {
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 gap-1">
         <ScrollArea className="max-h-64">
-          <ul className="grid gap-0.5 pr-3" role="listbox" aria-label="Uploaded by">
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 pr-3" role="listbox" aria-label="Uploaded by">
             {items.map((it) => (
               <li key={it.value} role="option" aria-selected={value === it.value}>
                 <button
@@ -134,7 +134,7 @@ function CategoryFilter({ cat, selected, onToggle }) {
           <Input placeholder={`Search ${cat.name.toLowerCase()}…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={`Search ${cat.name} tags`} />
         )}
         <ScrollArea className="max-h-64">
-          <ul className="grid min-w-0 gap-0.5 pr-3">
+          <ul className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5 pr-3">
             {shown.map((t) => (
               <li key={t.id}>
                 <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted">
