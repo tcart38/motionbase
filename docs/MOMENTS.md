@@ -22,4 +22,15 @@ Turn it on under Settings, General, "Moments (preview)" (admin), or `PUT /api/se
 | DELETE | `/api/moments/{id}?revision=n` | soft delete |
 | POST | `/api/moments/{id}/restore` | |
 
-Not built yet: the player controls and panel, Moments search, agent/MCP endpoints, AI proposals (tables exist, unused), export and restore of moments.
+## In the player
+With the flag on, a video's page has a Moments tab and these controls under the timeline:
+
+| Key | |
+|---|---|
+| `I` / `O` | mark in / out at the current time (amber bar on the timeline; saved moments show in blue) |
+| `P` | play the selection once; the Loop selection toggle loops it. It stops at the out point and follows the current speed |
+| Save moment | opens the form with the selection filled in (times can be typed as `18.23`, `0:18.230`, `1:02:03.5`, or taken from the playhead) |
+
+Click a moment to play just that range. The link button copies `/player/{id}?...&start_ms=18230&end_ms=19170`: it keeps the current Library filters, never contains the media URL, and is clamped to the clip when opened. Next, previous, back and group links drop `start_ms` / `end_ms`. Deleting shows an Undo toast.
+
+Not built yet: representative frames in the list, Moments search and Library views, agent/MCP endpoints, AI proposals (tables exist, unused), export and restore of moments.

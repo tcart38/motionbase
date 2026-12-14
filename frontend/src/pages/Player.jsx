@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -21,8 +21,10 @@ import VideoPlayer from '@/components/VideoPlayer.jsx'
 import TagEditor from '@/components/TagEditor.jsx'
 import NotesEditor, { SaveIndicator } from '@/components/NotesEditor.jsx'
 import HistoryPanel from '@/components/HistoryPanel.jsx'
+import MomentsPanel, { momentsKey } from '@/components/MomentsPanel.jsx'
+import { readRangeParams, withoutRange, formatMs } from '@/lib/moments.js'
 import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
-import { getFile, getGroup, getNextFile, patchFile, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup, streamUrl, thumbnailUrl, downloadUrl } from '@/api/client.js'
+import { getFile, getGroup, getNextFile, patchFile, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup, streamUrl, thumbnailUrl, downloadUrl, getSettings, getMoments } from '@/api/client.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
 import { useIsMobile } from '@/hooks/use-mobile.js'
@@ -197,6 +199,16 @@ export default function Player() {
   const [nextLoading, setNextLoading] = useState(false)
 
   const { data: file, isLoading, isError } = useQuery({ queryKey: ['file', id], queryFn: () => getFile(id) })
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: 60_000 })
+  const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
+  // Moments: a selection being marked, the form draft, and saved ranges drawn on the timeline.
+  const controllerRef = useRef(null)
+  const [selection, setSelection] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const { data: momentData } = useQuery({ queryKey: momentsKey(id), queryFn: () => getMoments(id), enabled: momentsOn && file?.file_type === 'video' })
+  // A range in the URL (?start_ms=&end_ms=) belongs to the clip it was made for: next / back / group links drop it.
+  const linkRange = useMemo(() => readRangeParams(searchParams), [searchParams])
+  const navParams = useMemo(() => withoutRange(searchParams), [searchParams])
   const { data: group } = useQuery({
     queryKey: ['group', file?.group_id],
     queryFn: () => getGroup(file.group_id),
@@ -211,7 +223,7 @@ export default function Player() {
     qc.invalidateQueries({ queryKey: ['file', String(updated.id), 'history'] })
   }, [qc])
 
-  const openItem = useCallback((fid) => navigate(`/player/${fid}?${searchParams.toString()}`, { replace: true }), [navigate, searchParams])
+  const openItem = useCallback((fid) => navigate(`/player/${fid}?${navParams.toString()}`, { replace: true }), [navigate, navParams])
   const groupActions = {
     rename: async (to) => {
       const from = group?.title ?? file.group_title
@@ -238,7 +250,7 @@ export default function Player() {
     },
   }
 
-  useEffect(() => { setTab('tags') }, [id])
+  useEffect(() => { setTab('tags'); setSelection(null); setDraft(null) }, [id])
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'M' || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
@@ -249,15 +261,33 @@ export default function Player() {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
+  const playMoment = useCallback((m) => controllerRef.current?.playRange(m.start_ms, m.end_ms), [])
+  const copyMomentLink = useCallback(async (m) => {
+    // Library filters stay in the link; the temporary media URL never does.
+    const url = new URL(`/player/${id}`, window.location.origin)
+    for (const [k, v] of navParams) url.searchParams.set(k, v)
+    url.searchParams.set('start_ms', String(m.start_ms)); url.searchParams.set('end_ms', String(m.end_ms))
+    try { await navigator.clipboard.writeText(url.toString()); toast.success(`Link copied (${formatMs(m.start_ms)})`) } catch { toast.error('Could not copy the link') }
+  }, [id, navParams])
+  const saveSelection = useCallback(() => {
+    if (selection?.start == null || selection?.end == null) return
+    setDraft({ start_ms: selection.start, end_ms: selection.end }); setTab('moments')
+  }, [selection])
+  const momentProps = useMemo(() => (momentsOn ? {
+    selection, onSelect: setSelection, onSave: saveSelection,
+    markers: (momentData?.moments ?? []).map((m) => ({ start: m.start_ms, end: m.end_ms })),
+    startRange: linkRange,
+  } : undefined), [momentsOn, selection, saveSelection, momentData, linkRange])
+
   const goNext = useCallback(async () => {
     setNextLoading(true)
     try {
       const { nextId } = await getNextFile(id, { ...Object.fromEntries(searchParams), collapse: '1' })
-      navigate(`/player/${nextId}?${searchParams.toString()}`)
+      navigate(`/player/${nextId}?${navParams.toString()}`)
     } catch {
       toast.info('No other files in this view')
     } finally { setNextLoading(false) }
-  }, [id, searchParams, navigate])
+  }, [id, searchParams, navParams, navigate])
 
   // Move to Trash (soft delete, with Undo toast), then continue to the next file in this view.
   const deleteCurrent = useCallback(async () => {
@@ -266,9 +296,9 @@ export default function Player() {
     try { nextId = (await getNextFile(id, { ...Object.fromEntries(searchParams), collapse: '1' })).nextId } catch {}
     const ok = await bulk.deleteFiles([file])
     if (!ok) return
-    if (nextId && String(nextId) !== String(id)) navigate(`/player/${nextId}?${searchParams.toString()}`, { replace: true })
-    else navigate(`/library?${searchParams.toString()}`, { replace: true })
-  }, [file, id, searchParams, navigate, bulk])
+    if (nextId && String(nextId) !== String(id)) navigate(`/player/${nextId}?${navParams.toString()}`, { replace: true })
+    else navigate(`/library?${navParams.toString()}`, { replace: true })
+  }, [file, id, searchParams, navParams, navigate, bulk])
 
   useEffect(() => {
     const onKey = (e) => {
@@ -332,7 +362,7 @@ export default function Player() {
 
   const header = (
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-      <Button variant="ghost" onClick={() => navigate(`/library?${searchParams.toString()}`)} aria-label="Back to library">
+      <Button variant="ghost" onClick={() => navigate(`/library?${navParams.toString()}`)} aria-label="Back to library">
         <RiArrowLeftLine data-icon="inline-start" /> Back
       </Button>
 
@@ -387,7 +417,7 @@ export default function Player() {
   )
 
   const media = file.file_type === 'video' ? (
-    <VideoPlayer file={file} />
+    <VideoPlayer file={file} moments={momentProps} controllerRef={controllerRef} />
   ) : (
     <div className="flex size-full items-center justify-center overflow-hidden rounded-xl bg-muted">
       {thumbnailUrl(file) ? (
@@ -410,6 +440,7 @@ export default function Player() {
       <div className="flex items-center justify-between border-b px-3 py-2">
         <TabsList>
           <TabsTrigger value="tags">Tags</TabsTrigger>
+          {momentsOn && file.file_type === 'video' && <TabsTrigger value="moments">Moments</TabsTrigger>}
           <TabsTrigger value="notes">Notes</TabsTrigger>
           <TabsTrigger value="info">Info</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
@@ -433,6 +464,13 @@ export default function Player() {
           <div className="p-3"><TagEditor file={file} onSaved={applyUpdate} onSaveStateChange={setSaveState} /></div>
         </ScrollArea>
       </TabsContent>
+      {momentsOn && file.file_type === 'video' && (
+        <TabsContent value="moments" className="min-h-0 flex-1">
+          <ScrollArea className="h-full">
+            <MomentsPanel key={file.id} file={file} controllerRef={controllerRef} draft={draft} onDraftHandled={() => setDraft(null)} onPlay={playMoment} onCopyLink={copyMomentLink} />
+          </ScrollArea>
+        </TabsContent>
+      )}
       <TabsContent value="notes" className="min-h-0 flex-1 p-3"><NotesEditor file={file} onSaved={applyUpdate} /></TabsContent>
       <TabsContent value="info" className="min-h-0 flex-1">
         <ScrollArea className="h-full"><div className="p-3"><InfoList file={file} folderLabel={folderLabel} onMove={() => setMoving(true)}

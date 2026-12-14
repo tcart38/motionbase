@@ -123,3 +123,51 @@ test.describe('code splitting', () => {
     await expect.poll(() => scripts.some((s) => /^Settings-/.test(s))).toBe(true)
   })
 })
+
+test.describe('moments', () => {
+  test('mark a range, save it, deep link back to it, and navigation drops the range', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const put = await fetch(`${API_URL}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ moments_enabled: true }) })
+    expect(put.ok).toBe(true)
+    const { files } = await (await fetch(`${API_URL}/api/files?search=alpha&limit=5`)).json()
+    const id = files[0].id
+
+    await page.goto(`/player/${id}`)
+    const video = page.locator('video')
+    await expect.poll(() => video.evaluate((v) => v.readyState)).toBeGreaterThan(0)
+    await video.evaluate((v) => { v.pause(); v.currentTime = 0.2 })
+    await page.keyboard.press('i')
+    await video.evaluate((v) => { v.currentTime = 0.7 })
+    await page.keyboard.press('o')
+    await expect(page.getByLabel('Selection', { exact: true })).toContainText('0:00.200')
+    await expect(page.getByLabel('Selection', { exact: true })).toContainText('0:00.700')
+
+    await page.getByRole('group', { name: 'Moment selection' }).getByRole('button', { name: 'Save moment' }).click()
+    await page.getByLabel('Title').fill('Pill typography')
+    await page.getByRole('form', { name: 'New moment' }).getByRole('button', { name: 'Save moment' }).click()
+    await expect(page.getByRole('button', { name: 'Play moment Pill typography' })).toBeVisible()
+
+    // survives a reload, and its saved range is in the API in whole milliseconds
+    const { moments } = await (await fetch(`${API_URL}/api/files/${id}/moments`)).json()
+    expect(moments).toHaveLength(1)
+    expect([moments[0].start_ms, moments[0].end_ms]).toEqual([200, 700])
+
+    // deep link: seeks to the start, never plays past the end
+    await page.goto(`/player/${id}?start_ms=100&end_ms=500`)
+    await expect.poll(() => page.locator('video').evaluate((v) => v.readyState)).toBeGreaterThan(0)
+    await page.waitForTimeout(1500)
+    const t = await page.locator('video').evaluate((v) => v.currentTime)
+    expect(t).toBeGreaterThanOrEqual(0.09)
+    expect(t).toBeLessThanOrEqual(0.6)
+
+    // next / previous leave the range behind: it belongs to this clip only
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page).not.toHaveURL(/start_ms|end_ms/)
+    await expect(page).not.toHaveURL(new RegExp(`/player/${id}(\\?|$)`))
+
+    // an out-of-range link is clamped instead of breaking the player
+    await page.goto(`/player/${id}?start_ms=999999&end_ms=1000000`)
+    await expect.poll(() => page.locator('video').evaluate((v) => v.readyState)).toBeGreaterThan(0)
+    expect(await page.locator('video').evaluate((v) => v.currentTime)).toBeLessThanOrEqual(1.01)
+  })
+})
