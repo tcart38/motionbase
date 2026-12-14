@@ -16,7 +16,7 @@ import {
 } from '../services/frames.js'
 import { actorFromAgent } from '../services/history.js'
 import { buildOpenApi } from '../agent/openapi.js'
-import { startUrlImport, startFolderImport, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
+import { startUrlImport, startFolderImport, retryJob, getJob, listJobs, downloadAndProbe, allowedRoots, parseImportList } from '../services/importJobs.js'
 import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
 import { csvRow } from '../services/exporter.js'
 import { healthCheck, exportMetadata } from '../services/housekeeping.js'
@@ -24,6 +24,7 @@ import { deleteFiles, renameFile, mergeFiles, editTaxonomy, editFolder, getStyle
 import { revertActivity } from '../services/activity.js'
 import { getTranscript } from '../services/transcribe.js'
 import { promises as fsp, statSync } from 'fs'
+import { publicBaseWithHint } from '../services/publicUrl.js'
 import { signDownload, mimeFor, MIN_TTL, MAX_TTL, DEFAULT_TTL } from '../services/downloadLinks.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -405,8 +406,9 @@ router.post('/files/review', (req, res) => {
 router.post('/files/:id/download-url', (req, res) => {
   const db = getDb()
   const id = parseId(req.params.id)
-  const file = db.prepare('SELECT id, filename, filepath FROM files WHERE id = ? AND deleted_at IS NULL').get(id)
+  const file = db.prepare('SELECT id, filename, filepath, is_missing FROM files WHERE id = ? AND deleted_at IS NULL').get(id)
   if (!file) throw new HttpError(404, 'File not found')
+  if (file.is_missing) throw new HttpError(404, 'File is flagged as missing from disk')
   let size
   try { size = statSync(file.filepath).size } catch { throw new HttpError(404, 'File is missing on disk') }
   const ttl = req.body?.ttl_seconds
@@ -414,11 +416,7 @@ router.post('/files/:id/download-url', (req, res) => {
     throw new HttpError(400, `ttl_seconds must be an integer between ${MIN_TTL} and ${MAX_TTL}`)
   }
   const { exp, sig, expires_at } = signDownload(db, id, ttl ?? DEFAULT_TTL)
-  // Prefer PUBLIC_URL; else the base the MCP endpoint saw (it calls this API over loopback); else this request's host.
-  const fwd = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim()
-  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || req.protocol
-  const hinted = String(req.headers['x-motionbase-public-base'] || '').replace(/\/+$/, '')
-  const base = config.publicUrl || (/^https?:\/\/[^\s/]+$/i.test(hinted) ? hinted : `${proto}://${fwd || req.get('host')}`)
+  const base = publicBaseWithHint(req)
   const url = `${base}/dl/${id}/${encodeURIComponent(file.filename)}?exp=${exp}&sig=${sig}`
   res.json({
     file_id: id, filename: file.filename, url, expires_at, expires_in_seconds: exp - Math.floor(Date.now() / 1000),
@@ -743,9 +741,13 @@ router.get('/import/jobs', (req, res) => res.json({ jobs: listJobs() }))
 
 router.get('/import/jobs/:id', (req, res) => {
   const job = getJob(req.params.id, { onlyProblems: req.query.only_problems === '1' || req.query.only_problems === 'true' })
-  if (!job) throw new HttpError(404, 'No such job (jobs are kept in memory and lost on restart; imports are idempotent, so re-submit)')
+  if (!job) throw new HttpError(404, 'No such job (only the newest 200 jobs are kept)')
   res.json(job)
 })
 
+// Re-run the interrupted items of a job (after a server restart) with the job's original options.
+router.post('/import/jobs/:id/retry', (req, res) => {
+  res.status(202).json(retryJob(req.params.id, { includeFailed: req.body?.include_failed === true }))
+})
 
 export default router

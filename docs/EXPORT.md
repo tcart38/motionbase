@@ -15,12 +15,13 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
 
 ### CSV columns
 
-`id, filename, relative_path, folder_path, file_type, duration_seconds, width, height, fps, aspect_ratio, file_size_bytes, date_added, uploaded_by, upload_source, favorite, reviewed, reviewed_by, in_trash, notes, source_url, author, tags`, then one column per tag category (system categories such as Aspect Ratio are left out; a category whose name clashes with a fixed column is headed `<name> (tags)`).
+`id, filename, relative_path, folder_path, file_type, duration_seconds, width, height, fps, aspect_ratio, file_size_bytes, date_added, uploaded_by, upload_source, favorite, reviewed, reviewed_by, in_trash, notes, source_url, author, description, source_post_id, tags`, then one column per tag category (system categories such as Aspect Ratio are left out; a category whose name clashes with a fixed column is headed `<name> (tags)`).
 
 - `relative_path` is the path relative to `MEDIA_DIR`; `folder_path` is the MotionBase folder (`A/B/C`).
 - `favorite`, `reviewed`, `in_trash` are `1`/`0`.
 - `group_title` / `group_position`: the media group of the clip (title, 0-based position) or empty. Restore re-creates a group from files that share a `group_title` and are not grouped yet (reported as `groups_created`).
-- `source_url` and `author` are read from the `Source:` / `Author:` lines the URL import writes into notes.
+- `source_url`, `author` (the stored uploader name), `description` and `source_post_id` come from the stored columns. For files where `source_url` or the uploader name is empty, they fall back to the `Source:` / `Author:` lines in notes.
+- `metadata.json` has `format_version: 2`. Version 1 exports (no `format_version`, no `description`/`source_post_id`) still restore; restore only fills source fields that are empty on the target file.
 - `tags` is every tag as `Category: Tag` joined by `; `; each category column holds that category's tags joined by `; `.
 
 ### JSON shape
@@ -28,7 +29,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
 ```json
 {
   "exported_at": "2026-11-23T10:00:00.000Z",
-  "motionbase_version": "0.11.1",
+  "motionbase_version": "0.11.2",
   "include_trash": false, "include_history": false,
   "categories": [{ "name": "Brand", "description": null, "selection": "single", "is_system": false,
                    "tags": [{ "name": "Acme", "description": null }] }],
@@ -37,7 +38,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
               "file_type": "video", "duration_seconds": 12.5, "width": 1920, "height": 1080, "fps": 30,
               "aspect_ratio": "16:9", "file_size_bytes": 123, "date_added": "...", "uploaded_by": "Ann",
               "upload_source": "upload", "favorite": true, "reviewed": true, "reviewed_by": "user",
-              "reviewed_at": "...", "in_trash": false, "group_title": null, "group_position": null, "notes": "...", "source_url": null, "author": null,
+              "reviewed_at": "...", "in_trash": false, "group_title": null, "group_position": null, "notes": "...", "source_url": null, "author": null, "description": null, "source_post_id": null,
               "tags": [{ "category": "Brand", "name": "Acme", "source": "user" }],
               "history": [{ "action": "tags_changed", "actor": "Ann", "created_at": "...", "detail": {} }] }]
 }
@@ -111,7 +112,7 @@ Files are matched by `relative_path` (relative to `MEDIA_DIR`), then by `filenam
 - notes, only when the file's notes are empty (unless `overwrite_notes=1`)
 - favorites and reviewed state (only turned on, never off)
 
-Response: `{dry_run, total, matched, matched_by_path, matched_by_name_size, unmatched: [first 50], unmatched_count, files_changed, categories_created, tags_created, tags_added, folders_created, folders_set, notes_set, notes_skipped, favorites_set, reviewed_set, errors: [first 20]}`. Running it twice changes nothing the second time. Real imports are written to each file's History (`metadata_imported`) and to the audit log, attributed to the signed-in user. The import is all-or-nothing (one transaction). History in the export is informational and is not re-imported.
+Response: `{dry_run, total, matched, matched_by_path, matched_by_name_size, unmatched: [first 50], unmatched_count, files_changed, categories_created, tags_created, tags_added, folders_created, folders_set, notes_set, notes_skipped, source_fields_set, favorites_set, reviewed_set, errors: [first 20]}`. Running it twice changes nothing the second time. Real imports are written to each file's History (`metadata_imported`) and to the audit log, attributed to the signed-in user. The import is all-or-nothing (one transaction). History in the export is informational and is not re-imported.
 
 ## Limits
 

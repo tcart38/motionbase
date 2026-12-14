@@ -37,7 +37,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     return res.json()
   }
 
-  const server = new McpServer({ name: 'motionbase', version: '0.11.1' })
+  const server = new McpServer({ name: 'motionbase', version: '0.11.2' })
   const tool = (name, description, shape, handler) =>
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
@@ -207,9 +207,15 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     async (a) => text(await call('POST', '/import/folder', { body: a })))
 
   tool('motionbase_import_job',
-    'Status of an import job: per-item imported / duplicate / in_place / failed (with error) and file_id, plus counts and done. Omit job_id to list recent jobs. Wait until done is true.',
-    { job_id: z.string().optional(), only_problems: z.boolean().optional().describe('Only list failed items') },
-    async ({ job_id, only_problems }) => text(await call('GET', job_id ? `/import/jobs/${encodeURIComponent(job_id)}` : '/import/jobs', { query: { only_problems } })))
+    'Status of an import job: per-item imported / duplicate / in_place / failed / interrupted (with error) and file_id, plus counts and done. Omit job_id to list recent jobs. Wait until done is true. Jobs survive server restarts: one that was running at the time comes back with status "interrupted" and retryable:true; pass retry:true to re-run just its interrupted items (include_failed:true also re-runs failed ones), then poll again.',
+    { job_id: z.string().optional(), only_problems: z.boolean().optional().describe('Only list failed/interrupted items'), retry: z.boolean().optional().describe('Re-run the interrupted items of job_id'), include_failed: z.boolean().optional() },
+    async ({ job_id, only_problems, retry, include_failed }) => {
+      if (retry) {
+        if (!job_id) throw new Error('job_id is required to retry')
+        return text(await call('POST', `/import/jobs/${encodeURIComponent(job_id)}/retry`, { body: { include_failed } }))
+      }
+      return text(await call('GET', job_id ? `/import/jobs/${encodeURIComponent(job_id)}` : '/import/jobs', { query: { only_problems } }))
+    })
 
 
   // ---- intake -------------------------------------------------------------------------------------------------

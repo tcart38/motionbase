@@ -83,10 +83,11 @@ export async function getTranscript(db, file, { refresh = false, start, end } = 
   const filter = { start, end }
   if (!refresh) {
     const row = db.prepare('SELECT * FROM transcripts WHERE file_id = ?').get(file.id)
-    if (row) return shape(row, { ...filter, cached: true })
+    // A transcript made from an earlier revision of the file (replaced at the same path) is stale.
+    if (row && row.media_rev === (file.media_rev ?? 1)) return shape(row, { ...filter, cached: true })
   }
   if (!(await hasAudio(file.filepath))) {
-    db.prepare("INSERT OR REPLACE INTO transcripts (file_id, text, segments_json, has_speech, model) VALUES (?, '', '[]', 0, NULL)").run(file.id)
+    db.prepare("INSERT OR REPLACE INTO transcripts (file_id, text, segments_json, has_speech, model, media_rev) VALUES (?, '', '[]', 0, NULL, ?)").run(file.id, file.media_rev ?? 1)
     return shape(db.prepare('SELECT * FROM transcripts WHERE file_id = ?').get(file.id), { ...filter, cached: false })
   }
   const backend = await detectBackend()
@@ -97,8 +98,8 @@ export async function getTranscript(db, file, { refresh = false, start, end } = 
     await hooks.run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', file.filepath, '-vn', '-ac', '1', '-ar', '16000', '-t', String(maxSeconds()), wav], { timeout: 600000 })
     const r = await run(backend, wav, dir)
     const text = r.segments.map((s) => s.text).join(' ').trim()
-    db.prepare('INSERT OR REPLACE INTO transcripts (file_id, text, segments_json, language, model, has_speech) VALUES (?, ?, ?, ?, ?, 1)')
-      .run(file.id, text, JSON.stringify(r.segments), r.language ?? null, `${backend}:${model()}`)
+    db.prepare('INSERT OR REPLACE INTO transcripts (file_id, text, segments_json, language, model, has_speech, media_rev) VALUES (?, ?, ?, ?, ?, 1, ?)')
+      .run(file.id, text, JSON.stringify(r.segments), r.language ?? null, `${backend}:${model()}`, file.media_rev ?? 1)
   } catch (err) {
     throw new HttpError(502, `Transcription failed (${backend}): ${String(err.stderr || err.message).slice(0, 300)}`)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }

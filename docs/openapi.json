@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MotionBase Agent API",
-    "version": "0.11.1",
+    "version": "0.11.2",
     "description": "Token-authenticated API for AI agents to triage, tag and organise a MotionBase library. All writes are logged and can be reverted from the UI."
   },
   "servers": [
@@ -2270,9 +2270,55 @@
         }
       }
     },
+    "/import/jobs/{id}/retry": {
+      "post": {
+        "summary": "Re-run the interrupted items of a job cut off by a server restart (retryable: true), with its original options and attribution. Items already in the library (by source URL) are marked imported, not downloaded again",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "include_failed": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Also re-run failed items"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Unknown job"
+          },
+          "409": {
+            "description": "Job is still running"
+          }
+        }
+      }
+    },
     "/import/jobs/{id}": {
       "get": {
-        "summary": "Import job with per-item status (pending, downloading, copying, imported (multi-video posts with multi_video: import_all list file_ids and group_id), duplicate, would_import (dry runs), in_place, failed). Duplicates carry duplicate_of, duplicate_basis (source_url, source_post_id, content, path), similarity; failures may carry error_code (multi_video_post, not_a_video)",
+        "summary": "Import job with per-item status (pending, downloading, copying, imported (multi-video posts with multi_video: import_all list file_ids and group_id), duplicate, would_import (dry runs), in_place, failed, interrupted (cut off by a restart; the job is then status interrupted and retryable)). Duplicates carry duplicate_of, duplicate_basis (source_url, source_post_id, content, path), similarity; failures may carry error_code (multi_video_post, not_a_video)",
         "parameters": [
           {
             "name": "id",
