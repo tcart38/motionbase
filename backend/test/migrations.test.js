@@ -74,3 +74,21 @@ test('v3 database upgrades to accounts (v4), keeps every row and leaves login of
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('migration 14 drops a duration-bucket Length category but keeps other ones', async () => {
+  const { up, isDurationBucket } = await import('../src/db/migrations/014-drop-length-tags.js')
+  const db = new Database(':memory:')
+  runMigrations(db, { backup: false })
+  const cat = (n) => db.prepare('INSERT INTO tag_categories (name, is_system) VALUES (?, 0)').run(n).lastInsertRowid
+  const tag = (c, n) => db.prepare('INSERT INTO tags (category_id, name) VALUES (?, ?)').run(c, n).lastInsertRowid
+  const len = cat('Length'); const t1 = tag(len, '1-2 min'); tag(len, 'Under 30s')
+  const dur = cat('Duration'); tag(dur, 'Hero cut') // not a bucket: kept
+  const f = db.prepare("INSERT INTO files (filepath, filename, file_type) VALUES ('/m/z.mp4','z.mp4','video')").run().lastInsertRowid
+  db.prepare('INSERT INTO file_tags (file_id, tag_id) VALUES (?, ?)').run(f, t1)
+  up(db); up(db) // idempotent
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM tag_categories WHERE name = 'Length'").get().n, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM file_tags WHERE file_id = ?').get(f).n, 0)
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM tag_categories WHERE name = 'Duration'").get().n, 1)
+  assert.ok(isDurationBucket('5+ min') && !isDurationBucket('Brand'))
+  db.close()
+})

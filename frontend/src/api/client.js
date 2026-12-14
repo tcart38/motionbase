@@ -38,6 +38,7 @@ export const getFiles = (params = {}) => {
   ).toString()
   return request(`/files${qs ? `?${qs}` : ''}`)
 }
+export const getDurationRange = () => request('/files/duration-range')
 export const getFile = (id) => request(`/files/${id}`)
 export const getFileHistory = (id) => request(`/files/${id}/history`)
 export const getNextFile = (id, params = {}) => {

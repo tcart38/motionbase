@@ -1,11 +1,11 @@
-// Migration 14: Moments, time ranges inside a clip that people (and later agents) can name, tag and search.
+// Migration 15: Moments, time ranges inside a clip that people (and later agents) can name, tag and search.
 // Additive. Whole-clip labels stay in file_tags; a moment only carries what is true of its own range.
 //  - moments: start_ms/end_ms against media time, overlapping ranges allowed, soft-deleted via deleted_at,
 //    `revision` for stale-write checks, `media_rev` = files.media_rev when it was made (a changed file flags it stale)
 //  - moment_tags: existing tags attached to a moment, with provenance and review state
 //  - media_analysis_runs / analysis_proposals: the AI side (drafts that never mark a file reviewed); created now so
 //    the schema is stable, used by the later proposal endpoints
-export const version = 14
+export const version = 15
 export const name = 'moments'
 
 export function up(db) {
