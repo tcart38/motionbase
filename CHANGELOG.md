@@ -4,10 +4,18 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Browser tests (Playwright; `cd frontend && npm run build && npx playwright install chromium && npm run test:e2e`) covering the System theme default, the filter dropdown layout, notes drafts and code splitting. They start the API on :3001 with a throwaway data dir and need `ffmpeg`.
+
+### Fixed
+- Filter dropdowns: long tag and uploader names now truncate with an ellipsis. The list's grid track was sizing to the longest name, so the label ran under the scrollbar and hid the file count (the earlier overflow fix did not cover this).
+
 ### Changed
 - **Library and Inbox page with a cursor instead of offsets.** `GET /api/files?keyset=1` returns `next_cursor` (and `total` on the first page); pass it back as `cursor`. Files that arrive, change or leave between requests can no longer cause skips or repeats. `page`/offset still works.
 - **Every list order now ends in the file id**, so equal dates, names and durations (and the file list without `collapse`) have one fixed order.
 - **"Next file" uses an indexed neighbour lookup** instead of loading every matching id. From a file that no longer matches the filter (just reviewed, say) it lands on that file's neighbour rather than the first file. Migration 13 adds sort indexes (additive).
+- Frontend pages are loaded on demand (route-level code splitting plus stable react and react-query vendor chunks); the entry bundle drops from about 1.03 MB to 0.64 MB.
+- Inbox/Player notes keep a draft per file: switching files saves the pending edit to the file it was typed on and restores unsaved text if you come back.
 
 ## [0.11.2]
 
