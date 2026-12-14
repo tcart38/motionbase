@@ -1,17 +1,18 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 
 // Short-lived signed download links for original media files. The link is stateless: it carries the file id
-// and an expiry, signed with an HMAC key kept in the settings table (created on first use, so links survive
+// and an expiry, signed with an HMAC key kept in the secrets table (created on first use, so links survive
 // restarts). Anyone holding a valid link can download that one file until it expires, nothing else.
 export const MIN_TTL = 60
 export const MAX_TTL = 7 * 24 * 3600
 export const DEFAULT_TTL = 3600
 
+// Kept in the `secrets` table, never in `settings` (which the settings API exposes).
 function secret(db) {
-  let row = db.prepare("SELECT value FROM settings WHERE key = 'download_link_secret'").get()
+  let row = db.prepare("SELECT value FROM secrets WHERE name = 'download_link_secret'").get()
   if (!row) {
-    db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('download_link_secret', ?)").run(randomBytes(32).toString('hex'))
-    row = db.prepare("SELECT value FROM settings WHERE key = 'download_link_secret'").get()
+    db.prepare("INSERT OR IGNORE INTO secrets (name, value) VALUES ('download_link_secret', ?)").run(randomBytes(32).toString('hex'))
+    row = db.prepare("SELECT value FROM secrets WHERE name = 'download_link_secret'").get()
   }
   return row.value
 }
