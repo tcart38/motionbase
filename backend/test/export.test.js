@@ -258,6 +258,34 @@ test('restore: notes only fill empty unless overwrite_notes=1; unmatched are rep
   assert.equal((await t.post('/api/import/metadata', { files: [] })).status, 200)
 })
 
+test('source metadata round trip: stored columns are exported and restored, old exports still work', async () => {
+  // blank notes: the old exporter lost everything below because it only parsed the notes text
+  t.db.prepare("UPDATE files SET notes=NULL, source_url='https://li.example/p/9', uploader_name='Real Author', description='A caption', source_post_id='urn:li:9' WHERE id=?").run(ids.c)
+  const j = (await t.get('/api/export/metadata?format=json')).data
+  assert.equal(j.format_version, 2)
+  const rec = j.files.find((f) => f.id === ids.c)
+  assert.deepEqual([rec.source_url, rec.author, rec.description, rec.source_post_id], ['https://li.example/p/9', 'Real Author', 'A caption', 'urn:li:9'])
+  const csv = asObjects(parseCsv(text(await t.get('/api/export/metadata?format=csv')))).find((o) => o.id === String(ids.c))
+  assert.equal(csv.description, 'A caption'); assert.equal(csv.source_post_id, 'urn:li:9'); assert.equal(csv.author, 'Real Author')
+
+  const wipe = () => t.db.prepare('UPDATE files SET source_url=NULL, uploader_name=NULL, description=NULL, source_post_id=NULL WHERE id=?').run(ids.c)
+  const cols = () => t.db.prepare('SELECT source_url, uploader_name, description, source_post_id FROM files WHERE id=?').get(ids.c)
+  wipe()
+  const r = (await t.post('/api/import/metadata', j)).data
+  assert.equal(r.source_fields_set, 1)
+  assert.deepEqual({ ...cols() }, { source_url: 'https://li.example/p/9', uploader_name: 'Real Author', description: 'A caption', source_post_id: 'urn:li:9' })
+  // existing values are never overwritten
+  t.db.prepare("UPDATE files SET description='mine' WHERE id=?").run(ids.c)
+  await t.post('/api/import/metadata', j)
+  assert.equal(cols().description, 'mine')
+
+  // old (v1) export: no format_version, no description/source_post_id; source_url/author still restored
+  wipe()
+  const old = { files: [{ relative_path: 'sub/c.mp4', filename: 'c.mp4', source_url: 'https://old.example/x', author: 'Old Author' }] }
+  assert.equal((await t.post('/api/import/metadata', old)).data.source_fields_set, 1)
+  assert.deepEqual({ ...cols() }, { source_url: 'https://old.example/x', uploader_name: 'Old Author', description: null, source_post_id: null })
+})
+
 test('restore accepts bodies over the 2mb default limit', async () => {
   const files = Array.from({ length: 30000 }, (_, i) => ({ relative_path: `x/${i}.mp4`, filename: `${i}.mp4`, notes: 'n'.repeat(60) }))
   const r = await t.post('/api/import/metadata?dry_run=1', { files })
