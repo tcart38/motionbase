@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { config } from '../config.js'
+import { publicBase } from '../services/publicUrl.js'
 import { agentAuth } from '../middleware/agentAuth.js'
 
 // MCP over streamable HTTP at /mcp, same bearer tokens as the Agent API. The MCP server code lives in /mcp

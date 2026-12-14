@@ -22,8 +22,12 @@ export const hooks = { beforeFile: null }
 export const FIXED_COLUMNS = [
   'id', 'filename', 'relative_path', 'folder_path', 'file_type', 'duration_seconds', 'width', 'height', 'fps',
   'aspect_ratio', 'file_size_bytes', 'date_added', 'uploaded_by', 'upload_source', 'favorite', 'reviewed',
-  'reviewed_by', 'in_trash', 'group_title', 'group_position', 'notes', 'source_url', 'author', 'tags',
+  'reviewed_by', 'in_trash', 'group_title', 'group_position', 'notes', 'source_url', 'author', 'description', 'source_post_id', 'tags',
 ]
+
+// Version of the metadata.json layout. 1 (implicit, absent) derived source_url/author from the notes text and did
+// not carry description or source_post_id; 2 exports the stored columns directly. Restore accepts both.
+export const EXPORT_FORMAT_VERSION = 2
 
 export const flag = (v) => ['1', 'true', 'yes', 'on'].includes(String(v ?? '').toLowerCase())
 
@@ -82,8 +86,13 @@ export function relPath(filepath, mediaDir = config.mediaDir) {
   return path.relative(path.resolve(mediaDir), path.resolve(filepath)).split(path.sep).join('/')
 }
 
+const nonEmpty = (v) => (typeof v === 'string' && v.trim() ? v : null)
+
 function makeRecord(row, tags, history, pathMap, mediaDir) {
-  const { source_url, author } = parseNotes(row.notes)
+  // Stored columns win; the notes text is only a fallback for rows imported before those columns were filled.
+  const parsed = parseNotes(row.notes)
+  const source_url = nonEmpty(row.source_url) ?? parsed.source_url
+  const author = nonEmpty(row.uploader_name) ?? parsed.author
   const rec = {
     id: row.id,
     filename: row.filename,
@@ -97,7 +106,7 @@ function makeRecord(row, tags, history, pathMap, mediaDir) {
     aspect_ratio: row.aspect_ratio ?? null,
     file_size_bytes: row.file_size ?? null,
     date_added: row.date_added,
-    uploaded_by: row.uploader_name ?? row.uploader_username ?? null,
+    uploaded_by: row.account_name ?? row.uploader_username ?? null,
     upload_source: row.upload_source ?? null,
     favorite: !!row.is_favorite,
     reviewed: !!row.reviewed_at,
@@ -109,6 +118,8 @@ function makeRecord(row, tags, history, pathMap, mediaDir) {
     notes: row.notes ?? null,
     source_url,
     author,
+    description: nonEmpty(row.description),
+    source_post_id: nonEmpty(row.source_post_id),
     tags,
   }
   if (history) rec.history = history
@@ -119,7 +130,7 @@ function makeRecord(row, tags, history, pathMap, mediaDir) {
 export async function* filePages(db, { includeTrash = false, includeHistory = false, mediaDir = config.mediaDir } = {}) {
   const pathMap = getPathMap(db)
   const page = db.prepare(`
-    SELECT f.*, u.display_name AS uploader_name, u.username AS uploader_username,
+    SELECT f.*, u.display_name AS account_name, u.username AS uploader_username,
       (SELECT g.title FROM media_groups g WHERE g.id = f.group_id) AS group_title
     FROM files f LEFT JOIN users u ON u.id = f.uploaded_by
     WHERE f.is_missing = 0 ${trashClause(includeTrash)} AND f.id > ? ORDER BY f.id LIMIT ?
@@ -189,7 +200,7 @@ export async function* metadataCsv(db, opts = {}) {
 }
 
 export async function* metadataJson(db, opts = {}) {
-  yield `{"exported_at":${JSON.stringify(new Date().toISOString())},"motionbase_version":${JSON.stringify(MOTIONBASE_VERSION)},`
+  yield `{"format_version":${EXPORT_FORMAT_VERSION},"exported_at":${JSON.stringify(new Date().toISOString())},"motionbase_version":${JSON.stringify(MOTIONBASE_VERSION)},`
   yield `"include_trash":${!!opts.includeTrash},"include_history":${!!opts.includeHistory},`
   yield `"categories":${JSON.stringify(listCategories(db))},"folders":${JSON.stringify(listFolderPaths(db))},"files":[`
   let first = true

@@ -4,10 +4,24 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.2]
+
+### Security
+- **Download-link signing key was readable by anyone who could open the app.** The key behind `motionbase_get_file_url` links lived in the `settings` table and `GET /api/settings` returned every row without an admin check, so the key could be read and used to sign links for any file. `GET` and `PUT /api/settings` now use an explicit allowlist (`scan_interval`, `agent_requires_confirmation`, `signups_enabled`, `signups_require_approval`, plus `version` on GET), `PUT` validates every value before writing anything, and the key moved to a separate `secrets` table (migration 10) that no API returns.
+- **Upgrade note:** the old key is deleted and a new one is created on first use, so every download link issued before 0.11.2 stops working (`403`). Ask for a new link. If you ran 0.11.1 with an exposed instance, treat links already issued as compromised; this rotation covers that.
+
 ### Added
 - MCP tool `motionbase_get_file_url` (and Agent API `POST /files/{id}/download-url`): a short-lived HMAC-signed link (`/dl/<id>/<name>?exp&sig`, Range supported, `410` once expired) to the original file, returned as a `resource_link` with size and MIME type, so agents and downstream services can fetch the whole video. New `PUBLIC_URL` setting for the address used in links.
 
+### Fixed
+- Metadata export/restore round trip: `source_url`, author (stored uploader name), `description` and `source_post_id` are exported from their columns instead of being parsed from notes (files with blank notes lost them), `metadata.json` carries `format_version: 2`, and restore fills those fields when empty. Old exports still restore.
+
 ### Changed
+- Range requests share one streaming helper (`/dl/...` and `/api/files/:id/stream`): suffix ranges (`bytes=-500`) work, an end past the file size is clamped, unsatisfiable ranges answer `416` with `Content-Range: bytes */size`, and unsupported syntax (several ranges, other units) is ignored. `/stream` used to return `NaN` ranges or invalid responses for these.
+- Download links take their host from `PUBLIC_URL`, else the `Host` header; `X-Forwarded-Host`/`-Proto` are honoured only with `TRUST_PROXY=1` (they were trusted unconditionally). The MCP endpoint now passes its own computed base instead of relying on a client-supplied header.
+- `POST /files/{id}/download-url` (and `motionbase_get_file_url`) refuse files flagged as missing (`404`).
+- Library scans are safe against unreachable storage: if the media folder can't be read the scan aborts without changing anything, and files under an unreadable subfolder are no longer flagged missing.
+- A file replaced at the same path is detected by size/mtime (migration 11, `files.media_rev`): the scan re-probes it, rebuilds the thumbnail, and drops its cached transcript and extracted frames.
 - Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
 
 ## [0.11.1]

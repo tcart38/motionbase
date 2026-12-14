@@ -1,8 +1,8 @@
-// Migration 10: persistent import jobs. Jobs and their per-item status survive a restart; a job that was
+// Migration 12: persistent import jobs. Jobs and their per-item status survive a restart; a job that was
 // queued or running when the server stopped is marked "interrupted" on the next start and can be retried.
 // Per-job options live in params_json and per-item fields (file_id, duplicate_of, notes, ...) in data_json,
 // so the in-memory job shape and the stored shape stay the same. Additive.
-export const version = 10
+export const version = 12
 export const name = 'import-jobs'
 
 export function up(db) {
