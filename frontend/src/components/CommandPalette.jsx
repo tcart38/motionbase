@@ -19,7 +19,7 @@ import { Keys } from './ShortcutsDialog.jsx'
 /** Cmd/Ctrl-K: jump to pages, folders and tags, search files, run actions. */
 export default function CommandPalette({ open, onOpenChange, onScan, onShowShortcuts }) {
   const navigate = useNavigate()
-  const { theme, setTheme } = useTheme()
+  const { setTheme } = useTheme()
   const { data: folderData } = useFolders()
   const { groups } = useTaxonomy()
   const [query, setQuery] = useState('')
@@ -43,8 +43,6 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
   const folders = folderData?.folders ?? []
   const tags = groups.filter((g) => !g.is_system).flatMap((g) => g.tags.map((t) => ({ ...t, category: g.name })))
 
-  const nextTheme = theme === 'dark' ? 'light' : 'dark'
-
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title="Command palette" description="Search pages, folders, tags and files, or run an action">
       <CommandInput placeholder="Type a command or search…" value={query} onValueChange={setQuery} />
@@ -60,7 +58,9 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
         <CommandSeparator />
         <CommandGroup heading="Actions">
           <CommandItem onSelect={run(onScan)}><RiRefreshLine /> Scan library now</CommandItem>
-          <CommandItem onSelect={run(() => setTheme(nextTheme))}><RiContrast2Line /> Switch to {nextTheme} theme</CommandItem>
+          <CommandItem onSelect={run(() => setTheme('light'))}><RiContrast2Line /> Theme: Light</CommandItem>
+          <CommandItem onSelect={run(() => setTheme('dark'))}><RiContrast2Line /> Theme: Dark</CommandItem>
+          <CommandItem onSelect={run(() => setTheme('system'))}><RiContrast2Line /> Theme: System</CommandItem>
           <CommandItem onSelect={run(onShowShortcuts)}><RiKeyboardLine /> Keyboard shortcuts <CommandShortcut><Keys keys={['?']} /></CommandShortcut></CommandItem>
         </CommandGroup>
         {fileResults.length > 0 && (

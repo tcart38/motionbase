@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- Theme defaults to System (follows the OS light/dark setting, live) when no choice is stored; the command palette offers Light, Dark and System; toasts follow the resolved theme; the pre-paint script sets `color-scheme` to avoid a flash.
+
 ## [0.11.1]
 
 ### Fixed

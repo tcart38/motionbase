@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 
 const ThemeContext = createContext(null)
 const STORAGE_KEY = 'theme'
-const DEFAULT_THEME = 'dark'
+const DEFAULT_THEME = 'system'
 const THEMES = ['light', 'dark', 'system']
 
 function readStored() {
