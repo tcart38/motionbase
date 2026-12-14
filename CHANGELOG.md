@@ -4,6 +4,12 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.11.2]
+
+### Security
+- **Download-link signing key was readable by anyone who could open the app.** The key behind `motionbase_get_file_url` links lived in the `settings` table and `GET /api/settings` returned every row without an admin check, so the key could be read and used to sign links for any file. `GET` and `PUT /api/settings` now use an explicit allowlist (`scan_interval`, `agent_requires_confirmation`, `signups_enabled`, `signups_require_approval`, plus `version` on GET), `PUT` validates every value before writing anything, and the key moved to a separate `secrets` table (migration 10) that no API returns.
+- **Upgrade note:** the old key is deleted and a new one is created on first use, so every download link issued before 0.11.2 stops working (`403`). Ask for a new link. If you ran 0.11.1 with an exposed instance, treat links already issued as compromised; this rotation covers that.
+
 ### Added
 - MCP tool `motionbase_get_file_url` (and Agent API `POST /files/{id}/download-url`): a short-lived HMAC-signed link (`/dl/<id>/<name>?exp&sig`, Range supported, `410` once expired) to the original file, returned as a `resource_link` with size and MIME type, so agents and downstream services can fetch the whole video. New `PUBLIC_URL` setting for the address used in links.
 
