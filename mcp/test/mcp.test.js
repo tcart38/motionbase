@@ -40,7 +40,7 @@ after(async () => { await client?.close(); api?.close() })
 test('lists the tools', async () => {
   const { tools } = await client.listTools()
   const names = tools.map((t) => t.name)
-  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job', 'motionbase_find_duplicates', 'motionbase_match_candidates', 'motionbase_delete_files', 'motionbase_rename_file', 'motionbase_merge_files', 'motionbase_edit_taxonomy', 'motionbase_edit_folder', 'motionbase_bulk_update', 'motionbase_undo', 'motionbase_next_batch', 'motionbase_style_guide', 'motionbase_get_transcript', 'motionbase_import_list', 'motionbase_health', 'motionbase_export', 'motionbase_get_file_url']) assert.ok(names.includes(n), n)
+  for (const n of ['motionbase_status', 'motionbase_taxonomy', 'motionbase_view_contact_sheet', 'motionbase_claim_files', 'motionbase_update_files', 'motionbase_import_urls', 'motionbase_import_folder', 'motionbase_import_job', 'motionbase_find_duplicates', 'motionbase_match_candidates', 'motionbase_delete_files', 'motionbase_rename_file', 'motionbase_merge_files', 'motionbase_edit_taxonomy', 'motionbase_edit_folder', 'motionbase_bulk_update', 'motionbase_undo', 'motionbase_next_batch', 'motionbase_style_guide', 'motionbase_get_transcript', 'motionbase_import_list', 'motionbase_health', 'motionbase_export', 'motionbase_get_file_url', 'motionbase_search_moments', 'motionbase_get_moments']) assert.ok(names.includes(n), n)
 })
 
 test('status calls the API with the bearer token', async () => {

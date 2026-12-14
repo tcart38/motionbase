@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { getDb } from '../db/index.js'
 import { actorFromReq } from '../services/history.js'
+import { buildFileFilter } from '../services/fileQuery.js'
+import { searchMoments } from '../services/momentSearch.js'
 import { requireMoments, listMoments, createMoment, updateMoment, deleteMoment, restoreMoment, getMoment, serializeMoment } from '../services/moments.js'
 
 // Mounted at /api. Everything answers 404 {code: 'moments_disabled'} while the moments_enabled setting is off.
@@ -14,6 +16,14 @@ router.get('/files/:id/moments', gate, (req, res) => {
 })
 router.post('/files/:id/moments', gate, (req, res) => {
   res.status(201).json(createMoment(getDb(), id(req), req.body || {}, actorFromReq(req)))
+})
+// GET /api/moments/search?q=pill typography&moment_tags=3,9&favorites=1&folder=2&tags=5&limit=20&cursor=
+// q / moment_tags must match the same moment; the other filters are the Library's (whole-clip) filters.
+router.get('/moments/search', gate, (req, res) => {
+  const db = getDb()
+  const { q = '', moment_tags: momentTags = '', limit, cursor, view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', uploader = '' } = req.query
+  const filter = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, uploader })
+  res.json(searchMoments(db, { filter, q, momentTags, limit, cursor }))
 })
 router.get('/moments/:id', gate, (req, res) => {
   const db = getDb()

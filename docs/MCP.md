@@ -166,3 +166,6 @@ docker build --build-arg WHISPER_MODEL=none -t motionbase .          # leave tra
 Or keep the default image and mount your own model: `-v ./ggml-small.bin:/opt/whisper/model.bin:ro`, or point `WHISPER_MODEL` at another path.
 
 Other backends for non-Docker installs (auto-detected when `WHISPER_CPP_BIN` is not set): `pip install faster-whisper` or `pip install openai-whisper`, with `WHISPER_MODEL` set to a model name such as `base` or `small`. (faster-whisper is not used in the Alpine-based image because its dependency ctranslate2 has no musl build.) `TRANSCRIBE_BACKEND` (`whisper.cpp`, `faster-whisper`, `whisper`) forces one, `TRANSCRIBE_MAX_SECONDS` (default 1800) caps the audio that is transcribed. Without a backend the tool answers `available: false` with these instructions, and clips with no audio stream are reported as `no_audio`.
+
+## Moments (preview)
+`motionbase_search_moments` finds time ranges inside clips (q words and moment_tags must all match one moment; the file filters only narrow the files) and `motionbase_get_moments` lists one video's moments. Both answer `moments_disabled` until an admin turns Moments on. See `docs/MOMENTS.md`.

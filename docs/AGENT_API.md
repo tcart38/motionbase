@@ -251,3 +251,12 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
 ## Download link for the original file
 
 `POST /files/{id}/download-url` with optional `{ttl_seconds}` (60 to 604800, default 3600) returns `{url, expires_at, size_bytes, mime_type, ...}`. `GET` the URL (no auth header, `Range` supported) to download the whole file. Expired links answer `410`. Set `PUBLIC_URL` so the URL is reachable from the caller.
+
+## Moments (preview)
+
+Named time ranges inside a clip. Off by default: while an admin has not turned on Settings, General, "Moments", both endpoints answer `404 {"code": "moments_disabled"}`. Read-only for agents.
+
+- `GET /files/{id}/moments` returns the file's accepted moments (`start_ms`, `end_ms`, `title`, `description`, `sound_cue`, `tags`, `revision`) and the file's `media_rev`. `stale: true` means the file changed after the moment was marked.
+- `GET /moments/search?q=pill typography&moment_tags=3,9` returns files with their matching moments. Every word and tag condition must match the **same** moment. Other filters are the usual file filters and only narrow the files; `tags` there means whole-clip tags. Page with `next_cursor`.
+
+MCP: `motionbase_get_moments`, `motionbase_search_moments`. To look at a moment use `motionbase_view_contact_sheet` with `start` / `end` in seconds.

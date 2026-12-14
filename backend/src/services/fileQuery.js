@@ -78,10 +78,16 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     }
   }
 
+  // Free text matches the file name, notes, description and original uploader; with Moments on, also the
+  // titles / descriptions / sound cues of the file's accepted moments (any one of them: this is a file search).
   const preParams = []
+  let searchSql = null
   if (search.trim()) {
     const like = `%${search.trim()}%`
-    preParams.push(like, like)
+    const momentsOn = db.prepare("SELECT value FROM settings WHERE key = 'moments_enabled'").get()?.value === 'true'
+    searchSql = `(f.filename LIKE ? OR f.notes LIKE ? OR f.description LIKE ? OR f.uploader_name LIKE ?${momentsOn
+      ? " OR EXISTS (SELECT 1 FROM moments m WHERE m.file_id = f.id AND m.deleted_at IS NULL AND m.review_state = 'accepted' AND (m.title LIKE ? OR m.description LIKE ? OR m.sound_cue LIKE ?))" : ''})`
+    preParams.push(like, like, like, like, ...(momentsOn ? [like, like, like] : []))
   }
 
   // folder=none -> unfiled; folder=<id> -> that folder (plus descendants with subfolders=1)
@@ -154,7 +160,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     trash === '1' || trash === 1 || trash === true ? 'f.deleted_at IS NOT NULL' : 'f.deleted_at IS NULL',
     view === 'inbox' ? 'f.reviewed_at IS NULL' : null,
     favorites === '1' ? 'f.is_favorite = 1' : null,
-    search.trim() ? '(f.filename LIKE ? OR f.notes LIKE ?)' : null,
+    searchSql,
     folderCondition,
     uploaderCondition,
     ...extra,

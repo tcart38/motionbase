@@ -1410,6 +1410,86 @@
         }
       }
     },
+    "/files/{id}/moments": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "The file's accepted moments: named time ranges (start_ms/end_ms on media time) with tags. media_rev is the file revision; stale: true on a moment means the file changed since it was marked. 404 code moments_disabled while Moments is off in Settings",
+        "responses": {
+          "200": {
+            "description": "{file_id, media_rev, moments}"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Unknown file, or moments are turned off"
+          }
+        }
+      }
+    },
+    "/moments/search": {
+      "get": {
+        "summary": "Search moments. q (words) and moment_tags (tag ids) must ALL match the SAME moment: words match title, description, sound cue or tag names; tags are AND across categories, OR within one. The usual file filters (folder, tags = whole-clip tags, favorites, status, duration_min/max, ...) only narrow which files are searched. Files come newest first with their matching moments (matched says which words/tags hit); only accepted, undeleted moments are searched",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Words, all must match one moment"
+          },
+          {
+            "name": "moment_tags",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated tag ids on the moment"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "next_cursor from the previous page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{files: [{file_id, filename, duration_ms, media_rev, match_count, moments}], total_files, total_moments, next_cursor}"
+          },
+          "400": {
+            "description": "Neither q nor moment_tags given"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Moments are turned off"
+          }
+        }
+      }
+    },
     "/files/{id}/frames": {
       "parameters": [
         {
