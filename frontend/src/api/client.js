@@ -91,6 +91,13 @@ export const updateCategory = (id, body) => request(`/categories/${id}`, { metho
 export const deleteCategoryPreview = (id) => request(`/categories/${id}/delete-preview`)
 export const deleteCategory = (id) => request(`/categories/${id}`, { method: 'DELETE' })
 
+// Moments (answer 404 {code: 'moments_disabled'} while the setting is off)
+export const getMoments = (fileId) => request(`/files/${fileId}/moments`)
+export const createMoment = (fileId, body) => request(`/files/${fileId}/moments`, { method: 'POST', body })
+export const patchMoment = (id, body) => request(`/moments/${id}`, { method: 'PATCH', body })
+export const deleteMoment = (id, revision) => request(`/moments/${id}?revision=${revision}`, { method: 'DELETE' })
+export const restoreMoment = (id) => request(`/moments/${id}/restore`, { method: 'POST' })
+
 // Settings
 export const getSettings = () => request('/settings')
 export const updateSettings = (body) => request('/settings', { method: 'PUT', body })

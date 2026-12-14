@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   RiPlayFill, RiPauseFill, RiVolumeUpFill, RiVolumeMuteFill, RiVolumeDownFill, RiFullscreenLine,
   RiFullscreenExitLine, RiSkipBackMiniFill, RiSkipForwardMiniFill, RiRepeatLine, RiSpeedLine,
+  RiBookmarkLine, RiPlayCircleLine, RiRepeatOneLine,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Slider } from '@/components/ui/slider.jsx'
@@ -13,6 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu.jsx'
 import { cn } from '@/lib/utils.js'
 import { streamUrl } from '@/api/client.js'
+import { clampRange, formatMs } from '@/lib/moments.js'
 
 export const RATES = [0.25, 0.5, 1, 1.5, 2]
 const VOLUME_KEY = 'player:volume'
@@ -45,8 +47,14 @@ function Tip({ label, keys, children }) {
  *   Space / K play-pause · M mute · F fullscreen · , and . or PgUp/PgDn step a frame · ← → seek 5 s
  *   [ and ] slower / faster · L loop
  * `reservedKeys` (lowercase) lists keys the host page binds itself, which the player then ignores.
+ *
+ * Moments (only when `moments` is given): I / O mark in / out, P plays the selection, Save moment hands it to the host.
+ *   moments = { selection: {start, end}|null (ms), onSelect(sel), onSave(), markers: [{start, end}] (saved moments),
+ *               startRange: {start, end|null} (deep link: seek there on load, play the range once) }
+ * `controllerRef` receives { currentMs(), seekMs(ms), playRange(startMs, endMs, { loop }) } for the host's moments panel.
+ * A range stops at its out point (or loops back to its in point), at the current speed.
  */
-export default function VideoPlayer({ file, className, autoPlay = true, reservedKeys }) {
+export default function VideoPlayer({ file, className, autoPlay = true, reservedKeys, moments, controllerRef }) {
   const containerRef = useRef(null)
   const videoRef = useRef(null)
   const [playing, setPlaying] = useState(false)
@@ -62,12 +70,18 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
   const [loop, setLoop] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [error, setError] = useState(false)
+  const [loopSel, setLoopSel] = useState(false)
+  const rangeRef = useRef(null) // { start, end, loop } in ms while a range is playing
+  const momentsRef = useRef(moments)
+  momentsRef.current = moments
+  const loopSelRef = useRef(false)
+  loopSelRef.current = loopSel
 
   const fps = file?.fps || 30
 
   // A new <video> source resets playback state and re-applies the saved volume.
   useEffect(() => {
-    setPlaying(false); setCurrentTime(0); setDuration(0); setRate(1); setError(false); setScrub(null)
+    setPlaying(false); setCurrentTime(0); setDuration(0); setRate(1); setError(false); setScrub(null); rangeRef.current = null
     const v = videoRef.current
     if (v) { v.volume = volume; v.muted = muted; v.playbackRate = 1 }
   }, [file?.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -125,6 +139,68 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
     })
   }, [])
 
+  // ----- ranges: play from `start` to `end` (stop or loop), checked every video frame where the browser says so
+  const stopRange = useCallback(() => { rangeRef.current = null }, [])
+  const watchRange = useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    const tick = () => {
+      const r = rangeRef.current
+      if (!r || !videoRef.current) return
+      const el = videoRef.current
+      if (el.currentTime * 1000 >= r.end) {
+        if (r.loop) el.currentTime = r.start / 1000
+        else { el.pause(); el.currentTime = r.end / 1000; rangeRef.current = null; return }
+      }
+      if (typeof el.requestVideoFrameCallback === 'function') el.requestVideoFrameCallback(tick)
+      else requestAnimationFrame(tick)
+    }
+    if (typeof v.requestVideoFrameCallback === 'function') v.requestVideoFrameCallback(tick)
+    else requestAnimationFrame(tick)
+  }, [])
+  const playRange = useCallback((start, end, { loop = false } = {}) => {
+    const v = videoRef.current
+    if (!v || !Number.isFinite(v.duration)) return
+    const c = clampRange(start, end, Math.round(v.duration * 1000))
+    if (!c) return
+    v.currentTime = c.start / 1000
+    if (c.end == null) { rangeRef.current = null; return }
+    rangeRef.current = { start: c.start, end: c.end, loop }
+    v.play().catch(() => {})
+    watchRange()
+  }, [watchRange])
+
+  useEffect(() => {
+    if (!controllerRef) return undefined
+    controllerRef.current = {
+      currentMs: () => Math.round((videoRef.current?.currentTime || 0) * 1000),
+      durationMs: () => Math.round((videoRef.current?.duration || 0) * 1000),
+      seekMs: (ms) => { const v = videoRef.current; if (v && Number.isFinite(v.duration)) { rangeRef.current = null; v.currentTime = Math.max(0, Math.min(ms / 1000, v.duration)) } },
+      playRange,
+    }
+    return () => { controllerRef.current = null }
+  }, [controllerRef, playRange])
+
+  const markIn = useCallback(() => {
+    const m = momentsRef.current, v = videoRef.current
+    if (!m || !v) return
+    const t = Math.round(v.currentTime * 1000)
+    const end = m.selection?.end != null && m.selection.end > t ? m.selection.end : null
+    m.onSelect({ start: t, end })
+  }, [])
+  const markOut = useCallback(() => {
+    const m = momentsRef.current, v = videoRef.current
+    if (!m || !v) return
+    const t = Math.round(v.currentTime * 1000)
+    const start = m.selection?.start ?? 0
+    if (t <= start) { m.onSelect({ start: m.selection?.start ?? null, end: null }); return }
+    m.onSelect({ start, end: t })
+  }, [])
+  const playSelection = useCallback(() => {
+    const sel = momentsRef.current?.selection
+    if (sel?.start != null && sel?.end != null) playRange(sel.start, sel.end, { loop: loopSelRef.current })
+  }, [playRange])
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -138,6 +214,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
         ',': () => stepFrame(-1), '.': () => stepFrame(1), PageUp: () => stepFrame(-1), PageDown: () => stepFrame(1),
         ArrowLeft: () => seekBy(e.shiftKey ? -1 : -5), ArrowRight: () => seekBy(e.shiftKey ? 1 : 5),
         '[': () => stepRate(-1), ']': () => stepRate(1),
+        ...(momentsRef.current ? { i: markIn, o: markOut, p: playSelection } : {}),
       }
       if (reservedKeys?.includes(e.key.toLowerCase())) return
       if (e.key === 'M') return // Shift+M opens the folder picker on the Player page
@@ -146,7 +223,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [togglePlay, toggleMute, toggleFullscreen, stepFrame, seekBy, stepRate, reservedKeys])
+  }, [togglePlay, toggleMute, toggleFullscreen, stepFrame, seekBy, stepRate, reservedKeys, markIn, markOut, playSelection])
 
   if (!file || file.file_type !== 'video') return null
 
@@ -172,12 +249,20 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
           onDoubleClick={toggleFullscreen}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
+          onSeeking={() => { const r = rangeRef.current, v = videoRef.current; if (r && v && (v.currentTime * 1000 < r.start - 80 || v.currentTime * 1000 > r.end + 80)) rangeRef.current = null }}
           onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime || 0)}
           onLoadedMetadata={() => {
             const v = videoRef.current
             if (!v) return
             setDuration(v.duration || 0)
             v.volume = volume; v.muted = muted
+            const link = momentsRef.current?.startRange
+            const c = link ? clampRange(link.start, link.end, Math.round((v.duration || 0) * 1000)) : null
+            if (c) {
+              if (c.end != null) playRange(c.start, c.end)
+              else v.currentTime = c.start / 1000
+              return
+            }
             if (autoPlay) v.play().catch(() => {})
           }}
           onError={() => setError(true)}
@@ -190,6 +275,17 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
       </div>
 
       <div className="space-y-1.5 bg-zinc-950 px-3 pb-2 pt-2.5">
+        <div className="relative">
+          {duration > 0 && moments && (
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2" aria-hidden="true">
+              {(moments.markers ?? []).map((m, i) => (
+                <div key={i} className="absolute h-full rounded-sm bg-sky-400/50" style={{ left: `${(m.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, ((m.end - m.start) / (duration * 1000)) * 100)}%` }} />
+              ))}
+              {moments.selection?.start != null && (
+                <div className="absolute h-full rounded-sm bg-amber-400/80" style={{ left: `${(moments.selection.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, (((moments.selection.end ?? moments.selection.start) - moments.selection.start) / (duration * 1000)) * 100)}%` }} />
+              )}
+            </div>
+          )}
         <Slider
           value={[shown]}
           min={0}
@@ -205,6 +301,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
           onValueCommitted={() => setScrub(null)}
           className="[&_[data-slot=slider-thumb]]:size-3"
         />
+        </div>
 
         <div className="flex flex-wrap items-center gap-0.5 text-white">
           <Tip label="Previous frame" keys="PgUp">
@@ -221,6 +318,33 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
           <span className="ml-1.5 font-mono text-xs tabular-nums text-white/70" aria-label="Playback position">
             {formatTime(shown)} / {formatTime(duration)}
           </span>
+
+          {moments && (
+            <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Moment selection">
+              <Tip label="Mark in" keys="I">
+                <Button variant="ghost" size="sm" className="text-white hover:bg-white/15 hover:text-white" onClick={markIn} aria-label="Mark in">In</Button>
+              </Tip>
+              <Tip label="Mark out" keys="O">
+                <Button variant="ghost" size="sm" className="text-white hover:bg-white/15 hover:text-white" onClick={markOut} aria-label="Mark out">Out</Button>
+              </Tip>
+              {moments.selection?.start != null && (
+                <span className="font-mono text-[0.6875rem] tabular-nums text-amber-300" aria-label="Selection">
+                  {formatMs(moments.selection.start)}{moments.selection.end != null ? ` – ${formatMs(moments.selection.end)}` : ' – …'}
+                </span>
+              )}
+              <Tip label="Play selection" keys="P">
+                <Button variant="ghost" size="icon" className="text-white hover:bg-white/15 hover:text-white" disabled={moments.selection?.end == null} onClick={playSelection} aria-label="Play selection"><RiPlayCircleLine /></Button>
+              </Tip>
+              <Tip label="Loop selection">
+                <Toggle pressed={loopSel} onPressedChange={setLoopSel} aria-label="Loop selection" size="sm" className="text-white/80 hover:bg-white/15 hover:text-white aria-pressed:bg-white/20 aria-pressed:text-white">
+                  <RiRepeatOneLine />
+                </Toggle>
+              </Tip>
+              <Tip label="Save as moment">
+                <Button variant="ghost" size="icon" className="text-white hover:bg-white/15 hover:text-white" disabled={moments.selection?.start == null || moments.selection?.end == null} onClick={() => moments.onSave()} aria-label="Save moment"><RiBookmarkLine /></Button>
+              </Tip>
+            </div>
+          )}
 
           <div className="flex-1" />
 
