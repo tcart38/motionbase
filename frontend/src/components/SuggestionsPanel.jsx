@@ -16,12 +16,14 @@ const pct = (c) => (c == null ? null : `${Math.round(c * 100)}%`)
 /** One suggested moment: audition, edit bounds, pick tags, accept or reject. Nothing changes until a person accepts. */
 function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, onAudition, edit, onEdit, error }) {
   const m = s.moment
+  const unavailable = s.stale && s.run?.catalog_run != null
   const rejected = s.decision === 'rejected'
   return (
     <li className={cn('rounded-lg border p-2', rejected && 'opacity-70', s.stale && 'border-amber-500/60')}>
       <div className="flex items-start gap-2">
-        {!rejected && <input type="checkbox" className="mt-1 size-4" checked={picked} onChange={onPick} aria-label={`Select suggestion ${m.title}`} />}
+        {!rejected && <input type="checkbox" className="mt-1 size-4" checked={!unavailable && picked} disabled={unavailable} onChange={onPick} aria-label={`Select suggestion ${m.title}`} />}
         <div className="min-w-0 flex-1">
+          {s.run?.catalog_run != null && <p className="text-[0.6875rem] font-medium">Catalog run #{s.run.catalog_run}</p>}
           {edit ? (
             <div className="grid gap-1">
               <Input value={edit.title} aria-label="Suggestion title" maxLength={200} onChange={(e) => onEdit({ ...edit, title: e.target.value })} />
@@ -62,7 +64,10 @@ function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, on
             ))}
         </div>
       )}
-      {s.stale && <p className="mt-1 text-xs text-amber-600">The file changed after this was suggested. Audition it before accepting.</p>}
+      {s.unresolved_tags?.length > 0 && <p className="mt-1 text-xs text-muted-foreground">
+        Awaiting taxonomy approval · {s.unresolved_tags.join(', ')}. Resolve these names before acceptance to include them.
+      </p>}
+      {unavailable ? <p className="mt-1 text-xs text-amber-600">Media changed. This suggestion can only be rejected.</p> : s.stale && <p className="mt-1 text-xs text-amber-600">The file changed after this was suggested. Audition it before accepting.</p>}
     </li>
   )
 }
@@ -76,9 +81,9 @@ function checkTimesToMs(edit, durationMs) {
  * Suggestions from agents for one file. Shows each proposed value next to what exists now; nothing is applied until
  * a person accepts it, and accepting never marks the file reviewed. `onAudition({start_ms,end_ms})` plays the range.
  */
-export default function SuggestionsPanel({ file, onAudition, className }) {
+export default function SuggestionsPanel({ file, onAudition, className, catalogRun }) {
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: proposalsKey(file.id), queryFn: () => getProposals(file.id), enabled: file.file_type === 'video' })
+  const { data, error, isLoading } = useQuery({ queryKey: proposalsKey(file.id), queryFn: () => getProposals(file.id), enabled: file.file_type === 'video' })
   const durationMs = Math.round((file.duration || 0) * 1000)
   const [picked, setPicked] = useState(() => new Set())     // moment/field proposal ids
   const [tagOff, setTagOff] = useState(() => new Set())     // tag proposal ids the reviewer turned off
@@ -86,22 +91,30 @@ export default function SuggestionsPanel({ file, onAudition, className }) {
   const [errors, setErrors] = useState({})
   const [showRejected, setShowRejected] = useState(false)
 
-  const pending = useMemo(() => (data?.suggestions ?? []).filter((s) => s.decision === 'pending'), [data])
-  const rejected = useMemo(() => (data?.suggestions ?? []).filter((s) => s.decision === 'rejected'), [data])
-  const fields = (data?.fields ?? []).filter((f) => f.decision === 'pending')
-  const measurements = data?.measurements ?? []
-  // new suggestions start selected
-  useEffect(() => { setPicked((cur) => new Set([...cur, ...pending.map((s) => s.proposal_id), ...fields.map((f) => f.proposal_id)])) }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
+  const suggestions = useMemo(() => (data?.suggestions ?? []).filter((s) => catalogRun == null || s.run?.catalog_run === catalogRun), [data, catalogRun])
+  const pending = suggestions.filter((s) => s.decision === 'pending')
+  const rejected = suggestions.filter((s) => s.decision === 'rejected')
+  const fields = catalogRun != null ? [] : (data?.fields ?? []).filter((f) => f.decision === 'pending')
+  const measurements = catalogRun != null ? [] : data?.measurements ?? []
+  // Keep manual deselections when a background refresh resolves pending taxonomy names.
+  const seen = React.useRef(new Set())
+  useEffect(() => {
+    const ids = [...pending, ...fields].map((s) => s.proposal_id)
+    const added = ids.filter((id) => !seen.current.has(id))
+    seen.current = new Set(ids)
+    if (added.length) setPicked((cur) => new Set([...cur, ...added]))
+  }, [data, catalogRun]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: proposalsKey(file.id) })
     qc.invalidateQueries({ queryKey: ['moments', String(file.id)] })
     qc.invalidateQueries({ queryKey: ['file', String(file.id)] })
     qc.invalidateQueries({ queryKey: ['pending-proposals'] })
+    qc.invalidateQueries({ queryKey: ['catalog'] })
   }
   const decide = useMutation({
     mutationFn: (body) => decideProposals(file.id, body),
-    onSuccess: (r, body) => {
+    onSuccess: (r) => {
       refresh()
       const n = r.accepted ? `Accepted ${r.accepted}` : r.rejected ? `Rejected ${r.rejected}` : `Reopened ${r.reopened}`
       toast(n, r.activity_id ? { action: { label: 'Undo', onClick: () => undoDecision(r.activity_id) } } : undefined)
@@ -110,6 +123,9 @@ export default function SuggestionsPanel({ file, onAudition, className }) {
   })
   const undoDecision = (activityId) => revertActivity(activityId).then(refresh).catch((e) => toast.error(e.message))
 
+  if (catalogRun != null && isLoading) return <p>Loading proposals…</p>
+  if (error) return <p role="alert">{error.message}</p>
+  if (catalogRun != null && !pending.length && !rejected.length) return <p>No pending decisions for this clip.</p>
   if (!data || (!pending.length && !rejected.length && !fields.length && !measurements.length)) return null
 
   const startEdit = (s) => setEdits((cur) => ({ ...cur, [s.proposal_id]: { title: s.moment.title, start: formatMs(s.moment.start_ms), end: formatMs(s.moment.end_ms) } }))
@@ -133,7 +149,7 @@ export default function SuggestionsPanel({ file, onAudition, className }) {
     if (Object.keys(errs).length) return
     decide.mutate(body)
   }
-  const selectedPending = [...pending, ...fields].filter((x) => picked.has(x.proposal_id))
+  const selectedPending = [...pending, ...fields].filter((x) => picked.has(x.proposal_id) && !(x.stale && x.run?.catalog_run != null))
   const toggle = (id) => setPicked((cur) => { const n = new Set(cur); n.has(id) ? n.delete(id) : n.add(id); return n })
   const toggleTag = (id) => setTagOff((cur) => { const n = new Set(cur); n.has(id) ? n.delete(id) : n.add(id); return n })
 
@@ -161,7 +177,7 @@ export default function SuggestionsPanel({ file, onAudition, className }) {
               tagPicked={(id) => !tagOff.has(id)} onTagPick={toggleTag} onAudition={onAudition}
               edit={edits[s.proposal_id]} onEdit={(e) => setEdits((cur) => ({ ...cur, [s.proposal_id]: e }))} error={errors[s.proposal_id]} />
             <div className="flex justify-end gap-1">
-              {!edits[s.proposal_id] && <Button variant="ghost" size="xs" onClick={() => startEdit(s)}>Edit bounds</Button>}
+              {!edits[s.proposal_id] && !(s.stale && s.run?.catalog_run != null) && <Button variant="ghost" size="xs" onClick={() => startEdit(s)}>Edit bounds</Button>}
               <Button variant="ghost" size="xs" onClick={() => decide.mutate({ reject: [s.proposal_id] })} disabled={decide.isPending}><RiCloseLine data-icon="inline-start" /> Reject</Button>
             </div>
           </div>

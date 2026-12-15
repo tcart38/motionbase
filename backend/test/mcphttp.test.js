@@ -91,3 +91,26 @@ test('video catalog: full download, dry run, policy review and selective undo', 
   assert.equal(db.prepare('SELECT notes FROM files WHERE id=?').get(file).notes,'keep')
   assert.equal(db.prepare('SELECT count(*) n FROM tags WHERE category_id=?').get(cat).n,0)
 })
+
+test('catalog-only report exposes the snapshot page without a lease or a claim', async () => {
+  const {addFile}=await import('./helpers.js')
+  const file=addFile(ctx,'audit.mp4')
+  const run=(await ctx.post('/api/catalog',{name:'Audit',scope:'ids',file_ids:[file]})).data
+  const t=(await ctx.post('/api/tokens',{name:'audit',catalog_only:true})).data
+  const headers={...H,Authorization:'Bearer '+t.token}
+  const audit=async()=>{
+    const response=await rpc('tools/call',{name:'motionbase_catalog_report',arguments:{run_id:run.id}},headers)
+    const result=response.data.result
+    assert(!result.isError, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  assert.equal((await audit()).items[0].attempts,0)
+  const claim=(await ctx.post('/api/agent/v1/catalog/next',{run_id:run.id,owner:'worker'},headers)).data
+  const result=await audit()
+  assert.equal(result.run.counts.watching,1)
+  assert.equal(result.items[0].attempts,1)
+  assert.equal(result.audit.reconciled,false)
+  assert(!JSON.stringify(result).includes(claim.lease))
+  assert(!('token_id' in result.items[0]))
+  assert.equal((await ctx.post('/api/agent/v1/catalog/'+run.id+'/undo',{confirm:true},headers)).status,403)
+})

@@ -1,9 +1,14 @@
-import { settings, checkpoint, forecast, key, resolveName } from './catalogQuality.js'
+import { checkpoint, key, resolveName } from './catalogQuality.js'
 import { requiresConfirmation } from './agentUpdates.js'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { HttpError } from './errors.js'
-import { buildFileFilter } from './fileQuery.js'
+import { digest, insertRun } from './catalogSelection.js'
+import { coverageRecord } from './catalogCoverage.js'
+import { runUsage, usageRecord, retryFailures, budgetStop } from './catalogUsage.js'
+import { proposeCatalogMoments, refreshCatalogMomentTags } from './catalogMoments.js'
+import { undoPlan } from './catalogUndo.js'
+import { requireMoments } from './moments.js'
 import { actorFromAgent, recordEvent } from './history.js'
 import { logActivity } from './activity.js'
 import { mimeFor } from './downloadLinks.js'
@@ -26,31 +31,20 @@ const runById = (db, id) => {
 }
 
 export function startRun(db, options) {
-  const { name, scope = 'all', folder, limit } = options
-  check(['all', 'untagged', 'folder'].includes(scope), 'Unknown scope')
-  if (scope === 'folder')
-    check(Number.isInteger(folder) && db.prepare('SELECT id FROM folders WHERE id=?').get(folder), 'Choose a folder')
-  check(limit == null || (Number.isSafeInteger(limit) && limit > 0), 'Invalid pilot size')
-  const { where, params } = buildFileFilter(db, {
-    status: scope === 'untagged' ? scope : '',
-    folder: scope === 'folder' ? folder : '',
-    subfolders: '1',
-  })
-  return db.transaction(() => {
-    const id = db
-      .prepare(
-        'INSERT INTO catalog_runs(name,scope,failure_limit,tag_limit,min_confidence,unit_cost) VALUES(?,?,?,?,?,?)',
-      )
-      .run(clean(name, 120), scope === 'folder' ? 'folder ' + folder : scope, ...settings(options)).lastInsertRowid
-    const { changes } = db
-      .prepare(
-        `INSERT INTO catalog_items(run_id,file_id,filename,revision)
-      SELECT ?,f.id,f.filename,f.media_rev FROM files f WHERE ${where} AND f.file_type='video' ORDER BY f.id LIMIT ?`,
-      )
-      .run(id, ...params, limit ?? -1)
-    check(changes, 'No available videos match this selection')
-    return summary(db, id)
-  })()
+  return db.transaction(() => summary(db, insertRun(db, options, clean(options.name, 120))))()
+}
+
+export function momentCounts(db, id) {
+  const counts = { proposed: 0, pending: 0, accepted: 0, rejected: 0 }
+  for (const r of db
+    .prepare(
+      'SELECT decision,count(*) n FROM catalog_moment_decisions WHERE catalog_run=? AND deleted_at IS NULL GROUP BY decision',
+    )
+    .all(id)) {
+    counts[r.decision] = r.n
+    counts.proposed += r.n
+  }
+  return counts
 }
 
 export function summary(db, id) {
@@ -67,29 +61,46 @@ export function summary(db, id) {
   if (run.state === 'active' && !counts.pending && !counts.watching) run.state = 'finished'
   const applied = db.prepare('SELECT count(*) n FROM file_tags WHERE catalog_run=?').get(id).n
   const created = db.prepare('SELECT count(*) n FROM tags WHERE catalog_run=?').get(id).n
-  return { ...run, total, counts, applied, created, estimate: forecast(db, run, counts.pending + counts.watching) }
+  const { selection, snapshot, ...info } = run
+  info.has_baseline = !!selection && !!snapshot
+  return {
+    ...info,
+    quality: JSON.parse(run.quality),
+    total,
+    counts,
+    applied,
+    created,
+    moments: momentCounts(db, id),
+    ...runUsage(db, run),
+  }
 }
 
-export function control(db, id, action, actor) {
+export function control(db, id, action, actor, options = {}) {
   return db.transaction(() => {
     const run = runById(db, id)
     check(run.state !== 'undone', 'Run already undone', 409)
     check(['pause', 'resume', 'retry', 'undo'].includes(action), 'Unknown action')
-    if (action === 'resume' && run.state === 'paused')
-      db.prepare('UPDATE catalog_runs SET consecutive_failures=0,new_names=0,pause_reason=NULL WHERE id=?').run(id)
-    if (action === 'retry') {
+    if (action === 'resume' && run.state === 'paused') {
+      // Budget changes require an explicit admin decision at resume.
+      for (const key of ['token_budget', 'cost_budget'])
+        if (Object.hasOwn(options, key)) {
+          const v = options[key]
+          check(
+            v === null || (Number.isFinite(v) && v > 0 && (key !== 'token_budget' || Number.isSafeInteger(v))),
+            'Invalid budget',
+          )
+          db.prepare('UPDATE catalog_runs SET ' + key + '=? WHERE id=?').run(v, id)
+        }
+      const reason = budgetStop(db, runById(db, id))
+      check(!reason, reason + '. Update the budget before resuming.', 409)
       db.prepare(
-        "UPDATE catalog_items SET state='pending', evidence=NULL, lease=NULL WHERE run_id=? AND state='failed'",
+        'UPDATE catalog_runs SET consecutive_failures=0,new_names=0,since_checkpoint=0,pause_reason=NULL WHERE id=?',
       ).run(id)
+    }
+    if (action === 'retry') {
+      retryFailures(db, id)
     } else {
-      if (action === 'undo') {
-        // Only links still owned by this run are removable. Human re-adds have no run ID.
-        db.prepare("DELETE FROM file_tags WHERE catalog_run=? AND source='agent'").run(id)
-        db.prepare(
-          `DELETE FROM tags WHERE catalog_run=? AND NOT EXISTS (SELECT 1 FROM file_tags WHERE tag_id=tags.id)
-          AND NOT EXISTS (SELECT 1 FROM analysis_proposals WHERE tag_id=tags.id) AND NOT EXISTS (SELECT 1 FROM moment_tags WHERE tag_id=tags.id)`,
-        ).run(id)
-      }
+      if (action === 'undo') undoPlan(db, id, true, options.undo_hash)
       if (action !== 'resume')
         db.prepare(
           "UPDATE catalog_items SET state='pending',lease=NULL,expires=NULL WHERE run_id=? AND state='watching'",
@@ -127,6 +138,7 @@ export function claim(db, runId, agent, owner, base, recover = false) {
   return db.transaction(() => {
     const run = runById(db, runId)
     check(run.state === 'active', 'Run is ' + run.state, 409)
+    if (run.generate_moments) requireMoments(db)
     check(!owner || typeof owner === 'string', 'Invalid worker label')
     if (recover && owner) {
       db.prepare(
@@ -149,7 +161,7 @@ export function claim(db, runId, agent, owner, base, recover = false) {
     const f = currentVideo(db, item)
     if (!f) {
       db.prepare(
-        "UPDATE catalog_items SET state='failed',lease=NULL,evidence='Media missing or replaced' WHERE run_id=? AND file_id=?",
+        "UPDATE catalog_items SET state='failed',lease=NULL,expires=NULL,failure_code='media_changed',evidence='Media missing or replaced' WHERE run_id=? AND file_id=?",
       ).run(runId, item.file_id)
       return {
         status: 'failed',
@@ -175,6 +187,21 @@ export function claim(db, runId, agent, owner, base, recover = false) {
       file_id: f.id,
       filename: f.filename,
       duration: f.duration,
+      revision: item.revision,
+      previous_failures: db
+        .prepare('SELECT count(*) n FROM catalog_failures WHERE run_id=? AND file_id=?')
+        .get(runId, item.file_id).n,
+      generate_moments: !!run.generate_moments,
+      require_coverage: !!run.require_coverage,
+      quality: JSON.parse(run.quality),
+      existing_moments: run.generate_moments
+        ? db
+            .prepare(
+              `SELECT start_ms,end_ms,title,review_state FROM moments
+        WHERE file_id=? AND media_rev=? AND deleted_at IS NULL ORDER BY start_ms`,
+            )
+            .all(f.id, item.revision)
+        : undefined,
       bytes: f.bytes,
       url: base + '/dl/catalog/' + lease + '/' + encodeURIComponent(f.filename),
       mime_type: mimeFor(f.filepath),
@@ -183,7 +210,7 @@ export function claim(db, runId, agent, owner, base, recover = false) {
       uploader: f.uploader_name,
       tags,
       instructions:
-        'Download the original in one GET. Review every time window with video understanding, including audio when present. Never substitute thumbnails or contact sheets. Record failed if unavailable.',
+        'Download the original in one GET. Review every time window with video understanding, including audio when present. Never substitute thumbnails or contact sheets. Follow all pagination, record coverage, and include moments (possibly []) in this same review when generate_moments is true. Record failed if incomplete.',
     }
   })()
 }
@@ -227,7 +254,9 @@ function classify(db, item, tags, approve = false) {
     suggestions = [],
     existing = [],
     conflicts = []
-  const threshold = runById(db, item.run_id).min_confidence
+  const run = runById(db, item.run_id)
+  const quality = JSON.parse(run.quality)
+  const warnings = []
   const scores = [],
     created = []
   const confirm = requiresConfirmation(db)
@@ -247,7 +276,13 @@ function classify(db, item, tags, approve = false) {
     )
     let { id, canonical, near } = resolveName(db, cat.id, name)
     const label = cat.name + ' / ' + (canonical || name)
-    scores.push({ label, confidence })
+    const threshold = quality.thresholds?.[cat.id] ?? run.min_confidence
+    const evidence = t.evidence == null || t.evidence === '' ? null : clean(t.evidence, 1000)
+    const weakAttribution =
+      quality.require_attribution &&
+      /brand|creator|studio|software|author|agency|designer|artist|tool/i.test(cat.name) &&
+      (!evidence || evidence.length < 16 || !/\d+[:.]\d+|\d+\s*(ms|s)\b/i.test(evidence))
+    scores.push({ label, confidence, evidence })
     const linked = db
       .prepare('SELECT tag_id FROM file_tags JOIN tags ON tags.id=tag_id WHERE file_id=? AND category_id=?')
       .all(item.file_id, cat.id)
@@ -260,12 +295,19 @@ function classify(db, item, tags, approve = false) {
       continue
     }
     check(id || cat.catalog_policy !== 'locked', 'Only existing tags allowed in ' + cat.name)
+    if (!approve && weakAttribution) warnings.push('Provide timed attribution evidence for ' + label)
     if (
       !approve &&
-      (confirm || confidence === null || confidence < threshold || near || (!id && cat.catalog_policy === 'suggest'))
+      (confirm ||
+        weakAttribution ||
+        (!id && quality.approve_new) ||
+        confidence === null ||
+        confidence < threshold ||
+        near ||
+        (!id && cat.catalog_policy === 'suggest'))
     ) {
       if (!suggestions.some((s) => s.category_id === cat.id && key(s.name) === key(name))) {
-        suggestions.push({ category_id: cat.id, category: cat.name, name, confidence, near })
+        suggestions.push({ category_id: cat.id, category: cat.name, name, confidence, near, evidence })
       }
       continue
     }
@@ -283,7 +325,7 @@ function classify(db, item, tags, approve = false) {
     )
     added.push(label)
   }
-  return { added, suggestions, existing, conflicts, scores, created }
+  return { added, suggestions, existing, conflicts, scores, created, warnings }
 }
 
 export function submit(db, body, agent) {
@@ -294,32 +336,77 @@ export function submit(db, body, agent) {
       const item = leasedItem(db, body.lease, agent)
       const { outcome, model, evidence, tags = [] } = body
       check(['done', 'review', 'failed'].includes(outcome), 'Choose done, review or failed')
+      check(Array.isArray(tags), 'Expected tags array')
       check(typeof body.dry_run === 'boolean', 'Specify dry_run')
       if (outcome !== 'failed') {
         check(currentVideo(db, item), 'Media changed. Report failed.', 409)
         check(item.delivered && body.watched_full_video === true, 'Download and review the entire original first', 409)
-      } else check(!tags.length, 'Failed videos cannot receive tags')
+      } else {
+        check(!tags.length, 'Failed videos cannot receive tags')
+        check(body.watched_full_video !== true, 'Failed videos cannot attest to full review')
+      }
       check(outcome !== 'done' || tags.length, 'Submit tags or request review')
       const description = outcome !== 'failed' && body.ai_description != null ? clean(body.ai_description, 2000) : null
-      const { tokens = null, cost_usd = null } = body
-      check(tokens === null || (Number.isSafeInteger(tokens) && tokens >= 0), 'Invalid token count')
-      check(cost_usd === null || (Number.isFinite(cost_usd) && cost_usd >= 0 && cost_usd <= 100000), 'Invalid cost')
+      const run = runById(db, item.run_id)
+      const q = JSON.parse(run.quality)
+      const failed = outcome === 'failed'
+      const coverage = coverageRecord(body.coverage, item.duration, failed, run.require_coverage)
+      const usage = usageRecord(body, item.started)
       const details = classify(db, item, tags)
-      const state = details.conflicts.length || details.suggestions.length ? 'review' : outcome
-      result = { file_id: item.file_id, state, ...details, dry_run: body.dry_run }
+      const analyzed = !failed && !!run.generate_moments
+      check(
+        analyzed || body.moments == null || (Array.isArray(body.moments) && body.moments.length === 0),
+        'Moments disabled or failed video',
+      )
+      const moments = analyzed ? proposeCatalogMoments(db, item, body, agent) : { proposed: 0, skipped: [] }
+      const proof = clean(evidence, 2000)
+      if (!failed) {
+        const count = new Set(details.scores.map((t) => key(t.label))).size
+        if (count < q.min_tags || count > q.max_tags) details.warnings.push('Unusual tag count: ' + count)
+        if ((description?.length ?? 0) < q.min_description)
+          details.warnings.push('Check short or missing AI description')
+        if (proof.length < q.min_evidence) details.warnings.push('Check brief viewing evidence')
+      }
+      const state =
+        details.conflicts.length || details.suggestions.length || details.warnings.length ? 'review' : outcome
+      result = {
+        file_id: item.file_id,
+        state,
+        ...details,
+        moments,
+        coverage_status: coverage?.status ?? 'unverifiable',
+      }
+      const { dry_run, preview_hash, lease, ...decision } = body
+      result.preview_hash = digest([item.run_id, item.revision, lease, decision, result])
+      check(
+        dry_run || preview_hash == null || preview_hash === result.preview_hash,
+        'Preview changed. Inspect a fresh dry run.',
+        409,
+      )
+      result.dry_run = dry_run
+      const optional = (v, max) => (v == null ? null : clean(v, max))
       db.prepare(
-        `UPDATE catalog_items SET ai_description=?,elapsed_ms=?,tokens=?,cost_usd=?,state=?,model=?,evidence=?,proposals=?,result=?,expires=NULL,lease=NULL
-        WHERE run_id=? AND file_id=?`,
+        `UPDATE catalog_items SET ai_description=?,elapsed_ms=?,tokens=?,cost_usd=?,state=?,model=?,evidence=?,
+        proposals=?,result=?,expires=NULL,lease=NULL,moments_analyzed=?,coverage=?,usage=?,failure_code=?,
+        reasoning_effort=?,prompt_version=?,methodology=?,watched_full_video=? WHERE run_id=? AND file_id=?`,
       ).run(
         description,
-        item.started ? Math.max(1, Date.now() - item.started) : null,
-        tokens,
-        cost_usd,
+        usage.elapsed_ms ?? null,
+        usage.total_tokens ?? null,
+        usage.cost_usd ?? null,
         state,
         clean(model, 100),
-        clean(evidence, 2000),
+        proof,
         JSON.stringify(details.suggestions),
         JSON.stringify(result),
+        +analyzed,
+        coverage ? JSON.stringify(coverage) : null,
+        JSON.stringify(usage),
+        failed ? optional(body.failure_code, 100) : null,
+        optional(body.reasoning_effort, 40),
+        optional(body.prompt_version, 100),
+        optional(body.methodology, 500),
+        +!failed,
         item.run_id,
         item.file_id,
       )
@@ -340,13 +427,22 @@ export function submit(db, body, agent) {
   return result
 }
 
-export function resolveReview(db, runId, fileId, approve, actor, choices) {
+export function resolveReview(db, runId, fileId, approve, actor, choices, description) {
   return db.transaction(() => {
     check(runById(db, runId).state !== 'undone', 'Run already undone', 409)
     const item = db
       .prepare("SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND state='review'")
       .get(runId, fileId)
     check(item && currentVideo(db, item), 'Review unavailable or media changed', 409)
+    if (description !== undefined) {
+      const value = description === null ? null : clean(description, 2000)
+      if (value !== item.ai_description)
+        db.prepare('UPDATE catalog_items SET ai_description=?,description_edited=1 WHERE run_id=? AND file_id=?').run(
+          value,
+          runId,
+          fileId,
+        )
+    }
     const tags = approve ? JSON.parse(item.proposals) : []
     const selected = []
     for (const [i, t] of tags.entries()) {
@@ -357,7 +453,13 @@ export function resolveReview(db, runId, fileId, approve, actor, choices) {
           .prepare('SELECT id FROM tags WHERE category_id=? AND name=?')
           .get(t.category_id, t.near ?? null)
         check(target, 'Matching tag changed', 409)
-        db.prepare('INSERT OR REPLACE INTO catalog_aliases(category_id,alias,tag_id) VALUES(?,?,?)').run(
+        const resolved = resolveName(db, t.category_id, t.name)
+        check(
+          !resolved.id || resolved.id === target.id,
+          'A different name or alias now exists. Refresh the review.',
+          409,
+        )
+        db.prepare('INSERT OR IGNORE INTO catalog_aliases(category_id,alias,tag_id) VALUES(?,?,?)').run(
           t.category_id,
           key(t.name),
           target.id,
@@ -366,13 +468,36 @@ export function resolveReview(db, runId, fileId, approve, actor, choices) {
       selected.push(t)
     }
     const accepted = classify(db, item, selected, true)
+    refreshCatalogMomentTags(db, item.file_id)
     check(!accepted.conflicts.length, 'Single-select conflict. Edit the video first.', 409)
     db.prepare("UPDATE catalog_items SET state='done',proposals='[]',result=? WHERE run_id=? AND file_id=?").run(
-      JSON.stringify({ ...JSON.parse(item.result), accepted: accepted.added }),
+      JSON.stringify({ ...JSON.parse(item.result), accepted: accepted.added, approved_names: accepted.created }),
       runId,
       fileId,
     )
     recordEvent(db, fileId, actor, 'catalog_review', { run_id: runId, added: accepted.added })
     return accepted
+  })()
+}
+
+export function editDescription(db, id, fileId, { ai_description, previous }, actor) {
+  return db.transaction(() => {
+    check(runById(db, id).state !== 'undone', 'Run already undone', 409)
+    const item = db.prepare("SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND state='done'").get(id, fileId)
+    check(
+      item && item.ai_description === previous && currentVideo(db, item),
+      'Description or media changed. Refresh first.',
+      409,
+    )
+    const value = ai_description === null ? null : clean(ai_description, 2000)
+    if (value !== previous) {
+      db.prepare('UPDATE catalog_items SET ai_description=?,description_edited=1 WHERE run_id=? AND file_id=?').run(
+        value,
+        id,
+        fileId,
+      )
+      recordEvent(db, fileId, actor, 'catalog_description', { run_id: id })
+    }
+    return { ai_description: value }
   })()
 }

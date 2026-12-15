@@ -1,3 +1,4 @@
+import { budgetStop } from './catalogUsage.js'
 import { HttpError } from './errors.js'
 
 export function settings(options) {
@@ -19,15 +20,19 @@ export function checkpoint(db, id, failed, created = 0) {
   const r = db
     .prepare(
       `UPDATE catalog_runs SET consecutive_failures=CASE WHEN ? THEN consecutive_failures+1 ELSE 0 END,
-    new_names=new_names+? WHERE id=? RETURNING *`,
+    since_checkpoint=since_checkpoint+1,new_names=new_names+? WHERE id=? RETURNING *`,
     )
     .get(+failed, created, id)
+  const interval = JSON.parse(r.quality).checkpoint_interval
   const reason =
-    r.consecutive_failures >= r.failure_limit
+    budgetStop(db, r) ??
+    (r.consecutive_failures >= r.failure_limit
       ? r.consecutive_failures + ' consecutive failures'
       : r.new_names >= r.tag_limit
         ? r.new_names + ' new tags created'
-        : null
+        : interval && r.since_checkpoint >= interval
+          ? 'Review checkpoint after ' + interval + ' videos'
+          : null)
   if (reason) {
     db.prepare("UPDATE catalog_runs SET state='paused',pause_reason=? WHERE id=?").run(reason, id)
     db.prepare(
@@ -35,23 +40,6 @@ export function checkpoint(db, id, failed, created = 0) {
     ).run(id)
   }
   return reason
-}
-
-export function forecast(db, run, remaining) {
-  const stats = db
-    .prepare(
-      `SELECT count(*) samples,avg(elapsed_ms) ms, avg(tokens) tokens,avg(cost_usd) cost
-      FROM catalog_items WHERE run_id=? AND state IN ('done','review') AND elapsed_ms>0`,
-    )
-    .get(run.id)
-  const cost = stats.cost ?? run.unit_cost
-  return {
-    samples: stats.samples,
-    seconds: stats.ms == null ? null : Math.round((stats.ms * remaining) / 1000),
-    tokens: stats.tokens == null ? null : Math.round(stats.tokens * remaining),
-    cost: cost == null ? null : cost * remaining,
-    basis: stats.cost == null ? 'manual' : 'reported',
-  }
 }
 
 export const key = (s) =>

@@ -1,3 +1,5 @@
+import { buildTaxonomy } from '../services/taxonomy.js'
+export { buildTaxonomy }
 import { agentCatalog } from './catalog.js'
 import { Router } from 'express'
 import { existsSync, readFileSync } from 'fs'
@@ -8,7 +10,7 @@ import { getDb } from '../db/index.js'
 import { agentAuth } from '../middleware/agentAuth.js'
 import { HttpError } from '../services/errors.js'
 import { buildFileFilter, uploadersFor, groupInfoFor } from '../services/fileQuery.js'
-import { getTree, getPathMap, findByPath, ensurePath, getFolder } from '../services/folders.js'
+import { getPathMap, findByPath, ensurePath, getFolder } from '../services/folders.js'
 import { runBatch, requiresConfirmation, MAX_BATCH } from '../services/agentUpdates.js'
 import { listActivity, getActivity, logActivity } from '../services/activity.js'
 import {
@@ -24,7 +26,7 @@ import { startUrlImport, startFolderImport, retryJob, getJob, listJobs, download
 import { findMatches, findDuplicateGroups, ensureFingerprints, fingerprintFile, DEFAULT_MIN_SIMILARITY } from '../services/fingerprint.js'
 import { csvRow } from '../services/exporter.js'
 import { healthCheck, exportMetadata } from '../services/housekeeping.js'
-import { deleteFiles, renameFile, mergeFiles, editTaxonomy, editFolder, getStyleGuide, setStyleGuide, runOp } from '../services/agentOps.js'
+import { deleteFiles, renameFile, mergeFiles, editTaxonomy, editFolder, getStyleGuide, setStyleGuide } from '../services/agentOps.js'
 import { revertActivity } from '../services/activity.js'
 import { getTranscript } from '../services/transcribe.js'
 import { promises as fsp, statSync } from 'fs'
@@ -51,7 +53,7 @@ router.get('/', (req, res) => {
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [
-      'GET /catalog', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
+      'GET /catalog', 'GET /catalog/{id}/report', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
       'GET /status', 'GET /taxonomy', 'GET /files/{id}/moments', 'GET /moments/search', 'POST|GET /files/{id}/analysis-proposals',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',
@@ -193,29 +195,6 @@ router.get('/status', wrap(async (req, res) => {
     leased,
   })
 }))
-
-export function buildTaxonomy(db) {
-  const cats = db.prepare('SELECT * FROM tag_categories ORDER BY position IS NULL, position, name COLLATE NOCASE').all()
-  const tags = db.prepare(`
-    SELECT t.id, t.category_id, t.name, t.description, COUNT(ft.file_id) AS file_count
-    FROM tags t LEFT JOIN file_tags ft ON ft.tag_id = t.id GROUP BY t.id ORDER BY t.position IS NULL, t.position, t.name COLLATE NOCASE
-  `).all()
-  const pathMap = getPathMap(db)
-  const { folders, unfiled_count } = getTree(db)
-  return {
-    categories: cats.map((c) => ({
-      id: c.id, name: c.name, description: c.description, selection: c.selection,
-      aliases: db.prepare('SELECT a.alias,t.name FROM catalog_aliases a JOIN tags t ON a.tag_id=t.id AND t.category_id=a.category_id WHERE a.category_id=?').all(c.id),
-      catalog_policy: c.catalog_policy, is_system: !!c.is_system, // system categories are read-only for agents
-      tags: tags.filter((t) => t.category_id === c.id).map(({ category_id, ...t }) => t),
-    })),
-    folders: folders.map((f) => ({
-      id: f.id, parent_id: f.parent_id, name: f.name, path: pathMap.get(f.id),
-      file_count: f.file_count, total_count: f.total_count,
-    })),
-    unfiled_count,
-  }
-}
 
 router.get('/taxonomy', (req, res) => {
   const db = getDb()
@@ -500,7 +479,7 @@ router.patch('/files/:id', (req, res) => {
 
 // ---- frames ------------------------------------------------------------------
 
-function frameParams(req, file) {
+function frameParams(req) {
   return {
     count: clampInt(req.query.count, 8, 1, MAX_FRAMES),
     width: clampInt(req.query.width, 640, 64, MAX_WIDTH),
@@ -510,7 +489,7 @@ function frameParams(req, file) {
 router.get('/files/:id/frames', (req, res) => {
   const db = getDb()
   const file = requireFile(db, parseId(req.params.id))
-  const { count, width } = frameParams(req, file)
+  const { count, width } = frameParams(req)
   const n = effectiveCount(file, count)
   const times = getFrameTimes(file, n)
   const prefix = `${BASE}/files/${file.id}`
@@ -529,7 +508,7 @@ function sendJpeg(res, file, headers = {}) {
 router.get('/files/:id/frames/:index.jpg', wrap(async (req, res) => {
   const db = getDb()
   const file = requireFile(db, parseId(req.params.id))
-  const { count, width } = frameParams(req, file)
+  const { count, width } = frameParams(req)
   const index = Number(req.params.index)
   if (!Number.isInteger(index) || index < 0) throw new HttpError(400, 'Invalid frame index')
   sendJpeg(res, await getFrame(file, { index, count, width }))

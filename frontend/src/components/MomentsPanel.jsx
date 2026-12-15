@@ -173,6 +173,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
               <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => onPlay(m)} aria-label={`Play moment ${m.title}`}>
                 <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{formatMs(m.start_ms)} – {formatMs(m.end_ms)}</span>
                 <span className="w-full truncate text-xs font-medium">{m.title}</span>
+                {m.catalog_run != null && <span className="text-[0.6875rem] text-muted-foreground">Catalog run #{m.catalog_run}</span>}
               </button>
               <div className="flex shrink-0 items-center">
                 <Button variant="ghost" size="icon-sm" aria-label="Play moment" onClick={() => onPlay(m)}><RiPlayCircleLine /></Button>

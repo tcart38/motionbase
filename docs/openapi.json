@@ -1031,6 +1031,54 @@
         }
       }
     },
+    "/catalog/{id}/report": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "summary": "Read run audit and file coverage without claiming work",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Run, audit, items, more and next_after"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/catalog/next": {
       "post": {
         "summary": "Claim one full video",
@@ -1201,6 +1249,73 @@
                   "watched_full_video": {
                     "type": "boolean"
                   },
+                  "preview_hash": {
+                    "type": "string"
+                  },
+                  "prompt_version": {
+                    "type": "string"
+                  },
+                  "methodology": {
+                    "type": "string"
+                  },
+                  "reasoning_effort": {
+                    "type": "string"
+                  },
+                  "failure_code": {
+                    "type": "string"
+                  },
+                  "coverage": {
+                    "type": "object",
+                    "description": "Duration, audio, windows, pagination, gaps and telemetry source. See AGENT_API.md."
+                  },
+                  "usage": {
+                    "type": "object",
+                    "description": "Total and component token counts including retries, elapsed_ms and optional pricing estimate."
+                  },
+                  "moments": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "start_ms",
+                        "end_ms",
+                        "title",
+                        "description",
+                        "confidence",
+                        "evidence"
+                      ],
+                      "properties": {
+                        "start_ms": {
+                          "type": "integer"
+                        },
+                        "end_ms": {
+                          "type": "integer"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "sound_cue": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "confidence": {
+                          "type": "number"
+                        },
+                        "evidence": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
                   "ai_description": {
                     "type": "string",
                     "maxLength": 2000
@@ -1227,6 +1342,9 @@
                           "type": "integer"
                         },
                         "name": {
+                          "type": "string"
+                        },
+                        "evidence": {
                           "type": "string"
                         },
                         "confidence": {

@@ -52,12 +52,39 @@ Read: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`
 - `measurements`: `name`, `value`, `unit` and the `method` used. These are facts, shown apart from suggestions, and need no review.
 - Needs an `idempotency_key` (resending it returns the first result). `dry_run: true` validates and previews. Pass the file's `media_rev` and a changed file answers `409 stale_media_rev`. At most 50 of each per request. Run details (`provider`, `model`, `prompt_version`, `input_modes`) are kept with the run.
 - A proposal **never marks the file reviewed**, never touches its tags or status, and is invisible to search, export and `GET /files/{id}/moments` until a person accepts it.
-- Identical proposals are not recorded twice. If a person rejected one, the same thing submitted again comes back as `skipped` with `previously_rejected` (same range and title, ignoring case and spacing) until someone reopens it. An agent can read decisions with `GET /files/{id}/analysis-proposals` (MCP `motionbase_get_proposals`).
+- Identical proposals are not recorded twice for the same media revision. If a person rejected one, the same thing submitted again comes back as `skipped` with `previously_rejected` (same range and title, ignoring case and spacing) until someone reopens it. An agent can read decisions with `GET /files/{id}/analysis-proposals` (MCP `motionbase_get_proposals`).
 - The whole submission is one undoable activity entry.
 
 Reviewers see them in the Inbox (right-hand panel, plus a count in the header) and in the player's Moments tab. Each row shows the suggested range and tags, an Audition button, Edit bounds, and tag checkboxes; a suggested description is shown next to the current one. Accept selected makes the moment real (and applies the chosen tags), Reject hides it (kept so identical retries stay skipped), Reopen puts a rejected one back. Accepting a clip that was already reviewed works the same: the file's review state is never changed. Decisions go through `POST /api/files/{id}/proposals/decide` and can be undone from the toast (admins) or the activity log.
 
 The server does not call a model itself; agents bring their own and submit the result.
+
+## Moments from an AI Catalog run
+
+When Moments is already enabled, an admin can choose **Propose Moments** for a new run. This leaves global settings and existing runs unchanged. A catalog-only token can propose ranges only through `motionbase_catalog_submit` on its active lease. The separate proposal endpoint remains restricted to full-access tokens.
+
+Review the complete original once. Include a `moments` array in the same decision as the whole-video tags, viewing evidence and AI description. An empty array means the reviewer looked for useful ranges and found none. Up to 50 ranges are supported per decision. Each needs integer millisecond bounds within the original duration, a title, description, evidence and its own confidence from 0 to 1. The sound or timing cue and tag list are optional. For example, one entry could be
+
+```json
+{
+  "start_ms": 1050,
+  "end_ms": 2800,
+  "title": "Letterforms wipe into the wordmark",
+  "description": "Stretched glyphs move left in sequence, revealing the logo through the counters.",
+  "sound_cue": "The final letter settles on the second beat.",
+  "tags": ["Technique/Wipe"],
+  "confidence": 0.93,
+  "evidence": "At 1.6s the circles in the first two letters expose the next layer."
+}
+```
+
+The preview validates the entire decision and rolls it back. Committing writes tags, AI content and draft proposals together. The server binds the drafts to the run, file and original revision. Overlaps are allowed. Existing manual Moments and prior decisions with matching bounds and normalized titles suppress duplicates. Replacement footage gets its own review. A stale catalog proposal can be rejected, but cannot be accepted against replacement footage.
+
+1. Review whole-video tag suggestions first. When you approve a name or merge an alias, matching labels on that video's unedited pending drafts become selectable. Unknown labels are retained in `unresolved_tags` and never create vocabulary on their own. If you accept a Moment first, unresolved labels stay in its proposal history. Add the tags manually later if needed.
+2. In AI Catalog, filter for pending Moment decisions. Open the suggestions for the run, audition the range, edit it if needed, choose tags and accept or reject. The same proposals appear in the Inbox and player. Each identifies its source through `run.catalog_run`. Accepted Moments return `catalog_run` in the session API. These proposals never write to the source caption.
+3. Check pending, accepted and rejected counts separately from the video queue. A successful analysis may have zero drafts, or drafts awaiting a person. There is no automatic acceptance.
+
+**Undo run** withdraws only pristine pending proposals and their draft tag links. The file audit retains the withdrawn ranges and evidence without creating searchable content. Accepted or rejected decisions, separately edited or reopened drafts and manual Moments remain. Use the player for any further changes. Undoing a review through activity history fails if someone has edited the Moment since that decision. The catalog submission uses run undo exclusively, avoiding a second activity action that could delete decisions.
 
 ## Library, frames and export
 - Library has a Files / Moments switch (URL `mview=moments`, so Back returns to the same search). The search box holds the moment words, the tag picker next to the switch holds moment tags, and the filters above are whole-clip filters. Results are files with their matching moments as time chips and a line saying what matched (`Matched: pill (title), typography (tag)`); a chip opens the player at that range. Clips of one media group stay separate.

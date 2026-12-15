@@ -1,3 +1,4 @@
+import { submission } from './catalog.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 
@@ -62,13 +63,12 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       const {frames} = await call('POST','/catalog/sequence',{body:a})
       return {content:frames.flatMap(f=>[{type:'text',text:f.ms+' ms'},{type:'image',mimeType:'image/jpeg',data:f.data}])}
     })
-  tool('motionbase_catalog_submit','Preview with dry_run:true then repeat with false. Only attest watched_full_video after reviewing the entire video with a video tool. Give time-specific observations. Use review for uncertainty, failed without tags for inaccessible or incomplete video.',
-    {lease:z.string(),model:z.string(),evidence:z.string().min(1).max(2000),outcome:z.enum(['done','review','failed']),
-      watched_full_video:z.boolean(),dry_run:z.boolean(),
-      ai_description:z.string().max(2000).optional().describe('Searchable description of visible events and movement, separate from the source caption'),
-      tokens:z.number().int().nonnegative().optional().describe('Measured token usage only'),
-      cost_usd:z.number().nonnegative().optional().describe('Reported cost only, omit when unknown'),
-      tags:z.array(z.object({category_id:z.number().int(),name:z.string(),confidence:z.number().min(0).max(1)})).max(60).optional()},
+  tool('motionbase_catalog_report','Read a run audit, coverage, costs, Moment decisions and file results without leasing work. Finished only means queue drained. Page using next_after. Filter state=moments for pending Moment decisions.',
+    {run_id:z.number().int().positive(),after:z.number().int().nonnegative().optional(),limit:z.number().int().min(1).max(50).optional(),
+      state:z.enum(['pending','watching','done','failed','review','moments']).optional()},
+    async ({run_id,limit=10,...query})=>text(await call('GET','/catalog/'+run_id+'/report',{query:{limit,...query}})))
+  tool('motionbase_catalog_submit','Submit one leased original. Inspect dry_run:true including warnings, conflicts, new names and skipped Moments. Commit the same decision with preview_hash and dry_run:false. Review contiguous video and supported audio through every page. Supply coverage and timed tag evidence. When generate_moments is enabled include human-review drafts from this viewing or []. Incomplete review requires failed without tags or Moments.',
+    submission,
     async a => text(await call('POST','/catalog/submit',{body:a})))
 
   tool('motionbase_status',

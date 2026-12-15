@@ -46,7 +46,7 @@ COPY backend/src ./src
 WORKDIR /app/mcp
 COPY mcp/package.json mcp/package-lock.json* ./
 RUN npm ci --omit=dev
-COPY mcp/index.js mcp/src.js mcp/http.js ./
+COPY mcp/index.js mcp/src.js mcp/catalog.js mcp/http.js ./
 WORKDIR /app
 
 # Local speech-to-text: whisper.cpp binary and (unless built with WHISPER_MODEL=none) the model

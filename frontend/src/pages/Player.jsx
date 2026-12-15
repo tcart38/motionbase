@@ -189,6 +189,7 @@ function GroupInfo({ file, group, onRename, onRemove, onUngroup }) {
 
 export default function Player() {
   const { id } = useParams()
+  const { isAdmin } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const qc = useQueryClient()
@@ -297,7 +298,7 @@ export default function Player() {
   const deleteCurrent = useCallback(async () => {
     if (!file) return
     let nextId = null
-    try { nextId = (await getNextFile(id, { ...Object.fromEntries(searchParams), collapse: '1' })).nextId } catch {}
+    try { nextId = (await getNextFile(id, { ...Object.fromEntries(searchParams), collapse: '1' })).nextId } catch { /* Fall back to the Library. */ }
     const ok = await bulk.deleteFiles([file])
     if (!ok) return
     if (nextId && String(nextId) !== String(id)) navigate(`/player/${nextId}?${navParams.toString()}`, { replace: true })
@@ -398,6 +399,11 @@ export default function Player() {
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {isAdmin && file.file_type === 'video' && (
+          <Button variant="outline" aria-label="Catalog this clip" onClick={() => navigate('/catalog', { state: { selection: { scope: 'ids', file_ids: [file.id] } } })}>
+            <RiSparklingLine data-icon="inline-start" /> <span className="max-sm:sr-only">Catalog</span>
+          </Button>
+        )}
         <Button variant="outline" onClick={toggleFavorite} aria-pressed={!!file.is_favorite}>
           {file.is_favorite ? <RiStarFill data-icon="inline-start" className="text-amber-500" /> : <RiStarLine data-icon="inline-start" />}
           <span className="max-sm:sr-only">{file.is_favorite ? 'Favorited' : 'Favorite'}</span>
