@@ -4,47 +4,40 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 
 ## Full-video cataloging
 
-1. In **AI Catalog**, set category rules. Locked categories accept existing tags only. Suggest queues new names for human approval. Expand creates names directly. The rules apply across runs. Turn on **Require my confirmation** in Settings to review all additions here.
-2. Create a run. The default pilot selects up to 50 videos by ID. Clear the limit for every video in scope. A run snapshots available videos and media revisions at creation, including individual clips in groups. It excludes stills, trash and missing files. New imports and replacements need another run.
-3. In **Settings → Agent API**, create a **Video cataloging only** token. Connect the agent as below. The HTTP server lists only catalog tools, taxonomy and status for this token. The API enforces the same scope for local bridges. Full-access tokens retain the separate legacy editing tools.
-4. Use the [MotionBase catalog skill](../.agents/skills/motionbase-catalog/SKILL.md) in the agent's workspace. Ask Codex to process the selected run ID. The agent needs network access to MotionBase, temporary file storage and a video understanding tool. An external video tool can upload originals for analysis. Check that the footage may be shared with the provider. Creating the queue alone never starts inference.
-5. Watch progress in AI Catalog. Pausing invalidates open leases. Resume requeues unfinished items. Retry failures after correcting the issue. Finished means the queue drained. Check failed and review counts separately. The Inbox review state is independent.
+Start with the [worker setup and operating procedure](CATALOG_WORKER.md) and the [catalog skill](../.agents/skills/motionbase-catalog/SKILL.md). An administrator creates a run. An authorized agent analyzes one leased original at a time. Creating a queue never starts inference. Video Understanding can upload originals to its provider. Check sharing permission before starting.
+
+### Selection and checkpoints
+
+1. Use **Library → Catalog selected videos** for specific clip IDs, **Catalog filtered videos** for all matching clips across pages, or **AI Catalog → New run**. A selected group cover refers to its own ID. A filtered selection includes each matching member separately. Images, missing files and trash cannot enter the queue.
+2. Preview the selected IDs, aggregate size, footage duration, previously analyzed IDs and exclusions. Unknown sizes or durations make the corresponding total unknown. A size or duration bound excludes files missing that measurement. Initial time and price estimates use previous completed reviews when available. A manual unit price can supply a planning estimate. The preview hash protects the selected revisions at creation. The queue then stays fixed.
+3. The pilot preset uses a limit of 20 and seed `pilot-20`. Plain random sampling orders candidates by a seeded hash. Stratified sampling rotates through combinations of selected dimensions, taking one video per combination before a second. Duration boundaries are 10, 30, 60, 300 and 1200 seconds. Other dimensions use aspect ratio or orientation, source hostname or upload source, and the set of non-system category IDs. This favors variety. An identical seed and candidate metadata reproduce the sample. Workers claim selected videos in ID order.
+4. To reuse the pilot, clear the limit, choose all videos and keep **Skip previously analyzed media revisions** checked. This excludes both done and awaiting-review analyses from non-undone runs. Resolve pending decisions in their original runs. For an inventory check, preview missing descriptions and missing Moment analysis separately with the skip checkbox cleared. A completed analysis with zero Moments counts. **New or replaced since** compares against all available revisions at creation, including those outside the pilot. Legacy runs lack this baseline.
+5. Leave **Propose Moments** on to collect useful ranges during that same viewing. It requires the existing Moments feature to be enabled. Proposals always require a human decision. The original caption stays separate. Leave **Require a coverage record** on. The server rejects known gaps, even on runs where records are optional.
+6. Configure review thresholds, new-name approval, attribution evidence, tag-count bounds, minimum evidence and description lengths, checkpoint cadence and budgets. Locked categories allow existing tags only. Suggest queues new names. Expand can create names unless the run requires approval. The global confirmation rule still takes precedence. No change to global rules is needed for a pilot. Categories, aliases and permanent style guide are captured at creation. The worker reads the live rules before each analysis and checks for changes before preview.
+
+### Catalog-only MCP
+
+Create a **Video cataloging only** token in **Settings → Agent API**. The HTTP endpoint limits tool discovery and the Agent API enforces the same authorization for local bridges. A catalog-only token cannot directly propose on an arbitrary file, approve drafts or administer runs.
 
 | MCP tool | Purpose |
 |---|---|
-| `motionbase_catalog_runs` | List available runs with queue, review, failure and tag counts |
-| `motionbase_catalog_next` | Lease one original video for an hour. Returns a private download link, metadata and existing tags, or a waiting, failed or finished status |
-| `motionbase_catalog_renew` | Extend a lease during a long video |
-| `motionbase_catalog_sequence` | Inspect a short interval in detail with 2–12 timed frames |
-| `motionbase_catalog_submit` | Preview and apply additive decisions with model, evidence and outcome |
+| `motionbase_catalog_runs` | Select the exact authorized ID and check counts, run policies, usage, estimated remaining work, budgets and pauses |
+| `motionbase_taxonomy` | Read current policies, aliases, category descriptions and style guide |
+| `motionbase_catalog_report` | Read the audit and a page of files without claiming. Pass `run_id`, optional `state`, `limit` and `after`. Follow `next_after` until null |
+| `motionbase_catalog_next` | Lease one original for an hour, including revision, analysis options and existing Moment ranges. Waiting means other leases are active |
+| `motionbase_catalog_renew` | Extend the current lease by one hour |
+| `motionbase_catalog_sequence` | Inspect a short supplemental interval with 2–12 frames |
+| `motionbase_catalog_submit` | Preview and commit one atomic decision with tags, AI description, coverage, usage and human-review Moment drafts |
 
-Download the original with a single full GET. Review all time windows with the video tool and include audio when present. Use failed without tags if the tool cannot inspect the video. The app checks a completed full HTTP response and the agent's explicit review declaration. Only the agent can attest to actual viewing. A range request, contact sheet or frame sequence alone cannot qualify. Keep lease URLs private. The provider may sample frames within each window.
+Download the original with one full GET and verify its byte length. Range requests and contact sheets cannot qualify. Cover all windows and cursor pages, including supported audio. Follow the [submission contract](AGENT_API.md#catalog-api). Inspect the dry run and echo its hash on commit. Keep URLs and leases private. A successful tool event alone cannot verify temporal coverage.
 
-Catalog runs preserve existing tags. Single-select conflicts go to review. **Undo run** removes links still owned by the run and unused tag names it created. It keeps human re-additions, subsequent notes and edited names. Suggestions and evidence remain in the run history.
+### Review, reconciliation and recovery
 
-### Quality and search
-
-Each proposed tag carries its own model confidence from 0 to 1. These are subjective estimates. Below the run threshold (default 80%), the tag waits for a decision. Suggestions default to Skip. Select a decision for each and save. For a possible spelling variant, **Use … and remember** records a category-specific alias for later runs. The agent sees these mappings in the taxonomy. An explicit human alias is independent of undoing a run.
-
-AI descriptions become searchable after the item reaches Cataloged. They are stored separately from captions and associated with the media revision. An undone run drops out of search and an older active description can resurface. Find the description and tag scores under **Player → Info**. The same panel can compare videos by palette and spatial layout or by the amount and location of movement. FFmpeg samples up to three short windows locally. Comparison indexes four clips per request while the panel stays open, caching by media revision. Similarity is approximate and independent of the agent's full-video review.
-
-Runs pause after three consecutive failed clips or twenty automatically created tags by default. Change these limits when creating the run. The last complete decision is kept even if it crosses the limit. Other leases are invalidated. Check failed items or new names before pressing Resume. Retry failures separately. Resuming resets the checkpoint counters.
-
-The remaining time estimate multiplies average claim-to-submission time for completed reviews by the queued and in-progress count. It assumes one worker. Token and cost projections use reported per-video means. If measured costs are unavailable, the optional USD per video rate is used. Leave it empty to show cost unavailable. Repeated attempts, audio processing, discounts and parallelism can affect actual bills and timing.
-
-### Optional supervised Codex worker
-
-Run the supervisor on a machine with Python 3.10+, a signed-in Codex CLI and the Video Understanding tools available to noninteractive sessions. Start with a single-video pilot to confirm that this host reports a successful video_view MCP event. The worker can incur usage charges and send originals to the video provider. It does not launch when you create a run.
-
-Set MOTIONBASE_URL to the server origin without /mcp and supply MOTIONBASE_TOKEN through the host environment using a catalog-only token. From the checkout run the following command, replacing 1 with the selected run ID.
-
-```sh
-python3 scripts/catalog_worker.py 1 --owner studio-night --model gpt-6.3-astra
-```
-
-The supervisor calls MotionBase over MCP, downloads a temporary original, and starts a read-only ephemeral Codex process for each clip. Each session has a 25-minute timeout and one retry after a process failure. The supervisor checks the CLI event log for video_view and requires the review declaration. A CLI without the expected event format will record a failed review. Verify provider access and costs on the pilot before scaling up. The CLI reports token counts when available. The worker never estimates a dollar price from the model name.
-
-Use distinct owner labels for concurrent workers. If interrupted, restart with the same owner and token to recover its open lease immediately. Completed items are skipped. Connection failures use bounded exponential backoff. Exhausted retries, a host shutdown or a checkpoint stop the worker. After a checkpoint, resume in the dashboard and restart the worker. For unattended use keep the worker host running. The supervisor does not install a system service.
+- In **AI Catalog**, inspect the tag suggestions, conflicts and quality warnings for each clip. Suggestions default to Skip. **Use … and remember** stores an explicit category alias. Resolve vocabulary before accepting associated Moments so newly approved names can become selectable. Edit or clear the AI description before saving. Published descriptions are revision-specific and editable. **Player → Info** also shows descriptions and scores. Its local FFmpeg similarity samples are independent of catalog coverage.
+- Filter by pending Moment decisions. **Review Moments** opens the clip and the existing proposal controls. Audition the range, edit title or bounds, select tags and accept or reject. See [Moments](MOMENTS.md). Overlap is allowed. A changed original needs a new analysis.
+- Pause invalidates leases. A quality or budget checkpoint keeps the crossing decision and stops remaining work. Inspect failures, reported usage and quality before an administrator explicitly resumes. Resume resets quality counters. Budget fields are cumulative totals. An empty budget field disables that checkpoint. Use **Retry failures** only after correcting the cause. Prior failure evidence and usage stay in the audit. See [interrupted-session recovery](CATALOG_WORKER.md#limits-cost-and-recovery).
+- Open **Completion report** and download the JSON, or page through the read-only MCP report. Check `audit.queue_drained` separately from `audit.reconciled`. Reconciliation requires all snapshot items cataloged, unchanged media, complete CLI-observed coverage, searchable descriptions, requested Moment analysis and no pending Moment decisions. An unverifiable record remains visible even after human tag review. Review the current library aggregates across all runs, then check excluded, failed, pending and changed revisions against the original selection. Only the admin report contains the full exclusion list and creation snapshot. Restrict access to exported reports.
+- **Undo run** previews the current plan. Confirm only after checking the list. It removes assignments still owned by the run, unused owned names and pristine pending Moment drafts. It hides generated descriptions from search, which can expose an earlier description. Human-edited descriptions, separately re-added tags, renamed or referenced names, remembered aliases, accepted or rejected Moments, edited drafts, source captions and notes survive. An unchanged human-approved whole-clip suggestion remains run-owned. Use the player for any separate change to an accepted Moment. Coverage, model evidence and decision history remain available. A stale plan must be previewed again.
 
 ## Tools
 

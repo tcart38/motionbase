@@ -68,14 +68,15 @@ export function checkTags(db, tagIds) {
 }
 
 export function serializeMoment(db, row) {
-  const file = db.prepare('SELECT media_rev FROM files WHERE id = ?').get(row.file_id)
+  const file = db.prepare('SELECT f.media_rev,r.catalog_run FROM files f LEFT JOIN media_analysis_runs r ON r.id=? WHERE f.id=?').get(row.run_id ?? null, row.file_id)
   const tags = db.prepare(`SELECT mt.tag_id AS id, t.name, c.name AS category, mt.provenance, mt.confidence, mt.evidence, mt.review_state
     FROM moment_tags mt JOIN tags t ON t.id = mt.tag_id JOIN tag_categories c ON c.id = t.category_id
-    WHERE mt.moment_id = ? ORDER BY c.name, t.name`).all(row.id)
+    WHERE mt.moment_id = ? AND (? != 'accepted' OR mt.review_state='accepted') ORDER BY c.name, t.name`).all(row.id, row.review_state)
   return {
     id: row.id, file_id: row.file_id, start_ms: row.start_ms, end_ms: row.end_ms, title: row.title,
     description: row.description, sound_cue: row.sound_cue, review_state: row.review_state, revision: row.revision,
     stale: file ? row.media_rev !== file.media_rev : false, // the file's bytes changed since this was marked
+    catalog_run: file?.catalog_run ?? null,
     created_by: row.created_by_label, reviewed_by: row.reviewed_by_label, reviewed_at: row.reviewed_at,
     created_at: row.created_at, updated_at: row.updated_at, deleted_at: row.deleted_at, tags,
   }

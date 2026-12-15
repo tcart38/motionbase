@@ -16,6 +16,7 @@ export class Journal {
   }
   // A row was created: undo deletes it.
   created(table, id) { this.steps.push({ k: 'del', table, id }) }
+  expectMomentRevision(id, revision) { this.steps.push({ k: 'moment_revision', id, revision }) }
   // Call BEFORE deleting a row: undo re-inserts it with the same id.
   removed(table, id) {
     const row = this.db.prepare(`SELECT * FROM ${table} WHERE ${PK[table]} = ?`).get(id)
@@ -37,7 +38,10 @@ export function applyUndo(db, json) {
     if (s.k === 'set' || s.k === 'ins' || s.k === 'del') {
       if (!PK[s.table]) throw new HttpError(422, `Cannot undo: unexpected table ${s.table}`)
     }
-    if (s.k === 'set') {
+    if (s.k === 'moment_revision') {
+      const current = db.prepare('SELECT revision FROM moments WHERE id=?').get(s.id)
+      if (current?.revision !== s.revision) throw new HttpError(409, 'This Moment changed after the decision. Later edits were preserved.')
+    } else if (s.k === 'set') {
       const known = cols(s.table)
       const keys = Object.keys(s.cols).filter((c) => known.has(c))
       if (keys.length) db.prepare(`UPDATE ${s.table} SET ${keys.map((c) => `${c} = ?`).join(', ')} WHERE ${PK[s.table]} = ?`).run(...keys.map((c) => s.cols[c]), s.id)

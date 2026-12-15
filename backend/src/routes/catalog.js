@@ -1,9 +1,22 @@
+import { planSelection } from '../services/catalogSelection.js'
+import { momentsEnabled } from '../services/moments.js'
+import { undoPlan } from '../services/catalogUndo.js'
+import { results, report } from '../services/catalogReport.js'
 import { readFile } from 'node:fs/promises'
 import { Router } from 'express'
 import { getDb } from '../db/index.js'
 import { requireAdmin } from '../middleware/session.js'
 import { actorFromReq } from '../services/history.js'
-import { startRun, control, summary, resolveReview, claim, submit, leasedItem } from '../services/catalog.js'
+import {
+  startRun,
+  control,
+  editDescription,
+  summary,
+  resolveReview,
+  claim,
+  submit,
+  leasedItem,
+} from '../services/catalog.js'
 import { publicBaseWithHint } from '../services/publicUrl.js'
 import { getFrameAt } from '../services/frames.js'
 import { getPathMap } from '../services/folders.js'
@@ -14,6 +27,7 @@ router.use(requireAdmin)
 router.get('/', (req, res) => {
   const db = getDb()
   res.json({
+    moments_enabled: momentsEnabled(db),
     runs: db
       .prepare('SELECT id FROM catalog_runs ORDER BY id DESC')
       .all()
@@ -22,17 +36,17 @@ router.get('/', (req, res) => {
     folders: [...getPathMap(db)].map(([id, path]) => ({ id, path })),
   })
 })
-router.get('/:id/items', (req, res) => {
-  const state = req.query.state || ''
-  const rows = getDb()
-    .prepare(
-      `SELECT file_id,filename,owner,model,evidence,ai_description,proposals,result,attempts,
-    CASE WHEN state='watching' AND expires<=? THEN 'pending' ELSE state END AS status
-    FROM catalog_items WHERE run_id=? AND (?='' OR status=?) AND file_id>? ORDER BY file_id LIMIT 51`,
-    )
-    .all(Date.now(), req.params.id, state, state, Number(req.query.after || 0))
-  res.json({ items: rows.slice(0, 50), more: rows.length > 50 })
+router.post('/preview', (req, res) => res.json(planSelection(getDb(), req.body).preview))
+router.get('/:id/items', (req, res) => res.json(results(getDb(), req.params.id, req.query)))
+router.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query)))
+router.get('/:id/export', (req, res) => {
+  const data = report(getDb(), req.params.id, {}, { all: true })
+  res.attachment('catalog-' + data.run.id + '.json').json(data)
 })
+router.get('/:id/undo-preview', (req, res) => res.json(undoPlan(getDb(), req.params.id)))
+router.post('/:id/description/:file', (req, res) =>
+  res.json(editDescription(getDb(), req.params.id, req.params.file, req.body, actorFromReq(req))),
+)
 router.post('/', (req, res) => res.json(startRun(getDb(), req.body)))
 router.post('/policy/:id', (req, res) => {
   const policy = req.body.policy
@@ -52,12 +66,13 @@ router.post('/:id/review/:file', (req, res) =>
       req.body.approve === true,
       actorFromReq(req),
       req.body.choices,
+      req.body.ai_description,
     ),
   ),
 )
 router.post('/:id/:action', (req, res) => {
   if (req.params.action === 'undo' && req.body.confirm !== true) throw new HttpError(400, 'Confirm undo')
-  res.json(control(getDb(), req.params.id, req.params.action, actorFromReq(req)))
+  res.json(control(getDb(), req.params.id, req.params.action, actorFromReq(req), req.body))
 })
 export default router
 
@@ -71,6 +86,7 @@ agentCatalog.get('/', (req, res) => {
       .map((r) => summary(db, r.id)),
   )
 })
+agentCatalog.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query, { agent: true })))
 agentCatalog.post('/next', (req, res) =>
   res.json(
     claim(getDb(), req.body.run_id, req.agent, req.body.owner, publicBaseWithHint(req), req.body.recover === true),

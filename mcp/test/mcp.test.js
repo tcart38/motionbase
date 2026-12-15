@@ -161,3 +161,28 @@ test('get_file_url returns a resource_link with size and type', async () => {
   assert.equal(r.content[0].mimeType, 'video/mp4')
   assert.match(r.content[0].description, /2\.0 MB/)
 })
+
+test('catalog audit is read-only and passes the page cursor and decision filter', async () => {
+  const result = await client.callTool({name:'motionbase_catalog_report',arguments:{run_id:9,after:5,limit:4,state:'moments'}})
+  assert(!result.isError)
+  const request = seen.at(-1)
+  assert.equal(request.method, 'GET')
+  const url = new URL(request.url, 'http://localhost')
+  assert.equal(url.pathname, '/api/agent/v1/catalog/9/report')
+  assert.deepEqual(Object.fromEntries(url.searchParams), {after:'5',limit:'4',state:'moments'})
+})
+
+test('catalog submission preserves timed evidence, requested and returned sampling, usage and pending labels', async () => {
+  const args = {
+    model:'fixture',lease:'mock',outcome:'done',watched_full_video:true,dry_run:true,evidence:'0s title through 2s fade',
+    methodology:'contiguous windows', reasoning_effort:'high',prompt_version:'fixture',
+    tags:[{category_id:2,name:'Fade',confidence:.9,evidence:'At 1s the letters fade.'}],
+    moments:[{start_ms:0,end_ms:1800,title:'Fade',description:'The wordmark fades in.',confidence:.88,evidence:'At 1s',tags:['Motion/Fade']}],
+    coverage:{source:'model',status:'unverifiable',duration_ms:2000,has_audio:false,audio_status:'absent',
+      windows:[{start_ms:0,end_ms:2000,pages:2,pagination_complete:true,fps:8,frame_count:16,audio:false,frames:true}]},
+    usage:{total_tokens:1200,cached_input_tokens:200,estimated_cost_usd:0.002},
+  }
+  const result = await client.callTool({name:'motionbase_catalog_submit',arguments:args})
+  assert(!result.isError, result.content[0].text)
+  assert.deepEqual(JSON.parse(seen.at(-1).body),args)
+})

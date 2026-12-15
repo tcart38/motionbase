@@ -44,7 +44,7 @@ export default function Library() {
   const { data: folderData } = useFolders()
   const { data: counts } = useFileCounts()
   const bulk = useBulkActions({ groups: true })
-  const { enabled: loginOn, user: me } = useAuth()
+  const { enabled: loginOn, user: me, isAdmin } = useAuth()
 
   // Filters live in the URL: shareable, and they survive opening a video and coming back.
   const selectedTags = useMemo(
@@ -108,6 +108,15 @@ export default function Library() {
     folder: folder || undefined,
     subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
   }), [selectedTags, sort, order, search, favorites, untagged, ai, uploader, durationMin, durationMax, folder, subfolders])
+
+  const catalogSelection = (selection) => navigate('/catalog', { state: { selection } })
+  const catalogFiltered = () => {
+    // Drop page ordering and group collapsing. The server snapshots every matching clip.
+    const { tags, search, favorites, untagged, source, uploader, folder, subfolders } = queryParams
+    const filters = { tags, search, favorites, untagged, source, uploader, folder, subfolders,
+      durationMin: queryParams.duration_min, durationMax: queryParams.duration_max }
+    catalogSelection({ scope: 'filtered', filters })
+  }
 
   const query = useInfiniteQuery({
     queryKey: ['files', 'library', queryParams],
@@ -284,6 +293,11 @@ export default function Library() {
           <p className="pb-0.5 text-xs text-muted-foreground" aria-live="polite">
             {query.isLoading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'item' : 'items'}`}
           </p>
+          {isAdmin && !momentView && (filtersActive || folder) && (
+            <Button size="sm" variant="outline" onClick={catalogFiltered} disabled={!total || searchInput !== search}>
+              Catalog filtered videos
+            </Button>
+          )}
           {folder && folder !== 'none' && (
             <div className="ml-auto flex items-center gap-2 pb-0.5">
               <Switch
@@ -403,9 +417,10 @@ export default function Library() {
         {selectedIds.size > 0 && (
           <BulkBar
             files={selectedFiles}
-            total={total}
+            total={files.length}
             groups={groups}
             onClear={clearSelection}
+            onCatalog={isAdmin ? () => catalogSelection({ scope: 'ids', file_ids: selectedFiles.map((f) => f.id) }) : undefined}
             onSelectAll={() => setSelectedIds(new Set(files.map((f) => f.id)))}
             onAddTag={bulk.addTag}
             onRemoveTag={bulk.removeTag}

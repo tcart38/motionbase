@@ -12,7 +12,8 @@ import { HttpError } from './errors.js'
 import { Journal } from './journal.js'
 import { logActivity } from './activity.js'
 import { recordEvent, truncate } from './history.js'
-import { getFile, checkRange, checkTags, int, text, getMoment, serializeMoment, MAX_TITLE, MAX_TEXT } from './moments.js'
+import { getFile, checkRange, checkTags, int, text, getMoment, serializeMoment, MAX_TITLE, MAX_TEXT, MAX_TAGS } from './moments.js'
+import { resolveName } from './catalogQuality.js'
 
 export const MAX_ITEMS = 50
 export const FIELDS = ['description'] // file fields an agent may suggest a value for
@@ -33,10 +34,16 @@ const list = (v, name) => {
 }
 
 // "Category/name" or a tag id -> tag id (or null when no such tag exists; the tag is then skipped, never created)
-function resolveTag(db, t) {
+export function resolveTag(db, t, catalog = false) {
   if (Number.isInteger(t)) return db.prepare('SELECT id FROM tags WHERE id = ?').get(t)?.id ?? null
   if (typeof t === 'string' && t.includes('/')) {
     const [cat, ...rest] = t.split('/')
+    if (catalog) {
+      const name = need(rest.join('/'), 'Moment tag name', 100)
+      const category = db.prepare('SELECT id FROM tag_categories WHERE name=? COLLATE NOCASE')
+        .get(need(cat, 'Moment tag category', 100))
+      return category ? resolveName(db, category.id, name).id ?? null : null
+    }
     return db.prepare(`SELECT t.id FROM tags t JOIN tag_categories c ON c.id = t.category_id
       WHERE c.name = ? COLLATE NOCASE AND t.name = ? COLLATE NOCASE`).get(cat.trim(), rest.join('/').trim())?.id ?? null
   }
@@ -44,23 +51,34 @@ function resolveTag(db, t) {
 }
 
 // Earlier decisions for the same fingerprint on this file: the strongest one wins (accepted > pending > rejected).
-function priorDecisions(db, fileId) {
+function priorDecisions(db, fileId, revision) {
   const m = new Map()
   const rank = { rejected: 1, pending: 2, accepted: 3 }
   for (const r of db.prepare(`SELECT p.fingerprint, p.decision FROM analysis_proposals p JOIN media_analysis_runs r ON r.id = p.run_id
-    WHERE r.file_id = ? AND p.fingerprint IS NOT NULL`).all(fileId)) {
+    WHERE r.file_id = ? AND r.media_rev = ? AND p.fingerprint IS NOT NULL`).all(fileId, revision)) {
     if (!m.has(r.fingerprint) || rank[r.decision] > rank[m.get(r.fingerprint)]) m.set(r.fingerprint, r.decision)
   }
   return m
 }
 const SKIP = { rejected: 'previously_rejected', pending: 'already_proposed', accepted: 'already_accepted' }
 
-export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
+// Both initial proposals and later taxonomy approvals create draft tags, never accepted links.
+export function addProposedTag(db, runId, momentId, tagId, meta, journal) {
+  const tag = db.prepare("INSERT INTO moment_tags (moment_id, tag_id, provenance, confidence, evidence, review_state) VALUES (?, ?, 'agent', ?, ?, 'draft')")
+    .run(momentId, tagId, meta.confidence, meta.evidence)
+  journal?.created('moment_tags', Number(tag.lastInsertRowid))
+  const proposal = db.prepare("INSERT INTO analysis_proposals (run_id,moment_id,kind,tag_id,fingerprint) VALUES (?,?,'tag',?,?)")
+    .run(runId, momentId, tagId, fp(meta.fingerprint, 'tag', tagId))
+  journal?.created('analysis_proposals', Number(proposal.lastInsertRowid))
+}
+
+export function submitProposals(db, fileId, body, by, { dryRun = false, catalogRun = null } = {}) {
   const file = getFile(db, fileId)
   if (typeof body.idempotency_key !== 'string' || !body.idempotency_key.trim() || body.idempotency_key.length > 120) {
     throw new HttpError(400, 'idempotency_key is required (any unique string, at most 120 characters; resending it returns the first result)')
   }
-  const key = `${fileId}:${body.idempotency_key.trim()}`
+  // Separate namespace and trusted internal option. Public proposal keys cannot claim a catalog run.
+  const key = catalogRun ? `catalog:${catalogRun}:${fileId}:${file.media_rev}` : `${fileId}:${body.idempotency_key.trim()}`
   const existing = db.prepare('SELECT id FROM media_analysis_runs WHERE idempotency_key = ?').get(key)
   if (existing) return { ...describeRun(db, existing.id), replayed: true }
   if (body.media_rev !== undefined && body.media_rev !== file.media_rev) {
@@ -69,9 +87,9 @@ export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
   const moments = list(body.moments, 'moments'), measurements = list(body.measurements, 'measurements'), fields = list(body.fields, 'fields')
   if (!moments.length && !measurements.length && !fields.length) throw new HttpError(400, 'Nothing to propose: give moments, measurements and/or fields')
 
-  const prior = priorDecisions(db, fileId)
+  const prior = priorDecisions(db, fileId, file.media_rev)
   const seen = new Set()
-  const accepted = db.prepare("SELECT start_ms, end_ms, title FROM moments WHERE file_id = ? AND deleted_at IS NULL AND review_state = 'accepted'").all(fileId)
+  const accepted = db.prepare("SELECT start_ms, end_ms, title FROM moments WHERE file_id = ? AND media_rev = ? AND deleted_at IS NULL AND review_state = 'accepted'").all(fileId, file.media_rev)
   const plan = { moments: [], measurements: [], fields: [], skipped: [] }
   const skip = (kind, index, reason, extra = {}) => plan.skipped.push({ kind, index, reason, ...extra })
 
@@ -84,21 +102,31 @@ export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
     const sound_cue = text(m.sound_cue, `moments[${i}].sound_cue`, MAX_TEXT) ?? null
     const confidence = num01(m.confidence, `moments[${i}].confidence`)
     const evidence = text(m.evidence, `moments[${i}].evidence`, MAX_TEXT) ?? null
+    if (catalogRun && (!description || confidence == null || !evidence)) {
+      throw new HttpError(400, `moments[${i}] needs a description, confidence and evidence`)
+    }
     const fingerprint = fp(fileId, 'moment', start_ms, end_ms, norm(title))
     if (seen.has(fingerprint)) return skip('moment', i, 'duplicate_in_request')
     seen.add(fingerprint)
     if (prior.has(fingerprint)) return skip('moment', i, SKIP[prior.get(fingerprint)])
     if (accepted.some((a) => a.start_ms === start_ms && a.end_ms === end_ms && norm(a.title) === norm(title))) return skip('moment', i, 'already_exists')
-    const tags = []
+    const tags = [], unresolved_tags = []
     const tagList = m.tags === undefined ? [] : m.tags
     if (!Array.isArray(tagList)) throw new HttpError(400, `moments[${i}].tags must be an array`)
+    if (catalogRun && tagList.length > MAX_TAGS) throw new HttpError(400, `At most ${MAX_TAGS} tags per moment`)
     for (const t of tagList) {
-      const id = resolveTag(db, t)
-      if (id === null) { skip('tag', i, 'unknown_tag', { tag: t }); continue }
+      const id = resolveTag(db, t, !!catalogRun)
+      if (id === null) {
+        if (catalogRun && typeof t === 'string') {
+          if (!unresolved_tags.includes(t)) unresolved_tags.push(t)
+          skip('tag', i, 'awaiting_taxonomy', { tag: t })
+        } else skip('tag', i, 'unknown_tag', { tag: t })
+        continue
+      }
       if (!tags.includes(id)) tags.push(id)
     }
     try { checkTags(db, tags) } catch (e) { throw new HttpError(e.status, `moments[${i}]: ${e.message}`) }
-    plan.moments.push({ index: i, start_ms, end_ms, title, description, sound_cue, confidence, evidence, fingerprint, tags })
+    plan.moments.push({ index: i, start_ms, end_ms, title, description, sound_cue, confidence, evidence, fingerprint, tags, unresolved_tags })
   })
 
   measurements.forEach((m, i) => {
@@ -145,12 +173,12 @@ export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
   const result = db.transaction(() => {
     const journal = new Journal(db)
     const { lastInsertRowid: runId } = db.prepare(`INSERT INTO media_analysis_runs
-      (file_id, media_rev, provider, model, prompt_version, schema_version, taxonomy_version, input_modes, state, actor_label, token_id, idempotency_key, finished_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, datetime('now'))`).run(
+      (file_id, media_rev, provider, model, prompt_version, schema_version, taxonomy_version, input_modes, state, actor_label, token_id, idempotency_key, catalog_run, finished_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, datetime('now'))`).run(
       fileId, file.media_rev, txt(truncate(body.provider, 80)), txt(truncate(body.model, 80)), txt(truncate(body.prompt_version, 80)),
       txt(truncate(body.schema_version, 80)), txt(truncate(body.taxonomy_version, 80)),
       Array.isArray(body.input_modes) ? JSON.stringify(body.input_modes.slice(0, 8).map((s) => truncate(String(s), 30))) : null,
-      label, by?.token_id ?? null, key)
+      label, by?.token_id ?? null, key, catalogRun)
     journal.created('media_analysis_runs', Number(runId))
     const addProposal = (cols) => {
       const { lastInsertRowid } = db.prepare(`INSERT INTO analysis_proposals
@@ -165,12 +193,8 @@ export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`).run(fileId, Number(runId), m.start_ms, m.end_ms, m.title, m.description, m.sound_cue, file.media_rev, by?.user_id ?? null, label)
       const momentId = Number(lastInsertRowid)
       journal.created('moments', momentId)
-      addProposal({ moment_id: momentId, kind: 'moment', value_json: JSON.stringify({ confidence: m.confidence, evidence: m.evidence }), evidence_start_ms: m.start_ms, evidence_end_ms: m.end_ms, fingerprint: m.fingerprint })
-      for (const tagId of m.tags) {
-        const r = db.prepare("INSERT INTO moment_tags (moment_id, tag_id, provenance, confidence, evidence, review_state) VALUES (?, ?, 'agent', ?, ?, 'draft')").run(momentId, tagId, m.confidence, m.evidence)
-        journal.created('moment_tags', Number(r.lastInsertRowid))
-        addProposal({ moment_id: momentId, kind: 'tag', tag_id: tagId, fingerprint: fp(m.fingerprint, 'tag', tagId) })
-      }
+      addProposal({ moment_id: momentId, kind: 'moment', value_json: JSON.stringify({ confidence: m.confidence, evidence: m.evidence, unresolved_tags: m.unresolved_tags }), evidence_start_ms: m.start_ms, evidence_end_ms: m.end_ms, fingerprint: m.fingerprint })
+      for (const tagId of m.tags) addProposedTag(db, runId, momentId, tagId, m, journal)
     }
     for (const f of plan.fields) {
       addProposal({ kind: 'field', field: f.field, value_json: JSON.stringify({ value: f.value, confidence: f.confidence, evidence: f.evidence }), fingerprint: f.fingerprint })
@@ -180,6 +204,9 @@ export function submitProposals(db, fileId, body, by, { dryRun = false } = {}) {
         fingerprint: m.fingerprint, decision: 'accepted', decided_by_label: 'recorded as measured', decided_at: new Date().toISOString().slice(0, 19).replace('T', ' ') })
     }
     recordEvent(db, fileId, by, 'analysis_proposed', { run_id: Number(runId), model: truncate(body.model, 80), ...counts })
+    // Catalog undo must consider later decisions and edits. A second generic creation
+    // journal would let a reviewer delete accepted moments outside that protection.
+    if (catalogRun) return { run_id: Number(runId), activity_id: null }
     const activity_id = logActivity(db, { agent: { tokenId: by?.token_id ?? null, name: label }, action: 'analysis_proposed', fileIds: [fileId], undo: journal, detail: { run_id: Number(runId), ...counts } })
     return { run_id: Number(runId), activity_id }
   })()
@@ -202,9 +229,9 @@ export function listProposals(db, fileId, { state = 'open' } = {}) {
   const file = getFile(db, fileId)
   const full = db.prepare('SELECT description FROM files WHERE id = ?').get(fileId)
   const keep = (d) => state === 'all' || (state === 'pending' ? d === 'pending' : d !== 'accepted')
-  const rows = db.prepare(`SELECT p.*, r.media_rev AS run_media_rev, r.model, r.provider, r.actor_label, r.created_at AS run_created_at
+  const rows = db.prepare(`SELECT p.*, r.catalog_run, r.media_rev AS run_media_rev, r.model, r.provider, r.actor_label, r.created_at AS run_created_at
     FROM analysis_proposals p JOIN media_analysis_runs r ON r.id = p.run_id WHERE r.file_id = ? ORDER BY p.id`).all(fileId)
-  const runInfo = (p) => ({ id: p.run_id, model: p.model, provider: p.provider, by: p.actor_label, at: p.run_created_at })
+  const runInfo = (p) => ({ id: p.run_id, catalog_run: p.catalog_run, model: p.model, provider: p.provider, by: p.actor_label, at: p.run_created_at })
   const suggestions = [], fields = [], measurements = []
   const tagRows = rows.filter((p) => p.kind === 'tag')
   for (const p of rows.filter((p) => p.kind === 'moment')) {
@@ -215,6 +242,7 @@ export function listProposals(db, fileId, { state = 'open' } = {}) {
     suggestions.push({
       proposal_id: p.id, decision: p.decision, confidence: meta.confidence ?? null, evidence: meta.evidence ?? null,
       stale: p.run_media_rev !== file.media_rev, run: runInfo(p),
+      unresolved_tags: meta.unresolved_tags ?? [],
       moment: serializeMoment(db, mrow),
       tags: tagRows.filter((t) => t.moment_id === p.moment_id).map((t) => {
         const tag = db.prepare('SELECT t.id, t.name, c.name AS category FROM tags t JOIN tag_categories c ON c.id = t.category_id WHERE t.id = ?').get(t.tag_id)
@@ -230,7 +258,7 @@ export function listProposals(db, fileId, { state = 'open' } = {}) {
   for (const p of rows.filter((p) => p.kind === 'measurement')) {
     measurements.push({ proposal_id: p.id, name: p.field, value: parse(p.value_json).value, unit: p.unit, method: p.method, start_ms: p.evidence_start_ms, end_ms: p.evidence_end_ms, run: runInfo(p) })
   }
-  const pending = rows.filter((p) => p.decision === 'pending' && p.kind !== 'tag').length
+  const pending = [...suggestions, ...fields].filter((p) => p.decision === 'pending').length
   return { file_id: fileId, media_rev: file.media_rev, pending_count: pending, suggestions, fields, measurements }
 }
 
@@ -238,13 +266,17 @@ export function listProposals(db, fileId, { state = 'open' } = {}) {
 export function filesWithPending(db, limit = 500) {
   return db.prepare(`SELECT r.file_id, COUNT(*) AS n FROM analysis_proposals p JOIN media_analysis_runs r ON r.id = p.run_id
     JOIN files f ON f.id = r.file_id AND f.deleted_at IS NULL
-    WHERE p.decision = 'pending' AND p.kind IN ('moment', 'field') GROUP BY r.file_id ORDER BY MAX(p.id) DESC LIMIT ?`).all(limit)
+    WHERE p.decision = 'pending' AND (p.kind='field' OR (p.kind='moment' AND EXISTS (
+      SELECT 1 FROM moments m WHERE m.id=p.moment_id AND m.deleted_at IS NULL
+    ))) GROUP BY r.file_id ORDER BY MAX(p.id) DESC LIMIT ?`).all(limit)
 }
 
 const owned = (db, fileId, ids) => {
   if (!Array.isArray(ids) || ids.some((n) => !Number.isInteger(n))) throw new HttpError(400, 'proposal ids must be an array of numbers')
-  if (ids.length > 200) throw new HttpError(400, 'At most 200 ids per request')
-  const rows = ids.length ? db.prepare(`SELECT p.* FROM analysis_proposals p JOIN media_analysis_runs r ON r.id = p.run_id
+  // One complete set of 50 proposals and all of its tag choices can be approved together.
+  const maxDecisions = MAX_ITEMS * (MAX_TAGS + 1)
+  if (ids.length > maxDecisions) throw new HttpError(400, `At most ${maxDecisions} ids per request`)
+  const rows = ids.length ? db.prepare(`SELECT p.*, r.catalog_run, r.media_rev FROM analysis_proposals p JOIN media_analysis_runs r ON r.id = p.run_id
     WHERE r.file_id = ? AND p.id IN (${ids.map(() => '?').join(',')})`).all(fileId, ...ids) : []
   if (rows.length !== new Set(ids).size) throw new HttpError(404, 'Unknown proposal id for this file')
   return rows
@@ -257,8 +289,14 @@ export function decideProposals(db, fileId, body, by) {
   const file = getFile(db, fileId)
   const accept = owned(db, fileId, body.accept ?? []), reject = owned(db, fileId, body.reject ?? []), reopen = owned(db, fileId, body.reopen ?? [])
   const edits = body.edits && typeof body.edits === 'object' ? body.edits : {}
-  const overlap = accept.filter((a) => reject.some((r) => r.id === a.id) || reopen.some((r) => r.id === a.id))
-  if (overlap.length) throw new HttpError(400, 'A proposal cannot be in two lists at once')
+  const decisions = [...accept, ...reject, ...reopen]
+  if (new Set(decisions.map((p) => p.id)).size !== decisions.length) throw new HttpError(400, 'A proposal cannot be in two lists at once')
+  if (accept.some((p) => p.catalog_run && p.media_rev !== file.media_rev)) {
+    throw new HttpError(409, 'The original changed since this catalog review', { code: 'stale_media_rev' })
+  }
+  if ([...accept, ...reject].some((p) => p.catalog_run && p.decision !== 'pending')) {
+    throw new HttpError(409, 'This catalog proposal was already decided. Refresh the review.')
+  }
   if (!accept.length && !reject.length && !reopen.length) throw new HttpError(400, 'Nothing selected')
   const label = by?.label ?? null
   const decide = (p, decision, journal) => {
@@ -275,11 +313,15 @@ export function decideProposals(db, fileId, body, by) {
       description: edit?.description === undefined ? cur.description : text(edit.description, 'description', MAX_TEXT),
       sound_cue: edit?.sound_cue === undefined ? cur.sound_cue : text(edit.sound_cue, 'sound_cue', MAX_TEXT),
     }
-    if (next.start_ms !== cur.start_ms || next.end_ms !== cur.end_ms) checkRange(file, next.start_ms, next.end_ms)
+    if (state === 'accepted') {
+      if (cur.deleted_at) throw new HttpError(409, 'This moment was deleted')
+      checkRange(file, next.start_ms, next.end_ms)
+    }
     journal.set('moments', id, ['start_ms', 'end_ms', 'title', 'description', 'sound_cue', 'review_state', 'reviewed_by_label', 'reviewed_at', 'revision', 'updated_at', 'media_rev'])
     db.prepare(`UPDATE moments SET start_ms = ?, end_ms = ?, title = ?, description = ?, sound_cue = ?, review_state = ?,
       reviewed_by_label = ?, reviewed_at = CASE WHEN ? = 'draft' THEN NULL ELSE datetime('now') END, revision = revision + 1, media_rev = ?, updated_at = datetime('now') WHERE id = ?`)
-      .run(next.start_ms, next.end_ms, next.title, next.description, next.sound_cue, state, state === 'draft' ? null : label, state, file.media_rev, id)
+      .run(next.start_ms, next.end_ms, next.title, next.description, next.sound_cue, state, state === 'draft' ? null : label, state, state === 'accepted' ? file.media_rev : cur.media_rev, id)
+    journal.expectMomentRevision(id, cur.revision + 1)
   }
   const setMomentTag = (journal, momentId, tagId, state) => {
     const r = db.prepare('SELECT id FROM moment_tags WHERE moment_id = ? AND tag_id = ?').get(momentId, tagId)
