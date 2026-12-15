@@ -465,7 +465,7 @@ export default function Player() {
       </div>
       <TabsContent value="tags" className="min-h-0 flex-1">
         <ScrollArea className="h-full">
-          <div className="p-3"><TagEditor file={file} onSaved={applyUpdate} onSaveStateChange={setSaveState} /></div>
+          <div className="p-3"><TagEditor appliedOnly file={file} onSaved={applyUpdate} onSaveStateChange={setSaveState} /></div>
         </ScrollArea>
       </TabsContent>
       {momentsOn && file.file_type === 'video' && (
