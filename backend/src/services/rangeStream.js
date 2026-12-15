@@ -35,7 +35,9 @@ export function sendFile(req, res, filepath, { contentType = 'application/octet-
     stream = createReadStream(filepath, { start: range.start, end: range.end })
   } else {
     res.writeHead(200, { ...base, 'Content-Length': total })
-    stream = createReadStream(filepath)
+    // Finish on the advertised last byte. An extra EOF read can race a client
+    // closing its connection and prevent the catalog delivery receipt.
+    stream = createReadStream(filepath, total ? { end: total - 1 } : {})
   }
   stream.on('error', () => res.destroy())
   res.on('close', () => stream.destroy())
