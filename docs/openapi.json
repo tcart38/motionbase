@@ -1049,6 +1049,9 @@
                   },
                   "owner": {
                     "type": "string"
+                  },
+                  "recover": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -1198,13 +1201,26 @@
                   "watched_full_video": {
                     "type": "boolean"
                   },
+                  "ai_description": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "tokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cost_usd": {
+                    "type": "number",
+                    "minimum": 0
+                  },
                   "tags": {
                     "type": "array",
                     "items": {
                       "type": "object",
                       "required": [
                         "category_id",
-                        "name"
+                        "name",
+                        "confidence"
                       ],
                       "properties": {
                         "category_id": {
@@ -1212,6 +1228,11 @@
                         },
                         "name": {
                           "type": "string"
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
                         }
                       }
                     }

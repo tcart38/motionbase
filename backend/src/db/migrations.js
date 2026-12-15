@@ -17,10 +17,11 @@ import * as m014 from './migrations/014-drop-length-tags.js'
 import * as m015 from './migrations/015-moments.js'
 
 import * as m016 from './migrations/016-catalog.js'
+import * as m017 from './migrations/017-insights.js'
 
 // Ordered, additive-only migrations. Each runs in its own transaction and bumps
 // PRAGMA user_version. Never edit a released migration; append a new one.
-export const migrations = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016]
+export const migrations = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017]
 
 export function runMigrations(db, { dbPath, backup = true } = {}) {
   const hadSchema = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'").get()

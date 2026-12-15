@@ -22,6 +22,30 @@ Download the original with a single full GET. Review all time windows with the v
 
 Catalog runs preserve existing tags. Single-select conflicts go to review. **Undo run** removes links still owned by the run and unused tag names it created. It keeps human re-additions, subsequent notes and edited names. Suggestions and evidence remain in the run history.
 
+### Quality and search
+
+Each proposed tag carries its own model confidence from 0 to 1. These are subjective estimates. Below the run threshold (default 80%), the tag waits for a decision. Suggestions default to Skip. Select a decision for each and save. For a possible spelling variant, **Use … and remember** records a category-specific alias for later runs. The agent sees these mappings in the taxonomy. An explicit human alias is independent of undoing a run.
+
+AI descriptions become searchable after the item reaches Cataloged. They are stored separately from captions and associated with the media revision. An undone run drops out of search and an older active description can resurface. Find the description and tag scores under **Player → Info**. The same panel can compare videos by palette and spatial layout or by the amount and location of movement. FFmpeg samples up to three short windows locally. Comparison indexes four clips per request while the panel stays open, caching by media revision. Similarity is approximate and independent of the agent's full-video review.
+
+Runs pause after three consecutive failed clips or twenty automatically created tags by default. Change these limits when creating the run. The last complete decision is kept even if it crosses the limit. Other leases are invalidated. Check failed items or new names before pressing Resume. Retry failures separately. Resuming resets the checkpoint counters.
+
+The remaining time estimate multiplies average claim-to-submission time for completed reviews by the queued and in-progress count. It assumes one worker. Token and cost projections use reported per-video means. If measured costs are unavailable, the optional USD per video rate is used. Leave it empty to show cost unavailable. Repeated attempts, audio processing, discounts and parallelism can affect actual bills and timing.
+
+### Optional supervised Codex worker
+
+Run the supervisor on a machine with Python 3.10+, a signed-in Codex CLI and the Video Understanding tools available to noninteractive sessions. Start with a single-video pilot to confirm that this host reports a successful video_view MCP event. The worker can incur usage charges and send originals to the video provider. It does not launch when you create a run.
+
+Set MOTIONBASE_URL to the server origin without /mcp and supply MOTIONBASE_TOKEN through the host environment using a catalog-only token. From the checkout run the following command, replacing 1 with the selected run ID.
+
+```sh
+python3 scripts/catalog_worker.py 1 --owner studio-night --model gpt-6.3-astra
+```
+
+The supervisor calls MotionBase over MCP, downloads a temporary original, and starts a read-only ephemeral Codex process for each clip. Each session has a 25-minute timeout and one retry after a process failure. The supervisor checks the CLI event log for video_view and requires the review declaration. A CLI without the expected event format will record a failed review. Verify provider access and costs on the pilot before scaling up. The CLI reports token counts when available. The worker never estimates a dollar price from the model name.
+
+Use distinct owner labels for concurrent workers. If interrupted, restart with the same owner and token to recover its open lease immediately. Completed items are skipped. Connection failures use bounded exponential backoff. Exhausted retries, a host shutdown or a checkpoint stop the worker. After a checkpoint, resume in the dashboard and restart the worker. For unattended use keep the worker host running. The supervisor does not install a system service.
+
 ## Tools
 
 | Tool | What it does |

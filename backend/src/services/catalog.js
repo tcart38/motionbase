@@ -1,3 +1,4 @@
+import { settings, checkpoint, forecast, key, resolveName } from './catalogQuality.js'
 import { requiresConfirmation } from './agentUpdates.js'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
@@ -18,19 +19,14 @@ const clean = (value, limit) => {
   )
   return value.trim()
 }
-const key = (s) =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s_-]+/g, ' ')
-    .trim()
 const runById = (db, id) => {
   const run = db.prepare('SELECT * FROM catalog_runs WHERE id=?').get(id)
   check(run, 'Unknown run', 404)
   return run
 }
 
-export function startRun(db, { name, scope = 'all', folder, limit }) {
+export function startRun(db, options) {
+  const { name, scope = 'all', folder, limit } = options
   check(['all', 'untagged', 'folder'].includes(scope), 'Unknown scope')
   if (scope === 'folder')
     check(Number.isInteger(folder) && db.prepare('SELECT id FROM folders WHERE id=?').get(folder), 'Choose a folder')
@@ -42,8 +38,10 @@ export function startRun(db, { name, scope = 'all', folder, limit }) {
   })
   return db.transaction(() => {
     const id = db
-      .prepare('INSERT INTO catalog_runs(name,scope) VALUES(?,?)')
-      .run(clean(name, 120), scope === 'folder' ? 'folder ' + folder : scope).lastInsertRowid
+      .prepare(
+        'INSERT INTO catalog_runs(name,scope,failure_limit,tag_limit,min_confidence,unit_cost) VALUES(?,?,?,?,?,?)',
+      )
+      .run(clean(name, 120), scope === 'folder' ? 'folder ' + folder : scope, ...settings(options)).lastInsertRowid
     const { changes } = db
       .prepare(
         `INSERT INTO catalog_items(run_id,file_id,filename,revision)
@@ -69,7 +67,7 @@ export function summary(db, id) {
   if (run.state === 'active' && !counts.pending && !counts.watching) run.state = 'finished'
   const applied = db.prepare('SELECT count(*) n FROM file_tags WHERE catalog_run=?').get(id).n
   const created = db.prepare('SELECT count(*) n FROM tags WHERE catalog_run=?').get(id).n
-  return { ...run, total, counts, applied, created }
+  return { ...run, total, counts, applied, created, estimate: forecast(db, run, counts.pending + counts.watching) }
 }
 
 export function control(db, id, action, actor) {
@@ -77,6 +75,8 @@ export function control(db, id, action, actor) {
     const run = runById(db, id)
     check(run.state !== 'undone', 'Run already undone', 409)
     check(['pause', 'resume', 'retry', 'undo'].includes(action), 'Unknown action')
+    if (action === 'resume' && run.state === 'paused')
+      db.prepare('UPDATE catalog_runs SET consecutive_failures=0,new_names=0,pause_reason=NULL WHERE id=?').run(id)
     if (action === 'retry') {
       db.prepare(
         "UPDATE catalog_items SET state='pending', evidence=NULL, lease=NULL WHERE run_id=? AND state='failed'",
@@ -123,11 +123,16 @@ function currentVideo(db, item) {
   }
 }
 
-export function claim(db, runId, agent, owner, base) {
+export function claim(db, runId, agent, owner, base, recover = false) {
   return db.transaction(() => {
     const run = runById(db, runId)
     check(run.state === 'active', 'Run is ' + run.state, 409)
     check(!owner || typeof owner === 'string', 'Invalid worker label')
+    if (recover && owner) {
+      db.prepare(
+        "UPDATE catalog_items SET state='pending',lease=NULL,expires=NULL WHERE run_id=? AND owner=? AND token_id IS ? AND state='watching'",
+      ).run(runId, clean(owner, 100), agent.tokenId)
+    }
     const now = Date.now()
     const item = db
       .prepare(
@@ -146,12 +151,17 @@ export function claim(db, runId, agent, owner, base) {
       db.prepare(
         "UPDATE catalog_items SET state='failed',lease=NULL,evidence='Media missing or replaced' WHERE run_id=? AND file_id=?",
       ).run(runId, item.file_id)
-      return { status: 'failed', file_id: item.file_id, reason: 'Media missing or replaced. Continue to next video.' }
+      return {
+        status: 'failed',
+        file_id: item.file_id,
+        reason: 'Media missing or replaced',
+        pause_reason: checkpoint(db, runId, true),
+      }
     }
     db.prepare(
-      `UPDATE catalog_items SET state='watching',lease=?,expires=?,owner=?,token_id=?,delivered=NULL,attempts=attempts+1
+      `UPDATE catalog_items SET state='watching',started=?,lease=?,expires=?,owner=?,token_id=?,delivered=NULL,attempts=attempts+1
       WHERE run_id=? AND file_id=?`,
-    ).run(lease, expires, clean(owner || agent.name, 100), agent.tokenId, runId, f.id)
+    ).run(now, lease, expires, clean(owner || agent.name, 100), agent.tokenId, runId, f.id)
     const tags = db
       .prepare(
         `SELECT c.name category,t.name,ft.source FROM file_tags ft JOIN tags t ON ft.tag_id=t.id
@@ -168,6 +178,7 @@ export function claim(db, runId, agent, owner, base) {
       bytes: f.bytes,
       url: base + '/dl/catalog/' + lease + '/' + encodeURIComponent(f.filename),
       mime_type: mimeFor(f.filepath),
+      min_confidence: run.min_confidence,
       caption: f.description,
       uploader: f.uploader_name,
       tags,
@@ -216,6 +227,9 @@ function classify(db, item, tags, approve = false) {
     suggestions = [],
     existing = [],
     conflicts = []
+  const threshold = runById(db, item.run_id).min_confidence
+  const scores = [],
+    created = []
   const confirm = requiresConfirmation(db)
   const singles = new Map()
   for (const t of tags) {
@@ -226,13 +240,14 @@ function classify(db, item, tags, approve = false) {
       check(!singles.has(cat.id) || singles.get(cat.id) === key(name), 'Choose only one tag for ' + cat.name)
       singles.set(cat.id, key(name))
     }
-    const label = cat.name + ' / ' + name
-    const matches = db
-      .prepare('SELECT id,name FROM tags WHERE category_id=?')
-      .all(cat.id)
-      .filter((v) => key(v.name) === key(name))
-    check(matches.length < 2, 'Ambiguous tag: ' + label)
-    let id = matches[0]?.id
+    const confidence = t.confidence ?? null
+    check(
+      confidence === null || (Number.isFinite(confidence) && confidence >= 0 && confidence <= 1),
+      'Confidence must be between 0 and 1',
+    )
+    let { id, canonical, near } = resolveName(db, cat.id, name)
+    const label = cat.name + ' / ' + (canonical || name)
+    scores.push({ label, confidence })
     const linked = db
       .prepare('SELECT tag_id FROM file_tags JOIN tags ON tags.id=tag_id WHERE file_id=? AND category_id=?')
       .all(item.file_id, cat.id)
@@ -245,25 +260,30 @@ function classify(db, item, tags, approve = false) {
       continue
     }
     check(id || cat.catalog_policy !== 'locked', 'Only existing tags allowed in ' + cat.name)
-    if (!approve && (confirm || (!id && cat.catalog_policy === 'suggest'))) {
+    if (
+      !approve &&
+      (confirm || confidence === null || confidence < threshold || near || (!id && cat.catalog_policy === 'suggest'))
+    ) {
       if (!suggestions.some((s) => s.category_id === cat.id && key(s.name) === key(name))) {
-        suggestions.push({ category_id: cat.id, category: cat.name, name })
+        suggestions.push({ category_id: cat.id, category: cat.name, name, confidence, near })
       }
       continue
     }
     if (!id) {
+      created.push(label)
       id = db
         .prepare('INSERT INTO tags(category_id,name,catalog_run) VALUES(?,?,?)')
         .run(cat.id, name, item.run_id).lastInsertRowid
     }
-    db.prepare("INSERT INTO file_tags(file_id,tag_id,source,catalog_run) VALUES(?,?,'agent',?)").run(
+    db.prepare("INSERT INTO file_tags(file_id,tag_id,source,catalog_run,confidence) VALUES(?,?,'agent',?,?)").run(
       item.file_id,
       id,
       item.run_id,
+      confidence,
     )
     added.push(label)
   }
-  return { added, suggestions, existing, conflicts }
+  return { added, suggestions, existing, conflicts, scores, created }
 }
 
 export function submit(db, body, agent) {
@@ -280,13 +300,21 @@ export function submit(db, body, agent) {
         check(item.delivered && body.watched_full_video === true, 'Download and review the entire original first', 409)
       } else check(!tags.length, 'Failed videos cannot receive tags')
       check(outcome !== 'done' || tags.length, 'Submit tags or request review')
+      const description = outcome !== 'failed' && body.ai_description != null ? clean(body.ai_description, 2000) : null
+      const { tokens = null, cost_usd = null } = body
+      check(tokens === null || (Number.isSafeInteger(tokens) && tokens >= 0), 'Invalid token count')
+      check(cost_usd === null || (Number.isFinite(cost_usd) && cost_usd >= 0 && cost_usd <= 100000), 'Invalid cost')
       const details = classify(db, item, tags)
       const state = details.conflicts.length || details.suggestions.length ? 'review' : outcome
       result = { file_id: item.file_id, state, ...details, dry_run: body.dry_run }
       db.prepare(
-        `UPDATE catalog_items SET state=?,model=?,evidence=?,proposals=?,result=?,expires=NULL,lease=NULL
+        `UPDATE catalog_items SET ai_description=?,elapsed_ms=?,tokens=?,cost_usd=?,state=?,model=?,evidence=?,proposals=?,result=?,expires=NULL,lease=NULL
         WHERE run_id=? AND file_id=?`,
       ).run(
+        description,
+        item.started ? Math.max(1, Date.now() - item.started) : null,
+        tokens,
+        cost_usd,
         state,
         clean(model, 100),
         clean(evidence, 2000),
@@ -295,6 +323,7 @@ export function submit(db, body, agent) {
         item.run_id,
         item.file_id,
       )
+      result.pause_reason = checkpoint(db, item.run_id, state === 'failed', details.created.length)
       if (body.dry_run) throw rollback
       if (db.prepare('SELECT 1 FROM files WHERE id=?').get(item.file_id)) {
         recordEvent(db, item.file_id, actorFromAgent(agent), 'cataloged', {
@@ -311,14 +340,32 @@ export function submit(db, body, agent) {
   return result
 }
 
-export function resolveReview(db, runId, fileId, approve, actor) {
+export function resolveReview(db, runId, fileId, approve, actor, choices) {
   return db.transaction(() => {
     check(runById(db, runId).state !== 'undone', 'Run already undone', 409)
     const item = db
       .prepare("SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND state='review'")
       .get(runId, fileId)
     check(item && currentVideo(db, item), 'Review unavailable or media changed', 409)
-    const accepted = classify(db, item, approve ? JSON.parse(item.proposals) : [], true)
+    const tags = approve ? JSON.parse(item.proposals) : []
+    const selected = []
+    for (const [i, t] of tags.entries()) {
+      const choice = choices?.[i] ?? 'accept'
+      if (choice === 'skip') continue
+      if (choice === 'merge') {
+        const target = db
+          .prepare('SELECT id FROM tags WHERE category_id=? AND name=?')
+          .get(t.category_id, t.near ?? null)
+        check(target, 'Matching tag changed', 409)
+        db.prepare('INSERT OR REPLACE INTO catalog_aliases(category_id,alias,tag_id) VALUES(?,?,?)').run(
+          t.category_id,
+          key(t.name),
+          target.id,
+        )
+      } else check(choice === 'accept', 'Unknown review action')
+      selected.push(t)
+    }
+    const accepted = classify(db, item, selected, true)
     check(!accepted.conflicts.length, 'Single-select conflict. Edit the video first.', 409)
     db.prepare("UPDATE catalog_items SET state='done',proposals='[]',result=? WHERE run_id=? AND file_id=?").run(
       JSON.stringify({ ...JSON.parse(item.result), accepted: accepted.added }),

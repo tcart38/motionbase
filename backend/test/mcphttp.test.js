@@ -68,7 +68,7 @@ test('video catalog: full download, dry run, policy review and selective undo', 
   const video = await next()
   assert.equal(video.file_id,file)
   assert.equal((await next()).status,'waiting')
-  const args = {lease:video.lease,model:'test',outcome:'done',watched_full_video:true,evidence:'test fixture',tags:[{category_id:cat,name:'Motion'}],dry_run:true}
+  const args = {lease:video.lease,model:'test',outcome:'done',watched_full_video:true,evidence:'test fixture',tags:[{category_id:cat,name:'Motion',confidence:0.92}],dry_run:true}
   await call('submit',args,true)
   const partial = await fetch(video.url,{headers:{Range:'bytes=0-0'}})
   assert.equal(partial.status,206)

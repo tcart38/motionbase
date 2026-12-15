@@ -26,7 +26,7 @@ router.get('/:id/items', (req, res) => {
   const state = req.query.state || ''
   const rows = getDb()
     .prepare(
-      `SELECT file_id,filename,owner,model,evidence,proposals,result,attempts,
+      `SELECT file_id,filename,owner,model,evidence,ai_description,proposals,result,attempts,
     CASE WHEN state='watching' AND expires<=? THEN 'pending' ELSE state END AS status
     FROM catalog_items WHERE run_id=? AND (?='' OR status=?) AND file_id>? ORDER BY file_id LIMIT 51`,
     )
@@ -44,7 +44,16 @@ router.post('/policy/:id', (req, res) => {
   res.json({ policy })
 })
 router.post('/:id/review/:file', (req, res) =>
-  res.json(resolveReview(getDb(), req.params.id, req.params.file, req.body.approve === true, actorFromReq(req))),
+  res.json(
+    resolveReview(
+      getDb(),
+      req.params.id,
+      req.params.file,
+      req.body.approve === true,
+      actorFromReq(req),
+      req.body.choices,
+    ),
+  ),
 )
 router.post('/:id/:action', (req, res) => {
   if (req.params.action === 'undo' && req.body.confirm !== true) throw new HttpError(400, 'Confirm undo')
@@ -63,7 +72,9 @@ agentCatalog.get('/', (req, res) => {
   )
 })
 agentCatalog.post('/next', (req, res) =>
-  res.json(claim(getDb(), req.body.run_id, req.agent, req.body.owner, publicBaseWithHint(req))),
+  res.json(
+    claim(getDb(), req.body.run_id, req.agent, req.body.owner, publicBaseWithHint(req), req.body.recover === true),
+  ),
 )
 agentCatalog.post('/submit', (req, res) => res.json(submit(getDb(), req.body, req.agent)))
 agentCatalog.post('/renew', (req, res) => {

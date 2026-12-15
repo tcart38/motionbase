@@ -10,7 +10,13 @@ import { catalog } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 
 const select = 'min-w-0 max-w-full rounded-md border bg-background px-2 h-8 text-xs'
-const labels = { pending: 'Queued', watching: 'In progress', done: 'Cataloged', review: 'Needs review', failed: 'Failed' }
+const labels = {
+  pending: 'Queued',
+  watching: 'In progress',
+  done: 'Cataloged',
+  review: 'Needs review',
+  failed: 'Failed',
+}
 
 function NewRun({ folders, send, busy, close }) {
   const [scope, setScope] = useState('all')
@@ -25,6 +31,10 @@ function NewRun({ folders, send, busy, close }) {
           scope,
           folder: Number(data.get('folder')),
           limit: Number(data.get('limit')) || null,
+          min_confidence: Number(data.get('confidence')) / 100,
+          failure_limit: Number(data.get('failures')),
+          tag_limit: Number(data.get('tags')),
+          unit_cost: data.get('cost') ? Number(data.get('cost')) : null,
         })
       }}
     >
@@ -59,6 +69,30 @@ function NewRun({ folders, send, busy, close }) {
           </select>
         )}
       </div>
+      <fieldset className="border-t pt-3">
+        <legend className="pr-2 font-medium">Review and checkpoints</legend>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <label className="grid gap-1">
+            Min. confidence (%)
+            <Input name="confidence" type="number" required min="0" max="100" defaultValue="80" />
+          </label>
+          <label className="grid gap-1">
+            Consecutive failures
+            <Input name="failures" type="number" required min="1" max="10000" defaultValue="3" />
+          </label>
+          <label className="grid gap-1">
+            New tags per pause
+            <Input name="tags" type="number" required min="1" max="10000" defaultValue="20" />
+          </label>
+          <label className="grid gap-1">
+            USD per video
+            <Input name="cost" type="number" min="0" step="any" placeholder="Optional" />
+          </label>
+        </div>
+        <p className="mt-2 text-muted-foreground">
+          Lower scores go to review. Either limit pauses the run. Resuming resets both counters.
+        </p>
+      </fieldset>
       <p className="text-muted-foreground">
         Leave the limit blank for every matching video. Creating a run queues videos for an MCP agent. It won’t start a
         model or send files.
@@ -72,6 +106,64 @@ function NewRun({ folders, send, busy, close }) {
         </Button>
       </div>
     </form>
+  )
+}
+
+function ReviewOptions({ suggestions, review, busy }) {
+  const [actions, setActions] = useState({})
+  return (
+    <>
+      {suggestions.map((tag, i) => (
+        <div key={i} className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {tag.category} / {tag.name} · {tag.confidence == null ? 'Unscored' : Math.round(tag.confidence * 100) + '%'}
+          </span>
+          <select
+            aria-label={'Decision for ' + tag.name}
+            className={select}
+            value={actions[i] || 'skip'}
+            onChange={(e) => setActions({ ...actions, [i]: e.target.value })}
+          >
+            <option value="skip">Skip</option>
+            {tag.near && <option value="merge">Use {tag.near} and remember</option>}
+            <option value="accept">Apply {tag.name}</option>
+          </select>
+        </div>
+      ))}
+      <Button variant="outline" disabled={busy} onClick={() => review(suggestions.map((_, i) => actions[i] || 'skip'))}>
+        {suggestions.length ? 'Save decisions' : 'Mark checked'}
+      </Button>
+    </>
+  )
+}
+
+function Estimates({ run }) {
+  const e = run.estimate
+  if (run.state === 'undone') return <p>This run was undone. The video list shows its history.</p>
+  return (
+    <div className="space-y-1 text-muted-foreground">
+      {run.pause_reason && (
+        <p role="alert" className="mb-2 font-medium text-foreground">
+          Automatically paused · {run.pause_reason}. Check results before resuming.
+        </p>
+      )}
+      <p>
+        Review below {Math.round(run.min_confidence * 100)}% · Failures in a row {run.consecutive_failures}/
+        {run.failure_limit} · New tags {run.new_names}/{run.tag_limit}
+      </p>
+      {run.state !== 'finished' && (
+        <p>
+          Estimated remaining ·{' '}
+          {e.seconds == null
+            ? 'Waiting for first review'
+            : Math.ceil(e.seconds / 60) + ' min for one worker (' + e.samples + ' samples)'}
+          {e.tokens != null && ' · ' + e.tokens.toLocaleString() + ' tokens'}
+          {e.cost != null
+            ? ' · $' + e.cost.toFixed(2) + (e.basis === 'manual' ? ' at entered rate' : ' from reported costs')
+            : ' · Cost unavailable'}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -111,7 +203,7 @@ function Results({ run, send, busy }) {
         {data?.items.map((item) => {
           const suggestions = JSON.parse(item.proposals || '[]')
           const result = JSON.parse(item.result || '{}')
-          const review = (approve) => send('/' + run.id + '/review/' + item.file_id, { approve })
+          const review = (choices) => send('/' + run.id + '/review/' + item.file_id, { approve: true, choices })
           return (
             <li key={item.file_id} className="space-y-2 py-3 [overflow-wrap:anywhere]">
               <div className="flex items-center justify-between gap-4">
@@ -125,30 +217,30 @@ function Results({ run, send, busy }) {
                   {labels[item.status]}
                 </span>
               </div>
+              {item.ai_description && (
+                <p>
+                  <strong>AI description</strong> · {item.ai_description}
+                </p>
+              )}
+              {!!result.scores?.length && (
+                <p>
+                  {result.scores
+                    .map(
+                      (s) => s.label + ' ' + (s.confidence == null ? 'unscored' : Math.round(s.confidence * 100) + '%'),
+                    )
+                    .join(' · ')}
+                </p>
+              )}
               {item.evidence && (
                 <p className="break-words text-muted-foreground">
-                  {[item.owner, item.model, item.evidence].filter(Boolean).join(" · ")}
+                  {[item.owner, item.model, item.evidence].filter(Boolean).join(' · ')}
                 </p>
               )}
               {!!result.added?.length && <p>Added · {result.added.join(', ')}</p>}
               {!!result.accepted?.length && <p>Approved · {result.accepted.join(', ')}</p>}
               {!!result.conflicts?.length && <p>Kept existing selection instead of {result.conflicts.join(', ')}</p>}
               {item.status === 'review' && run.state !== 'undone' && (
-                <>
-                  {!!suggestions.length && (
-                    <p>Suggested · {suggestions.map((t) => t.category + ' / ' + t.name).join(', ')}</p>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    {!!suggestions.length && (
-                      <Button disabled={busy} onClick={() => review(true)}>
-                        Apply suggestions
-                      </Button>
-                    )}
-                    <Button variant="outline" disabled={busy} onClick={() => review(false)}>
-                      {suggestions.length ? 'Dismiss suggestions' : 'Mark checked'}
-                    </Button>
-                  </div>
-                </>
+                <ReviewOptions suggestions={suggestions} review={review} busy={busy} />
               )}
             </li>
           )
@@ -287,6 +379,7 @@ export default function Catalog() {
               </div>
             ))}
           </dl>
+          <Estimates run={run} />
           {run.state === 'active' && (
             <p className="leading-relaxed text-muted-foreground">
               Connect Codex with a catalog-only token from Settings → Agent API. Ask it to use the MotionBase catalog

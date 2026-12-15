@@ -47,7 +47,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   tool('motionbase_catalog_runs', 'List video catalog runs and progress. Choose the user-requested run, then read motionbase_taxonomy for category policies and style guide.', {},
     async () => text(await call('GET','/catalog')))
   tool('motionbase_catalog_next', 'Claim one original video. Download the URL in a single GET to a temporary file and use video understanding across its entire duration, including audio. Never substitute stills. If unavailable submit failed. Waiting means another lease is active.',
-    {run_id:z.number().int().positive(), owner:z.string().optional()},
+    {run_id:z.number().int().positive(), owner:z.string().optional(),recover:z.boolean().optional().describe("Reclaim only a stopped worker’s unfinished video with the same unique owner")},
     async a => {
       const item = await call('POST','/catalog/next',{body:a})
       const result = text(item)
@@ -64,7 +64,11 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     })
   tool('motionbase_catalog_submit','Preview with dry_run:true then repeat with false. Only attest watched_full_video after reviewing the entire video with a video tool. Give time-specific observations. Use review for uncertainty, failed without tags for inaccessible or incomplete video.',
     {lease:z.string(),model:z.string(),evidence:z.string().min(1).max(2000),outcome:z.enum(['done','review','failed']),
-      watched_full_video:z.boolean(),dry_run:z.boolean(),tags:z.array(z.object({category_id:z.number().int(),name:z.string()})).max(60).optional()},
+      watched_full_video:z.boolean(),dry_run:z.boolean(),
+      ai_description:z.string().max(2000).optional().describe('Searchable description of visible events and movement, separate from the source caption'),
+      tokens:z.number().int().nonnegative().optional().describe('Measured token usage only'),
+      cost_usd:z.number().nonnegative().optional().describe('Reported cost only, omit when unknown'),
+      tags:z.array(z.object({category_id:z.number().int(),name:z.string(),confidence:z.number().min(0).max(1)})).max(60).optional()},
     async a => text(await call('POST','/catalog/submit',{body:a})))
 
   tool('motionbase_status',
@@ -87,7 +91,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
       source_post_id: z.string().optional(),
       duration_min: z.number().min(0).optional().describe('Seconds'),
       duration_max: z.number().min(0).optional().describe('Seconds'),
-      fields: z.string().optional().describe('Comma-separated fields to return (id is always included), e.g. "id,filename,duration,uploader,source_url". Also the columns for compact and export. Available: id, filename, path, file_type, duration, width, height, fps, aspect_ratio, file_size, date_added, is_missing, is_favorite, notes, description, uploader, uploader_account, upload_source, source_url, source_post_id, flag, group_id, group_title, group_position, group_size, folder_id, folder_path, tags, tags_by_category, review, review_status, lease, urls'),
+      fields: z.string().optional().describe('Comma-separated fields to return (id is always included), e.g. "id,filename,duration,uploader,source_url". Also the columns for compact and export. Available: id, filename, path, file_type, duration, width, height, fps, aspect_ratio, file_size, date_added, is_missing, is_favorite, notes, description, ai_description, uploader, uploader_account, upload_source, source_url, source_post_id, flag, group_id, group_title, group_position, group_size, folder_id, folder_path, tags, tags_by_category, review, review_status, lease, urls'),
       compact: z.boolean().optional().describe('Return {columns, lines[]}: one "a | b | c" line per video instead of full objects'),
       export: z.enum(['csv']).optional().describe('Return the page as CSV text (default page_size 1000)'),
       page_size: z.number().int().min(1).max(1000).optional().describe('Default 50'),

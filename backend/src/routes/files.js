@@ -1,3 +1,4 @@
+import { similar } from '../services/visualSimilarity.js'
 import { Router } from 'express'
 import { createReadStream, statSync, renameSync, existsSync, rmSync } from 'fs'
 import path from 'path'
@@ -215,6 +216,11 @@ router.get('/:id/history', (req, res) => {
   const h = getHistory(getDb(), Number(req.params.id), { limit: req.query.limit })
   if (!h) return res.status(404).json({ error: 'Not found' })
   res.json(h)
+})
+
+router.post('/:id/similar', async (req,res,next) => {
+  try { res.json(await similar(getDb(), Number(req.params.id), req.body.mode)) }
+  catch (error) { next(error) }
 })
 
 router.get('/:id', (req, res) => {

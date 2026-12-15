@@ -169,3 +169,4 @@ export async function importMetadata(text, { dryRun, overwriteNotes }) {
 }
 
 export const catalog = (path = '', body) => request('/catalog' + path, body ? { method: 'POST', body } : {})
+export const similarVideos = (id, mode) => request(`/files/${id}/similar`, { method: 'POST', body: { mode } })

@@ -1,3 +1,4 @@
+import VideoInsights from '@/components/VideoInsights.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -476,7 +477,7 @@ export default function Player() {
       )}
       <TabsContent value="notes" className="min-h-0 flex-1 p-3"><NotesEditor file={file} onSaved={applyUpdate} /></TabsContent>
       <TabsContent value="info" className="min-h-0 flex-1">
-        <ScrollArea className="h-full"><div className="p-3"><InfoList file={file} folderLabel={folderLabel} onMove={() => setMoving(true)}
+        <ScrollArea className="h-full"><div className="p-3">{file.file_type === "video" && <VideoInsights key={file.id} file={file} />}<InfoList file={file} folderLabel={folderLabel} onMove={() => setMoving(true)}
           groupSection={file.group_id != null ? <GroupInfo file={file} group={group} onRename={groupActions.rename} onRemove={groupActions.remove} onUngroup={groupActions.ungroup} /> : null} /></div></ScrollArea>
       </TabsContent>
       <TabsContent value="history" className="min-h-0 flex-1">

@@ -108,14 +108,17 @@ function serializeFiles(db, rows) {
   const pathMap = getPathMap(db)
   const ids = rows.map((r) => r.id)
   const tagRows = db.prepare(`
-    SELECT ft.file_id, ft.source, t.id, t.name, c.id AS category_id, c.name AS category
+    SELECT ft.file_id, ft.source, ft.confidence, t.id, t.name, c.id AS category_id, c.name AS category
     FROM file_tags ft JOIN tags t ON t.id = ft.tag_id JOIN tag_categories c ON c.id = t.category_id
     WHERE ft.file_id IN (${ids.map(() => '?').join(',')}) ORDER BY c.name, t.name
   `).all(...ids)
+  const descriptions = new Map(db.prepare(`SELECT d.file_id,d.ai_description FROM current_descriptions d
+    JOIN files f ON f.id=d.file_id AND f.media_rev=d.revision
+    WHERE d.file_id IN (${ids.map(() => '?').join(',')}) ORDER BY d.run_id`).all(...ids).map(row=>[row.file_id,row.ai_description]))
   const byFile = {}
   for (const t of tagRows) {
     ;(byFile[t.file_id] = byFile[t.file_id] || []).push(
-      { id: t.id, name: t.name, category_id: t.category_id, category: t.category, source: t.source }
+      { id: t.id, name: t.name, category_id: t.category_id, category: t.category, source: t.source, confidence:t.confidence }
     )
   }
   const uploaders = uploadersFor(db, rows)
@@ -134,7 +137,7 @@ function serializeFiles(db, rows) {
       is_missing: !!f.is_missing,
       is_favorite: !!f.is_favorite,
       notes: f.notes,
-      description: f.description ?? null,
+      description: f.description ?? null, ai_description: descriptions.get(f.id) ?? null,
       // the original author when one was set (e.g. the LinkedIn poster), otherwise the account that added the file
       uploader: f.uploader_name ?? (f.uploaded_by ? uploaders.get(f.uploaded_by)?.display_name ?? null : null),
       uploader_account: f.uploaded_by ? uploaders.get(f.uploaded_by)?.display_name ?? null : null,
@@ -202,6 +205,7 @@ export function buildTaxonomy(db) {
   return {
     categories: cats.map((c) => ({
       id: c.id, name: c.name, description: c.description, selection: c.selection,
+      aliases: db.prepare('SELECT a.alias,t.name FROM catalog_aliases a JOIN tags t ON a.tag_id=t.id AND t.category_id=a.category_id WHERE a.category_id=?').all(c.id),
       catalog_policy: c.catalog_policy, is_system: !!c.is_system, // system categories are read-only for agents
       tags: tags.filter((t) => t.category_id === c.id).map(({ category_id, ...t }) => t),
     })),
@@ -230,7 +234,7 @@ function resolveFolderParam(db, folder) {
 
 export const FILE_FIELDS = [
   'id', 'filename', 'path', 'file_type', 'duration', 'width', 'height', 'fps', 'aspect_ratio', 'file_size', 'date_added',
-  'is_missing', 'is_favorite', 'notes', 'description', 'uploader', 'uploader_account', 'upload_source', 'source_url',
+  'is_missing', 'is_favorite', 'notes', 'description', 'ai_description', 'uploader', 'uploader_account', 'upload_source', 'source_url',
   'source_post_id', 'flag', 'group_id', 'group_title', 'group_position', 'group_size', 'folder_id', 'folder_path',
   'tags', 'tags_by_category', 'review', 'lease', 'urls',
 ]

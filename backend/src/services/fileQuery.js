@@ -85,9 +85,10 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
   if (search.trim()) {
     const like = `%${search.trim()}%`
     const momentsOn = db.prepare("SELECT value FROM settings WHERE key = 'moments_enabled'").get()?.value === 'true'
-    searchSql = `(f.filename LIKE ? OR f.notes LIKE ? OR f.description LIKE ? OR f.uploader_name LIKE ?${momentsOn
+    searchSql = `(f.filename LIKE ? OR f.notes LIKE ? OR f.description LIKE ? OR f.uploader_name LIKE ? OR
+      (SELECT ai_description FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev ORDER BY run_id DESC LIMIT 1) LIKE ?${momentsOn
       ? " OR EXISTS (SELECT 1 FROM moments m WHERE m.file_id = f.id AND m.deleted_at IS NULL AND m.review_state = 'accepted' AND (m.title LIKE ? OR m.description LIKE ? OR m.sound_cue LIKE ?))" : ''})`
-    preParams.push(like, like, like, like, ...(momentsOn ? [like, like, like] : []))
+    preParams.push(like, like, like, like, like, ...(momentsOn ? [like, like, like] : []))
   }
 
   // folder=none -> unfiled; folder=<id> -> that folder (plus descendants with subfolders=1)
@@ -180,7 +181,7 @@ export function attachTags(db, rows) {
   const tagsByFile = {}
   if (fileIds.length > 0) {
     const tagData = db.prepare(`
-      SELECT ft.file_id, ft.source, t.id, t.name, t.category_id, c.name AS category_name
+      SELECT ft.file_id, ft.source, ft.confidence, t.id, t.name, t.category_id, c.name AS category_name
       FROM file_tags ft
       JOIN tags t ON t.id = ft.tag_id
       JOIN tag_categories c ON c.id = t.category_id
@@ -190,7 +191,7 @@ export function attachTags(db, rows) {
 
     for (const t of tagData) {
       ;(tagsByFile[t.file_id] = tagsByFile[t.file_id] || []).push({
-        id: t.id, name: t.name, category_id: t.category_id, category_name: t.category_name, source: t.source,
+        id: t.id, name: t.name, category_id: t.category_id, category_name: t.category_name, source: t.source, confidence:t.confidence,
       })
     }
   }
@@ -207,6 +208,7 @@ export function attachTags(db, rows) {
 export function getFileWithTags(db, id) {
   const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id)
   if (!file) return null
+  file.ai_description=db.prepare('SELECT ai_description FROM current_descriptions WHERE file_id=? AND revision=? ORDER BY run_id DESC LIMIT 1').get(file.id,file.media_rev)?.ai_description ?? null
   return attachTags(db, [file])[0]
 }
 

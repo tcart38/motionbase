@@ -272,9 +272,9 @@ Use the [full-video workflow](MCP.md#full-video-cataloging) for library sweeps. 
 | Method and path | Request |
 |---|---|
 | GET /catalog | List run IDs and progress |
-| POST /catalog/next | `run_id`, optional `owner`. A waiting response indicates open leases |
+| POST /catalog/next | `run_id`, optional `owner` and `recover` (reclaim that stopped worker’s open lease with the same token). A waiting response indicates open leases |
 | POST /catalog/renew | `lease` |
 | POST /catalog/sequence | `lease`, `start` and `end` in seconds, optional `count` |
-| POST /catalog/submit | `lease`, `model`, `evidence`, `outcome` (done, review, failed), `watched_full_video`, `dry_run`, optional `tags` array of {category_id, name} |
+| POST /catalog/submit | `lease`, `model`, `evidence`, `outcome` (done, review, failed), `watched_full_video`, `dry_run`, optional `ai_description`, `tokens`, `cost_usd`, and `tags` array of {category_id, name, confidence} with scores from 0 to 1 |
 
 Preview with `dry_run: true` before submitting. Successful submission consumes the lease. Check progress after any ambiguous network failure. Expired leases return to the queue. Legacy queue claims skip flagged clips and still images. Use the next-batch queue counts to distinguish remaining work from active leases.
