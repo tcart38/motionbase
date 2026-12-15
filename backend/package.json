@@ -1,6 +1,6 @@
 {
   "name": "motionbase-backend",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/index.js",

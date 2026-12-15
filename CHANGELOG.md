@@ -4,19 +4,25 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.12.0]
+
 ### Added
+- AI Catalog tracks full-video review across resumable MCP runs. It supports catalog-only tokens, per-tag confidence, category rules, human review, automatic checkpoints, usage estimates and selective undo. Database migrations 16 and 17 run on startup.
+- Searchable AI descriptions stay separate from source captions. The player's Info tab compares videos by color, composition and motion.
+- An optional Codex supervisor retries interrupted sessions. See [the catalog workflow](docs/MCP.md#full-video-cataloging) before starting a pilot.
 - **Moments: AI proposals and Inbox review.** `POST /api/agent/v1/files/{id}/analysis-proposals` (MCP `motionbase_propose_moments`, `motionbase_get_proposals`): agents propose moments, tags, a description and measurements as drafts (idempotent, `dry_run`, bounded batches). Drafts are invisible until a person accepts them in the Inbox or player (audition, edit bounds, pick tags, accept, reject, reopen), accepting never marks a clip reviewed, and rejected suggestions are not re-proposed. No migration.
 - **Moments in the Library, frames and export.** Files / Moments switch in the Library (words and tags on the same moment, why it matched, opens the player at the range), a representative frame per moment, and moments in `metadata.json` (`format_version` 3) with restore that adds what fits and reports the rest.
 - **Moments search and agent tools.** `GET /api/moments/search` (and the agent API `GET /moments/search`, `GET /files/{id}/moments`, MCP `motionbase_search_moments` / `motionbase_get_moments`): words and tags must all match the same moment; file filters only narrow which files are searched. File search now also matches description and original uploader, and (Moments on) accepted moment titles.
 - **Moments (preview, off by default): data model and API.** Named, taggable time ranges inside a clip, with revision-checked edits, soft delete and restore, file history, undo, and tag merges/deletions that carry moment tags along. Enable under Settings, General (`moments_enabled`); see `docs/MOMENTS.md`. Migration 15 (additive) adds `moments`, `moment_tags`, `media_analysis_runs` and `analysis_proposals`. Player controls (I / O / P, Save moment), a Moments tab and deep links (`?start_ms=&end_ms=`) are in; search and agent tools are not yet.
-
-### Added
 - Browser tests (Playwright; `cd frontend && npm run build && npx playwright install chromium && npm run test:e2e`) covering the System theme default, the filter dropdown layout, notes drafts and code splitting. They start the API on :3001 with a throwaway data dir and need `ffmpeg`.
 
 ### Fixed
+- Frame stepping works after scrubbing and avoids rounding drift. Left and right arrows step while paused, and the controls show the current frame.
+- Agent batch undo preserves later edits. Thumbnail batches cover every claimed clip, and transcription checks for the local model file.
 - Filter dropdowns: long tag and uploader names now truncate with an ellipsis. The list's grid track was sizing to the longest name, so the label ran under the scrollbar and hid the file count (the earlier overflow fix did not cover this).
 
 ### Changed
+- The player shows applied tags by category. Search for other tags or create and apply one from the picker.
 - **Video length is a duration range, not a tag.** The Library filter bar has a Duration slider (min/max) over the stored duration; `GET /api/files` and `/api/files/:id/next` accept `duration_min` / `duration_max` (seconds), and `GET /api/files/duration-range` gives the slider bounds. The agent API and MCP search already took the same two parameters. Migration 14 removes a user-made "Length" (or "Video Length" / "Duration") tag category when all its tags are duration buckets like "1-2 min"; one holding anything else is kept.
 - **Library and Inbox page with a cursor instead of offsets.** `GET /api/files?keyset=1` returns `next_cursor` (and `total` on the first page); pass it back as `cursor`. Files that arrive, change or leave between requests can no longer cause skips or repeats. `page`/offset still works.
 - **Every list order now ends in the file id**, so equal dates, names and durations (and the file list without `collapse`) have one fixed order.
