@@ -218,3 +218,29 @@ test.describe('moments', () => {
     expect(after.reviewed_at ?? null).toBe(reviewedBefore)
   })
 })
+
+test('single-frame shortcuts round-trip after the seek slider takes focus', async ({ page }) => {
+  const { files } = await (await fetch(`${API_URL}/api/files?search=alpha&limit=5`)).json()
+  await page.goto(`/player/${files[0].id}`)
+  const video = page.locator('video')
+  await expect.poll(() => video.evaluate(v => v.readyState)).toBeGreaterThan(1)
+  await video.evaluate(v => v.pause())
+  await page.locator('[data-slot="slider-track"]').first().click()
+  await video.evaluate(v => { v.currentTime = 0.41 }) // 10 fps fixture, zero-based index 4
+  const position = page.getByLabel('Playback position')
+  const checkFrame = async (index) => {
+    await expect.poll(() => video.evaluate(v => v.paused && !v.seeking && Math.floor(v.currentTime * 10))).toBe(index)
+    await expect(position).toContainText('Frame ' + (index + 1))
+  }
+  await checkFrame(4)
+  for (const [forward, back] of [['.', ','], ['PageDown', 'PageUp'], ['ArrowRight', 'ArrowLeft']]) {
+    await page.keyboard.press(forward)
+    await checkFrame(5)
+    await page.keyboard.press(back)
+    await checkFrame(4)
+  }
+  for (let i = 0; i < 6; i++) await page.keyboard.press(',')
+  await checkFrame(0)
+  for (let i = 0; i < 12; i++) await page.keyboard.press('.')
+  await checkFrame(9)
+})

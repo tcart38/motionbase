@@ -46,8 +46,8 @@ export const SHORTCUT_SECTIONS = [
     title: 'Player',
     items: [
       { keys: ['space'], label: 'Play or pause (also k)' },
-      { keys: ['left'], label: 'Back 5 seconds (Shift: 1 second)' },
-      { keys: ['right'], label: 'Forward 5 seconds (Shift: 1 second)' },
+      { keys: ['left'], label: 'Back a frame when paused, 5s playing (Shift: 1s)' },
+      { keys: ['right'], label: 'Forward a frame when paused, 5s playing (Shift: 1s)' },
       { keys: ['PgUp', ','], label: 'Previous frame' },
       { keys: ['PgDn', '.'], label: 'Next frame' },
       { keys: ['['], label: 'Slower' },

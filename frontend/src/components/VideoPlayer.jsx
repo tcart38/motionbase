@@ -17,6 +17,13 @@ import { streamUrl } from '@/api/client.js'
 import { clampRange, formatMs } from '@/lib/moments.js'
 
 export const RATES = [0.25, 0.5, 1, 1.5, 2]
+const frameKeys = { ',': -1, '<': -1, PageUp: -1, '.': 1, '>': 1, PageDown: 1 }
+
+function frameAt(time, duration, fps) {
+  const last = Math.max(0, Math.ceil(duration * fps - 0.0001) - 1)
+  return Math.min(last, Math.floor(time * fps + 0.0001))
+}
+
 const VOLUME_KEY = 'player:volume'
 const MUTED_KEY = 'player:muted'
 
@@ -44,7 +51,7 @@ function Tip({ label, keys, children }) {
 /**
  * Video player. Fills its parent (give the parent a height) and letterboxes the clip.
  * Shortcuts (when no text field or menu has focus):
- *   Space / K play-pause · M mute · F fullscreen · , and . or PgUp/PgDn step a frame · ← → seek 5 s
+ *   Space / K play-pause · M mute · F fullscreen · , and . or PgUp/PgDn step a frame · ← → step when paused, seek 5 s during playback
  *   [ and ] slower / faster · L loop
  * `reservedKeys` (lowercase) lists keys the host page binds itself, which the player then ignores.
  *
@@ -77,7 +84,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
   const loopSelRef = useRef(false)
   loopSelRef.current = loopSel
 
-  const fps = file?.fps || 30
+  const fps = file?.fps > 0 ? file.fps : 30
 
   // A new <video> source resets playback state and re-applies the saved volume.
   useEffect(() => {
@@ -106,10 +113,28 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
 
   const stepFrame = useCallback((dir) => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || !Number.isFinite(v.duration) || !v.duration) return
+    rangeRef.current = null
     v.pause()
-    seekBy(dir / fps)
-  }, [fps, seekBy])
+    const frame = frameAt(v.currentTime, v.duration, fps)
+    const next = Math.max(0, Math.min(frameAt(v.duration, v.duration, fps), frame + dir))
+    // A seek exactly on a frame boundary can round down to the previous frame.
+    const target = next === 0 ? 0 : (next + 0.1) / fps
+    v.currentTime = Math.min(target, v.duration)
+    setScrub(null)
+    setCurrentTime(v.currentTime)
+  }, [fps])
+
+  const navigateTime = useCallback((e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || reservedKeys?.includes(e.key.toLowerCase())) return false
+    const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+    if (Object.hasOwn(frameKeys, e.key)) stepFrame(frameKeys[e.key])
+    else if (dir && !e.shiftKey && videoRef.current?.paused) stepFrame(dir)
+    else if (dir) seekBy(dir * (e.shiftKey ? 1 : 5))
+    else return false
+    e.preventDefault()
+    return true
+  }, [reservedKeys, seekBy, stepFrame])
 
   const toggleMute = useCallback(() => {
     const v = videoRef.current
@@ -209,10 +234,9 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
         if (t.closest('input, textarea, select, [contenteditable=true], [role=menu], [role=listbox], [role=dialog]:not(:has(video))')) return
         if (t.closest('button, [role=slider]') && (e.key === ' ' || e.key === 'Enter')) return // let focused controls handle it
       }
+      if (navigateTime(e)) return
       const handlers = {
         ' ': togglePlay, k: togglePlay, m: toggleMute, f: toggleFullscreen, l: () => setLoop((v) => !v),
-        ',': () => stepFrame(-1), '.': () => stepFrame(1), PageUp: () => stepFrame(-1), PageDown: () => stepFrame(1),
-        ArrowLeft: () => seekBy(e.shiftKey ? -1 : -5), ArrowRight: () => seekBy(e.shiftKey ? 1 : 5),
         '[': () => stepRate(-1), ']': () => stepRate(1),
         ...(momentsRef.current ? { i: markIn, o: markOut, p: playSelection } : {}),
       }
@@ -223,7 +247,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [togglePlay, toggleMute, toggleFullscreen, stepFrame, seekBy, stepRate, reservedKeys, markIn, markOut, playSelection])
+  }, [togglePlay, toggleMute, toggleFullscreen, navigateTime, stepRate, reservedKeys, markIn, markOut, playSelection])
 
   if (!file || file.file_type !== 'video') return null
 
@@ -293,6 +317,10 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
           step={0.01}
           disabled={!duration}
           aria-label="Seek"
+          onKeyDownCapture={(e) => {
+            // The slider would otherwise turn Page Up/Down into large jumps.
+            if (navigateTime(e)) e.stopPropagation()
+          }}
           onValueChange={(v) => {
             const t = Array.isArray(v) ? v[0] : v
             setScrub(t)
@@ -304,7 +332,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
         </div>
 
         <div className="flex flex-wrap items-center gap-0.5 text-white">
-          <Tip label="Previous frame" keys="PgUp">
+          <Tip label="Previous frame" keys=", / PgUp">
             <Button variant="ghost" size="icon" className="text-white hover:bg-white/15 hover:text-white" onClick={() => stepFrame(-1)} aria-label="Previous frame"><RiSkipBackMiniFill /></Button>
           </Tip>
           <Tip label={playing ? 'Pause' : 'Play'} keys="Space">
@@ -312,11 +340,12 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
               {playing ? <RiPauseFill /> : <RiPlayFill />}
             </Button>
           </Tip>
-          <Tip label="Next frame" keys="PgDn">
+          <Tip label="Next frame" keys=". / PgDn">
             <Button variant="ghost" size="icon" className="text-white hover:bg-white/15 hover:text-white" onClick={() => stepFrame(1)} aria-label="Next frame"><RiSkipForwardMiniFill /></Button>
           </Tip>
           <span className="ml-1.5 font-mono text-xs tabular-nums text-white/70" aria-label="Playback position">
             {formatTime(shown)} / {formatTime(duration)}
+            {!playing && duration > 0 && <span className="ml-2">Frame {frameAt(shown, duration, fps) + 1}</span>}
           </span>
 
           {moments && (
