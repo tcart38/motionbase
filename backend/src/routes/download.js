@@ -16,9 +16,10 @@ router.get('/:id/:filename?', (req, res) => {
   if (state === 'expired') return res.status(410).json({ error: 'This download link has expired. Request a new one (motionbase_get_file_url).' })
   if (state !== 'ok') return res.status(403).json({ error: 'Invalid download link' })
 
-  const file = db.prepare('SELECT filepath, filename FROM files WHERE id = ? AND deleted_at IS NULL AND is_missing = 0').get(id)
+  const file = db.prepare('SELECT filepath, filename, file_size, file_mtime_ms FROM files WHERE id = ? AND deleted_at IS NULL AND is_missing = 0').get(id)
   if (!file) return res.status(404).json({ error: 'Not found' })
   const ok = sendFile(req, res, file.filepath, {
+    expected: file,
     contentType: mimeFor(file.filepath),
     headers: {
       'Cache-Control': 'private, no-store',

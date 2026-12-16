@@ -23,7 +23,8 @@ export default async function globalSetup() {
     const r = spawnSync('ffmpeg', ['-y', '-f', 'lavfi', '-i', `testsrc=size=160x90:rate=10:duration=1`, '-pix_fmt', 'yuv420p', out])
     if (r.status !== 0) throw new Error('ffmpeg is required for the e2e tests: ' + r.stderr)
   }
-  await api('POST', '/api/scan')
+  // The server's own startup scan may already be running (409); the wait below covers both.
+  await api('POST', '/api/scan').catch((e) => { if (!/-> 409/.test(e.message)) throw e })
   // The scan runs in the background; wait until both clips are indexed.
   for (let i = 0; i < 50; i++) {
     const { total } = await api('GET', '/api/files?view=inbox&limit=10')

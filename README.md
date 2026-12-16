@@ -71,7 +71,7 @@ The recommended way is to pull the prebuilt image from GHCR using Unraid's built
    - **Environment**: see variables below (all optional; the defaults match the container)
 2. Apply, then visit `http://<your-unraid-ip>:<host-port>`.
 
-On first launch MotionBase scans `/media`, then keeps rescanning on the interval configured in Settings (or `SCAN_INTERVAL`).
+On start MotionBase scans `/media` (unless auto-scan is `0`), then keeps rescanning on the interval configured in Settings (or `SCAN_INTERVAL`).
 
 ### Updating
 
@@ -86,7 +86,7 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `PORT`          | `3001`  | Port the server listens on.                                          |
 | `MEDIA_DIR`     | `/media`| Folder to scan for video/image files. Mount your inspo folder here.  |
 | `DATA_DIR`      | `/data` | Writable folder for the SQLite DB and generated thumbnails. Should be a persistent volume/appdata path. |
-| `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings). `0` disables auto-scan. |
+| `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings; seeds the setting on a fresh database). `0` disables auto-scan and the startup scan. |
 | `AGENT_API_TOKEN` | —     | Optional static bearer token for the [Agent API](docs/AGENT_API.md), in addition to tokens created in Settings. |
 | `IMPORT_DIR`    | `/import` | Folder the Agent API / MCP may import from (mount your videos here). Extra allowed folders: `IMPORT_ALLOWED_DIRS` (comma-separated). |
 | `TRUST_PROXY`   | `0`     | Number of trusted reverse proxies between every client and MotionBase. Set `1` for one proxy (`true` also means one), `2` for two. Block direct access when enabled. See [proxy setup](docs/ACCOUNTS.md#security-notes). |

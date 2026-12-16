@@ -1,3 +1,5 @@
+import { config } from '../config.js'
+
 // Schema version 0: the original MotionBase schema. Idempotent (IF NOT EXISTS /
 // ignored ALTERs) so databases created before the migration runner existed
 // (PRAGMA user_version = 0) upgrade cleanly. All later changes live in
@@ -79,5 +81,5 @@ export function seed(db) {
     }
   }
 
-  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('scan_interval', '30')").run()
+  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('scan_interval', ?)").run(String(config.scanInterval))
 }

@@ -7,6 +7,8 @@ import { orderBy, sortKeys, keySelect, afterKeys, encodeCursor, decodeCursor, bu
 import { config } from '../config.js'
 import { HttpError } from '../services/errors.js'
 import { applyFileUpdate, renameTarget, validateChanges } from '../services/fileMutations.js'
+import { Journal } from '../services/journal.js'
+import { logActivity } from '../services/activity.js'
 import { requireAdmin } from '../middleware/session.js'
 import { actorFromReq, recordEvent, getHistory } from '../services/history.js'
 import { audit, userActor } from '../services/auth.js'
@@ -49,7 +51,7 @@ router.get('/', (req, res) => {
   // A group's members list in their group order
   const sortName = group !== '' && !collapsed ? 'group' : sort
   const ord = orderBy(sortName, order)
-  const c = collapsed ? collapsedSource(where) : null
+  const c = collapsed ? collapsedSource(db, where) : null
   const from = c ? c.from : `files f WHERE ${where}`
   const withSql = c ? `${c.with} ` : ''
 
@@ -80,7 +82,6 @@ router.get('/', (req, res) => {
     total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...allParams).total
     rows = db.prepare(`${withSql}SELECT f.* FROM ${from} ORDER BY ${ord} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
   }
-  for (const r of rows) delete r.rn
 
   const files = attachTags(db, rows)
 
@@ -198,17 +199,23 @@ router.post('/bulk', (req, res) => {
   validateChanges(db, changes)
 
   const by = actorFromReq(req)
-  const updated = db.transaction(() => {
-    let n = 0
+  const reviewed = []
+  const journal = new Journal(db)
+  const activity_id = db.transaction(() => {
     for (const id of ids) {
       const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id)
       if (!file) throw new HttpError(404, `File ${id} not found`)
-      applyFileUpdate(db, file, changes, { by })
-      n++
+      if (mark_reviewed && file.reviewed_at == null) {
+        journal.set('files', id, ['needs_tagging', 'reviewed_at', 'reviewed_by', 'agent_reviewed_at', 'flagged_at', 'flag_reason', 'flag_confidence'])
+        reviewed.push(id)
+      }
+      applyFileUpdate(db, file, file.reviewed_at == null ? changes : { ...changes, mark_reviewed: false }, { by })
     }
-    return n
+    if (reviewed.length) return logActivity(db, {
+      agent: { name: by.label }, action: 'files.review', fileIds: reviewed, undo: journal, detail: { user_id: by.user_id },
+    })
   })()
-  res.json({ updated, file_ids: ids })
+  res.json({ updated: ids.length, file_ids: ids, activity_id })
 })
 
 // GET /api/files/:id/history -> { events: [{id, action, actor:{user_id,label}, detail, created_at}], uploaded:{at, by, source} }
@@ -237,7 +244,7 @@ router.get('/:id/next', (req, res) => {
 
   const { where, params } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, durationMin, durationMax })
   const collapsed = truthy(collapse)
-  const c = collapsed ? collapsedSource(where) : null
+  const c = collapsed ? collapsedSource(db, where) : null
   const withSql = c ? `${c.with} ` : ''
   const from = c ? c.from : `files f WHERE ${where}`
 

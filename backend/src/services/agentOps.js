@@ -163,7 +163,7 @@ function tag(db, c, ref) {
   if (!t) throw new HttpError(404, `Tag "${ref}" not found in category "${c.name}"`)
   return t
 }
-const tagFiles = (db, tagId) => db.prepare('SELECT file_id, source FROM file_tags WHERE tag_id = ?').all(tagId)
+const tagFiles = (db, tagId) => db.prepare('SELECT file_id, tag_id, source, confidence, catalog_run FROM file_tags WHERE tag_id = ?').all(tagId)
 
 // Files that would hold more than one tag of a single-select category after tags `ids` are all in it.
 function singleConflicts(db, categoryId, incomingTagIds) {
@@ -176,14 +176,15 @@ function singleConflicts(db, categoryId, incomingTagIds) {
 
 function mergeTagInto(db, journal, src, dst) {
   let moved = 0
-  for (const { file_id, source } of tagFiles(db, src.id)) {
+  for (const link of tagFiles(db, src.id)) {
+    const { file_id, source } = link
     if (!db.prepare('SELECT 1 FROM file_tags WHERE file_id = ? AND tag_id = ?').get(file_id, dst.id)) {
       db.prepare('INSERT INTO file_tags (file_id, tag_id, source) VALUES (?, ?, ?)').run(file_id, dst.id, source)
       journal.fileTagAdded(file_id, dst.id)
       moved++
     }
     db.prepare('DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?').run(file_id, src.id)
-    journal.fileTagRemoved(file_id, src.id, source)
+    journal.fileTagRemoved(link)
   }
   mergeMomentTags(db, journal, src.id, dst.id)
   journal.removed('tags', src.id)
@@ -193,7 +194,8 @@ function mergeTagInto(db, journal, src, dst) {
 
 function deleteTagRow(db, journal, t) {
   const files = tagFiles(db, t.id)
-  for (const { file_id, source } of files) { db.prepare('DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?').run(file_id, t.id); journal.fileTagRemoved(file_id, t.id, source) }
+  for (const link of files) journal.fileTagRemoved(link)
+  db.prepare('DELETE FROM file_tags WHERE tag_id = ?').run(t.id)
   removeMomentTags(db, journal, t.id)
   journal.removed('tags', t.id)
   db.prepare('DELETE FROM tags WHERE id = ?').run(t.id)

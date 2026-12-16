@@ -252,7 +252,7 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
 
 ## Download link for the original file
 
-`POST /files/{id}/download-url` with optional `{ttl_seconds}` (60 to 604800, default 3600) returns `{url, expires_at, size_bytes, mime_type, ...}`. `GET` the URL (no auth header, `Range` supported) to download the whole file. Expired links answer `410`. Set `PUBLIC_URL` so the URL is reachable from the caller.
+`POST /files/{id}/download-url` with optional `{ttl_seconds}` (60 to 604800, default 3600) returns `{url, expires_at, size_bytes, mime_type, ...}`. `GET` the URL (no auth header, `Range` supported) to download the whole file. Expired links answer `410`. Links stop working once the media is replaced, and a request for a link answers `409` if the file changed on disk since the last scan. Set `PUBLIC_URL` so the URL is reachable from the caller.
 
 ## Moments (preview)
 

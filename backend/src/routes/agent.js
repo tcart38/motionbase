@@ -256,7 +256,7 @@ function filterFromParams(db, p) {
   if (!STATUSES.includes(status)) throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}`)
   return buildFileFilter(db, {
     status: status === 'all' ? '' : status,
-    folder: resolveFolderParam(db, folder === undefined ? undefined : String(folder)), subfolders: String(subfolders), tags: String(tags), search: String(search),
+    folder: resolveFolderParam(db, folder === undefined ? undefined : String(folder)), subfolders: String(subfolders), tags, search: String(search),
     favorites: String(favorites), uploader: String(uploader),
     hasSource: p.has_source ?? '', sourcePostId: p.source_post_id ?? '',
     durationMin: num('duration_min', p.duration_min), durationMax: num('duration_max', p.duration_max),
@@ -399,14 +399,22 @@ router.post('/files/review', (req, res) => {
 router.post('/files/:id/download-url', (req, res) => {
   const db = getDb()
   const id = parseId(req.params.id)
-  const file = db.prepare('SELECT id, filename, filepath, is_missing FROM files WHERE id = ? AND deleted_at IS NULL').get(id)
+  const file = db.prepare('SELECT id, filename, filepath, is_missing, file_size, file_mtime_ms FROM files WHERE id = ? AND deleted_at IS NULL').get(id)
   if (!file) throw new HttpError(404, 'File not found')
   if (file.is_missing) throw new HttpError(404, 'File is flagged as missing from disk')
-  let size
-  try { size = statSync(file.filepath).size } catch { throw new HttpError(404, 'File is missing on disk') }
+  let stat
+  try { stat = statSync(file.filepath) } catch { throw new HttpError(404, 'File is missing on disk') }
   const ttl = req.body?.ttl_seconds
   if (ttl !== undefined && (!Number.isInteger(ttl) || ttl < MIN_TTL || ttl > MAX_TTL)) {
     throw new HttpError(400, `ttl_seconds must be an integer between ${MIN_TTL} and ${MAX_TTL}`)
+  }
+  const { size } = stat
+  const mtime = Math.floor(stat.mtimeMs)
+  if ((file.file_size != null && file.file_size !== size) || (file.file_mtime_ms != null && file.file_mtime_ms !== mtime)) {
+    throw new HttpError(409, 'Media changed on disk. Rescan before requesting a download link.')
+  }
+  if (file.file_size == null || file.file_mtime_ms == null) {
+    db.prepare('UPDATE files SET file_size = ?, file_mtime_ms = ? WHERE id = ?').run(size, mtime, id)
   }
   const { exp, sig, expires_at } = signDownload(db, id, ttl ?? DEFAULT_TTL)
   const base = publicBaseWithHint(req)
@@ -716,6 +724,7 @@ router.post('/files/bulk-update', (req, res) => {
   const db = getDb()
   const { filter, changes, create_missing = false, dry_run = false, confirm = false } = req.body || {}
   if (!filter || typeof filter !== 'object' || Array.isArray(filter)) throw new HttpError(400, `filter must be an object with at least one of: ${FILTER_KEYS.join(', ')}`)
+  if (filter.tags === '') throw new HttpError(400, 'Empty tag filter')
   const badF = Object.keys(filter).filter((k) => !FILTER_KEYS.includes(k))
   if (badF.length || !Object.keys(filter).length) throw new HttpError(400, `Unknown or missing filter field(s) ${badF.join(', ')}. Available: ${FILTER_KEYS.join(', ')}`)
   if (!changes || typeof changes !== 'object' || Array.isArray(changes) || !Object.keys(changes).length) throw new HttpError(400, 'changes must be a non-empty object')

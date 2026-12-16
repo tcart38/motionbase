@@ -72,19 +72,17 @@ export async function ensureFingerprints(db, rows, { budget = 50, concurrency = 
   const todo = rows.filter((r) => !r.fingerprint)
   const batch = todo.slice(0, budget)
   let done = 0, failed = 0
-  const upd = db.prepare('UPDATE files SET fingerprint = ? WHERE id = ?')
+  // Only write if the media was not replaced while the fingerprint was being computed.
+  const upd = db.prepare('UPDATE files SET fingerprint = ? WHERE id = ? AND media_rev = ?')
   for (let i = 0; i < batch.length; i += concurrency) {
     await Promise.all(batch.slice(i, i + concurrency).map(async (r) => {
       try {
         const fp = await fingerprintFile(r.filepath, { duration: r.duration, fileType: r.file_type })
-        upd.run(fp.fingerprint, r.id)
-        r.fingerprint = fp.fingerprint
-        done++
+        if (upd.run(fp.fingerprint, r.id, r.media_rev).changes) { r.fingerprint = fp.fingerprint; done++ }
       } catch (err) {
         if (err.status === 503) throw err // ffmpeg missing: do not poison the cache
-        upd.run(UNREADABLE, r.id) // remembered so an unreadable file does not eat the budget on every call
-        r.fingerprint = UNREADABLE
-        failed++
+        // remembered so an unreadable file does not eat the budget on every call
+        if (upd.run(UNREADABLE, r.id, r.media_rev).changes) { r.fingerprint = UNREADABLE; failed++ }
       }
     }))
   }
@@ -94,7 +92,7 @@ export async function ensureFingerprints(db, rows, { budget = 50, concurrency = 
 // Library videos that could match a probe, nearest duration first. `window` = { rel, floor }.
 function candidateRows(db, { duration, excludeId = null, window }) {
   const rows = db.prepare(`
-    SELECT id, filepath, filename, file_type, duration, file_size, fingerprint, source_url, group_id
+    SELECT id, filepath, filename, file_type, duration, file_size, fingerprint, source_url, group_id, media_rev
     FROM files WHERE is_missing = 0 AND deleted_at IS NULL AND file_type = 'video' ${excludeId ? 'AND id != ?' : ''}
   `).all(...(excludeId ? [excludeId] : []))
   return rows
@@ -132,7 +130,7 @@ export async function findMatches(db, probe, { minSimilarity = 0, limit = 5, bud
 // fingerprints are >= minSimilarity. Fingerprints are computed lazily (at most `budget` per call).
 export async function findDuplicateGroups(db, { folderIds = null, minSimilarity = DEFAULT_MIN_SIMILARITY, budget = 50 } = {}) {
   let rows = db.prepare(`
-    SELECT f.id, f.filepath, f.filename, f.file_type, f.duration, f.file_size, f.fingerprint, f.source_url, f.date_added, f.notes, f.group_id,
+    SELECT f.id, f.filepath, f.filename, f.file_type, f.duration, f.file_size, f.fingerprint, f.source_url, f.date_added, f.notes, f.group_id, f.media_rev,
       (SELECT COUNT(*) FROM file_tags ft JOIN tags t ON t.id = ft.tag_id JOIN tag_categories c ON c.id = t.category_id
         WHERE ft.file_id = f.id AND c.is_system = 0) AS tag_count
     FROM files f WHERE f.is_missing = 0 AND f.deleted_at IS NULL AND f.file_type = 'video'
@@ -144,24 +142,26 @@ export async function findDuplicateGroups(db, { folderIds = null, minSimilarity 
 
   const parent = new Map(ready.map((r) => [r.id, r.id]))
   const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x) } return x }
-  const edge = new Map() // pair -> similarity
+  const minOf = new Map(ready.map((r) => [r.id, 1])) // lowest pair similarity per group root
+  let compared = 0
   for (let i = 0; i < ready.length; i++) {
     for (let j = i + 1; j < ready.length; j++) {
       const a = ready[i], b = ready[j]
       if (a.duration != null && b.duration != null && b.duration - a.duration > durationTolerance(b.duration)) break // sorted by duration
       if (!durationClose(a.duration, b.duration)) continue
+      if (++compared % 20000 === 0) await new Promise((r) => setImmediate(r)) // let other requests run
       const sim = similarity(a.fingerprint, b.fingerprint) ?? (a.file_size && a.file_size === b.file_size ? 1 : null)
       if (sim == null || sim < minSimilarity) continue
-      parent.set(find(a.id), find(b.id))
-      edge.set(`${a.id}:${b.id}`, sim)
+      const ra = find(a.id), rb = find(b.id)
+      const low = Math.min(sim, minOf.get(ra), minOf.get(rb))
+      parent.set(ra, rb)
+      minOf.set(rb, low)
     }
   }
   const byRoot = new Map()
   for (const r of ready) { const k = find(r.id); if (!byRoot.has(k)) byRoot.set(k, []); byRoot.get(k).push(r) }
   const groups = [...byRoot.values()].filter((g) => g.length > 1).map((g) => {
-    const ids = new Set(g.map((r) => r.id))
-    const sims = [...edge].filter(([k]) => k.split(':').every((x) => ids.has(Number(x)))).map(([, v]) => v)
-    const minSim = Math.min(...sims)
+    const minSim = minOf.get(find(g[0].id))
     // keeper: the most curated copy (most tags, has notes), then the oldest
     const keeper = [...g].sort((a, b) => b.tag_count - a.tag_count || (b.notes ? 1 : 0) - (a.notes ? 1 : 0) || a.id - b.id)[0]
     return {

@@ -86,3 +86,14 @@ test('uploader sort pages deterministically with mixed-case names and unknown up
 test('bad cursor is rejected', async () => {
   assert.equal((await ctx.get('/api/files?keyset=1&cursor=zzz')).status, 400)
 })
+
+test('collapse skips ranking without groups and ranks only matching group members', async () => {
+  const { collapsedSource } = await import('../src/services/fileQuery.js')
+  const source = () => collapsedSource(ctx.db, 'f.id > 1')
+  assert.equal(source(), null)
+  assert.deepEqual(await walk('collapse=1', 7), await walk('', 7))
+  const group = await ctx.post('/api/groups', { file_ids: [1, 2, 3] })
+  assert.equal(group.status, 201)
+  assert.deepEqual(ctx.db.prepare(`${source().with} SELECT id FROM ranked ORDER BY rn`).all(), [{ id: 2 }, { id: 3 }])
+  assert.deepEqual(await walk('collapse=1', 7), (await walk('', 7)).filter((id) => ![2, 3].includes(id)))
+})

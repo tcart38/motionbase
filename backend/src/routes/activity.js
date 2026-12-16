@@ -14,7 +14,15 @@ router.get('/:id', (req, res) => {
   res.json(a)
 })
 
-router.post('/:id/revert', requireAdmin, (req, res) => {
+function canRevert(req, res, next) {
+  if (req.user) {
+    const entry = getActivity(getDb(), Number(req.params.id))
+    if (entry?.action === 'files.review' && entry.after.user_id === req.user.id) return next()
+  }
+  return requireAdmin(req, res, next)
+}
+
+router.post('/:id/revert', canRevert, (req, res) => {
   res.json(revertActivity(getDb(), Number(req.params.id), { by: actorFromReq(req) }))
 })
 

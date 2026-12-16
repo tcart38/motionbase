@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { bulkUpdateFiles, createGroup, getFiles, patchFile, trashFiles, ungroupGroup, updateGroup } from '@/api/client.js'
+import { bulkUpdateFiles, createGroup, getFiles, revertActivity, trashFiles, ungroupGroup, updateGroup } from '@/api/client.js'
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 
@@ -122,11 +122,13 @@ export function useBulkActions({ groups = false } = {}) {
 
   const markReviewed = useCallback(async (files) => {
     const { list, unit } = await expand(files)
-    const ids = list.map((f) => f.id)
+    const ids = list.filter((f) => f.reviewed_at == null).map((f) => f.id)
+    if (!ids.length) return true
+    let activityId
     return run(
       `Marked ${plural(ids.length, unit)} reviewed`,
-      () => bulkUpdateFiles({ file_ids: ids, mark_reviewed: true, ...ex }),
-      () => Promise.all(ids.map((id) => patchFile(id, { needs_tagging: 1 }))),
+      async () => { activityId = (await bulkUpdateFiles({ file_ids: ids, mark_reviewed: true, ...ex })).activity_id },
+      () => activityId && revertActivity(activityId),
     )
   }, [run, expand, groups]) // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -392,3 +392,50 @@ test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simula
     for (const [k, v] of [['WHISPER_CPP_BIN', env.bin], ['WHISPER_MODEL', env.model]]) v === undefined ? delete process.env[k] : (process.env[k] = v)
   }
 })
+
+test('bulk filters reject deleted tags alone or mixed with valid IDs and reject malformed IDs', async () => {
+  const file = addFile(ctx, 'stale-filter.mp4')
+  await tag([file], 'Filter/Valid', 'Filter/Deleted')
+  const id = (name) => ctx.db.prepare('SELECT id FROM tags WHERE name = ?').get(name).id
+  const good = id('Valid'), stale = id('Deleted')
+  ctx.db.prepare('DELETE FROM tags WHERE id = ?').run(stale)
+  const write = (tags) => ctx.post(`${A}/files/bulk-update`, { filter: { tags }, changes: { notes: 'bad write' }, confirm: true }, H)
+  for (const tags of [String(stale), `${good},${stale}`, `${good},oops`, `${good},`, '', '0', '1e0', -1, 1.5, [], [null], [[good]], false, null]) {
+    assert.equal((await write(tags)).status, 400, JSON.stringify(tags))
+  }
+  assert.equal((await ctx.get(`/api/files?tags=${stale}`)).status, 400)
+  assert.equal((await ctx.get(`${A}/files?tags=${good},${stale}`, H)).status, 400)
+  assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM files WHERE notes='bad write'").get().n, 0)
+  assert.equal((await write(`${good},${good}`)).data.matched, 1)
+})
+
+test('merge undo rejects later keeper edits and changed tag links atomically', async () => {
+  const keep = addFile(ctx, 'keeper.mp4')
+  const dup = addFile(ctx, 'duplicate.mp4', { notes: 'original' })
+  await tag([dup], 'Merge/Unique')
+  const { data } = await ctx.post(`${A}/files/merge`, { keep_id: keep, merge_ids: [dup], confirm: true }, H)
+  const notes = () => ctx.db.prepare('SELECT notes FROM files WHERE id=?').get(keep).notes
+  const merged = notes()
+  await ctx.patch(`/api/files/${keep}`, { notes: 'later' })
+  assert.equal((await undo(data.activity_id)).status, 409)
+  assert.equal(notes(), 'later')
+  assert.ok(deleted(dup))
+  await ctx.patch(`/api/files/${keep}`, { notes: merged })
+  ctx.db.prepare('UPDATE file_tags SET confidence=0.7 WHERE file_id=?').run(keep)
+  assert.equal((await undo(data.activity_id)).status, 409)
+  assert.ok(deleted(dup))
+  assert.deepEqual(tagsOf(keep), ['Merge/Unique'])
+  assert.equal(notes(), merged)
+})
+
+test('rename undo rejects occupied destinations before moving anything', async () => {
+  const id = addFile(ctx, 'before.mp4')
+  const { data } = await ctx.post(`${A}/files/${id}/rename`, { filename: 'after.mp4' }, H)
+  const old = path.join(ctx.mediaDir, 'before.mp4')
+  writeFileSync(old, 'new owner')
+  assert.equal((await undo(data.activity_id)).status, 409)
+  assert.equal(readFileSync(old, 'utf8'), 'new owner')
+  assert.equal(ctx.db.prepare('SELECT filename FROM files WHERE id=?').get(id).filename, 'after.mp4')
+  unlinkSync(old)
+  assert.equal((await undo(data.activity_id)).status, 200)
+})

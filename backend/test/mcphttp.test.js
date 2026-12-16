@@ -114,3 +114,21 @@ test('catalog-only report exposes the snapshot page without a lease or a claim',
   assert(!('token_id' in result.items[0]))
   assert.equal((await ctx.post('/api/agent/v1/catalog/'+run.id+'/undo',{confirm:true},headers)).status,403)
 })
+
+test('MCP links respect TRUST_PROXY and PUBLIC_URL', async () => {
+  const { addFile } = await import('./helpers.js')
+  const id = addFile(ctx, 'origin.mp4')
+  const origin = async (host) => {
+    const r = await rpc('tools/call', { name: 'motionbase_get_file_url', arguments: { id } },
+      { ...H, 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https' })
+    return new URL(r.data.result.content[0].uri).origin
+  }
+  try {
+    assert.equal(await origin('spoof.example'), ctx.baseUrl)
+    process.env.TRUST_PROXY = '1'
+    assert.equal(await origin('files.example'), 'https://files.example')
+    assert.equal(await origin('bad host/x'), ctx.baseUrl.replace('http:', 'https:'))
+    process.env.PUBLIC_URL = 'https://mb.example/'
+    assert.equal(await origin('files.example'), 'https://mb.example')
+  } finally { delete process.env.PUBLIC_URL; delete process.env.TRUST_PROXY }
+})

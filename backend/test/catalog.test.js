@@ -224,3 +224,29 @@ test('visual similarity separates color from motion', async () => {
   assert(distance(fixed, changing, 'motion') > 0)
   assert(distance(fixed, different, 'look') > distance(fixed, changing, 'look'))
 })
+
+test('notes undo keeps catalog links and tag undo restores provenance for catalog undo', async (t) => {
+  const ctx = await startTestServer()
+  t.after(() => ctx.close())
+  const { db } = ctx
+  const file_id = addFile(ctx, 'undo.mp4')
+  const run = startRun(db, { name: 'Undo' })
+  const tag = db.prepare("INSERT INTO tags(category_id,name) SELECT id,'Test' FROM tag_categories WHERE name='Brand'").run().lastInsertRowid
+  db.prepare("INSERT INTO file_tags(file_id, tag_id, source, confidence, catalog_run) VALUES(?,?,'agent',0.91,?)").run(file_id, tag, run.id)
+  const link = () => db.prepare('SELECT * FROM file_tags WHERE file_id=?').get(file_id)
+  const before = link()
+  const { runBatch } = await import('../src/services/agentUpdates.js')
+  const { undoPlan } = await import('../src/services/catalogUndo.js')
+  const update = (changes) => runBatch(db, { updates: [{ file_id, ...changes }] }, { agent: { name: 'test' } }).body.activity_id
+  db.exec("CREATE TEMP TRIGGER untouched BEFORE DELETE ON file_tags BEGIN SELECT RAISE(ABORT, 'unexpected delete'); END")
+  revertActivity(db, update({ notes: 'notes' }))
+  db.exec('DROP TRIGGER untouched')
+  assert.deepEqual(link(), before)
+  assert.equal(undoPlan(db, run.id).remove_links.length, 1)
+  const remove = update({ remove_tag_ids: [tag] })
+  assert.equal(link(), undefined)
+  revertActivity(db, remove)
+  assert.deepEqual(link(), before)
+  control(db, run.id, 'undo', { label: 'user' })
+  assert.equal(link(), undefined)
+})

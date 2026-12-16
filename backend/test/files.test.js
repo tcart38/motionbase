@@ -121,3 +121,12 @@ test('web rename restores disk, metadata and history on database failure', async
   assert.equal(data.notes, null)
   assert.equal(ctx.db.prepare('SELECT count(*) AS n FROM file_events WHERE file_id = ?').get(id).n, 0)
 })
+
+test('file search treats LIKE wildcards and escape characters literally', async () => {
+  const id = addFile(ctx, '100%_done.mp4', { notes: 'a!b\\c' })
+  addFile(ctx, '10001done.mp4', { notes: 'abc' })
+  for (const query of ['100%', '_', '!', '\\']) {
+    const result = await ctx.get('/api/files?search=' + encodeURIComponent(query))
+    assert.deepEqual(result.data.files.map((f) => f.id), [id])
+  }
+})

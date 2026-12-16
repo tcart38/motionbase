@@ -14,7 +14,7 @@ export function snapshotFile(db, fileId, pathMap = getPathMap(db)) {
   `).get(fileId)
   if (!f) return null
   const tags = db.prepare(`
-    SELECT t.id, t.name, c.name AS category, ft.source
+    SELECT t.id, t.name, c.name AS category, ft.source, ft.confidence, ft.catalog_run
     FROM file_tags ft JOIN tags t ON t.id = ft.tag_id JOIN tag_categories c ON c.id = t.category_id
     WHERE ft.file_id = ? ORDER BY c.name, t.name
   `).all(fileId)
@@ -74,14 +74,18 @@ export function revertActivity(db, id, { by } = {}) {
     if (!row.before_json && !row.undo_json) throw new HttpError(422, 'This activity entry cannot be reverted')
     if (row.reverted_at) throw new HttpError(409, 'Already reverted')
 
-    // Journalled operations (delete, merge, rename, taxonomy, folders, settings) are undone step by step.
-    if (row.undo_json) applyUndo(db, row.undo_json)
     const before = row.before_json ? JSON.parse(row.before_json) : {}
     const tagExists = db.prepare('SELECT 1 FROM tags WHERE id = ?')
     const after = row.after_json ? JSON.parse(row.after_json) : {}
     const paths = getPathMap(db)
     for (const id of Object.keys(before)) {
-      if (after[id] && JSON.stringify(snapshotFile(db, Number(id), paths)) !== JSON.stringify(after[id])) {
+      const expected = after[id]
+      // Older batches did not record tag provenance. Never invent it for a restored link.
+      for (const t of expected?.tags ?? []) {
+        t.confidence ??= null
+        t.catalog_run ??= null
+      }
+      if (!expected || JSON.stringify(snapshotFile(db, Number(id), paths)) !== JSON.stringify(expected)) {
         throw new HttpError(409, `File ${id} changed after this batch. Later edits were preserved.`)
       }
     }
@@ -101,14 +105,30 @@ export function revertActivity(db, id, { by } = {}) {
           .run(snap.uploader_name, snap.upload_source, snap.source_url, snap.description, snap.source_post_id, fileId)
       }
       if ('flagged_at' in snap) db.prepare('UPDATE files SET flagged_at = ?, flag_reason = ?, flag_confidence = ? WHERE id = ?').run(snap.flagged_at, snap.flag_reason, snap.flag_confidence, fileId)
-      db.prepare('DELETE FROM file_tags WHERE file_id = ?').run(fileId)
-      const ins = db.prepare('INSERT OR IGNORE INTO file_tags (file_id, tag_id, source) VALUES (?, ?, ?)')
-      for (const t of snap.tags) if (tagExists.get(t.id)) ins.run(fileId, t.id, t.source)
+      const prior = new Set(snap.tags.map((t) => t.id))
+      const current = new Set(after[fileId].tags.map((t) => t.id))
+      for (const tag of current) {
+        if (!prior.has(tag)) db.prepare('DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?').run(fileId, tag)
+      }
+      for (const t of snap.tags) {
+        if (current.has(t.id)) continue
+        if (!tagExists.get(t.id)) throw new HttpError(409, 'Cannot restore a deleted tag')
+        db.prepare('INSERT INTO file_tags (file_id, tag_id, source, confidence, catalog_run) VALUES (?, ?, ?, ?, ?)')
+          .run(fileId, t.id, t.source, t.confidence ?? null, t.catalog_run ?? null)
+      }
       recordEvent(db, Number(fileId), by, 'reverted', { activity_id: id, action: row.action, agent: row.agent_name })
       restored++
     }
     db.prepare("UPDATE agent_activity SET reverted_at = datetime('now') WHERE id = ?").run(id)
     audit(db, by && { user_id: by.user_id, label: by.label }, 'activity_reverted', { activity_id: id, files: restored })
+    if (row.action === 'files.review') {
+      for (const fileId of JSON.parse(row.file_ids)) {
+        recordEvent(db, fileId, by, 'reverted', { activity_id: id, action: row.action })
+        restored++
+      }
+    }
+    // Apply journalled operations last so a failed database write cannot strand a renamed file.
+    if (row.undo_json) applyUndo(db, row.undo_json)
     return { reverted: true, files_restored: restored }
   })()
 }

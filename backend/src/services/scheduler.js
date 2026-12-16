@@ -4,7 +4,7 @@ import { runScan } from './scanner.js'
 let timer = null
 
 export function initScheduler() {
-  reschedule()
+  return reschedule()
 }
 
 export function reschedule() {
@@ -14,7 +14,7 @@ export function reschedule() {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'scan_interval'").get()
   const minutes = parseInt(row?.value || '30', 10)
 
-  if (minutes <= 0) return // 0 = disabled
+  if (minutes <= 0) return 0 // 0 = disabled
 
   timer = setInterval(() => {
     runScan().catch(console.error)
@@ -22,4 +22,5 @@ export function reschedule() {
 
   timer.unref() // never keeps the process alive on its own (the HTTP server does)
   console.log(`Scheduler: will auto-scan every ${minutes} minutes`)
+  return minutes
 }

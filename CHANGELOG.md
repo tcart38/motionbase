@@ -8,6 +8,14 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - Protected routes require login regardless of path casing. Web writes check origins even with login off, and the server no longer grants open CORS access. First setup creates only one admin. `TRUST_PROXY` now counts hops, with `true` meaning one.
 - File renames reject unsafe or occupied names and web edits roll back on failure. Only admins can remove missing records, and the file must still be absent.
 
+### Fixed
+- Bulk updates reject deleted or malformed tag filters instead of editing the whole library. Search treats `%`, `_` and `!` literally.
+- Undo refuses when later edits touched the same records (merges, renames, notes) and keeps tag confidence and catalog runs. Undoing bulk "mark reviewed" restores prior review and flag state and leaves completed clips alone.
+- Signed download links stop working when media is replaced, and sending checks the file's size and modification time.
+- Replacing media clears its duplicate fingerprint and old aspect-ratio tag. Duplicate detection no longer blocks the server or overflows with large identical groups.
+- MCP links use the same trusted public address as the Agent API. The library skips group ranking when no groups exist.
+- The startup scan runs, `SCAN_INTERVAL` seeds the setting on a fresh database, and scans probe three files at a time, batch their updates and finish rows left half-probed by a crash.
+
 ### Changed
 - MotionBase now requires Node.js 22 or later. CI and the Docker image use Node.js 22 LTS.
 

@@ -8,6 +8,16 @@ import { probeVideo, probeImage, generateThumbnail } from './ffprobe.js'
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.wmv', '.flv', '.mxf'])
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tiff', '.tif'])
 
+const SCAN_CONCURRENCY = 3
+
+// Runs fn over items with at most n in flight.
+async function pool(items, n, fn) {
+  const queue = items[Symbol.iterator]()
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    for (const item of queue) await fn(item)
+  }))
+}
+
 let isScanning = false
 let lastScanResult = null
 
@@ -46,11 +56,11 @@ export async function runScan() {
 
     const db = getDb()
 
-    const dbFiles = db.prepare('SELECT id, filepath, file_size, file_mtime_ms FROM files WHERE is_missing = 0').all()
+    const dbFiles = db.prepare('SELECT id, filepath, file_type, duration, file_size, file_mtime_ms FROM files WHERE is_missing = 0').all()
     const dbMap = new Map(dbFiles.map((f) => [f.filepath, f]))
 
     // Files flagged missing that are back on disk: restore instead of re-inserting (UNIQUE filepath would fail)
-    const missingMap = new Map(db.prepare('SELECT id, filepath, file_size, file_mtime_ms FROM files WHERE is_missing = 1').all().map((f) => [f.filepath, f]))
+    const missingMap = new Map(db.prepare('SELECT id, filepath, file_type, duration, file_size, file_mtime_ms FROM files WHERE is_missing = 1').all().map((f) => [f.filepath, f]))
 
     // If the media root (or a mount under it) can't be read, an empty walk means "unknown", not "everything was deleted".
     let walk
@@ -68,26 +78,31 @@ export async function runScan() {
     const underFailed = (fp) => walk.failedDirs.some((f) => fp.startsWith(f.dir + path.sep))
 
     // Mark disappeared files as missing, except under folders we could not read
-    for (const [filepath, row] of dbMap) {
-      if (!diskSet.has(filepath) && !underFailed(filepath)) {
-        db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(row.id)
-        result.missing++
+    db.transaction(() => {
+      for (const [filepath, row] of dbMap) {
+        if (!diskSet.has(filepath) && !underFailed(filepath)) {
+          db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(row.id)
+          result.missing++
+        }
       }
-    }
+      for (const fileInfo of diskFiles) {
+        const gone = !dbMap.has(fileInfo.filepath) && missingMap.get(fileInfo.filepath)
+        if (gone) {
+          db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(gone.id)
+          result.restored++
+        }
+      }
+    })()
 
-    // Process new, restored and replaced files
-    for (const fileInfo of diskFiles) {
-      const known = dbMap.get(fileInfo.filepath)
+    // Process new, restored and replaced files, a few at a time
+    await pool(diskFiles, SCAN_CONCURRENCY, async (fileInfo) => {
+      const known = dbMap.get(fileInfo.filepath) || missingMap.get(fileInfo.filepath)
       if (known) {
-        await refreshIfChanged(db, known, fileInfo, result)
-        continue
-      }
-      const gone = missingMap.get(fileInfo.filepath)
-      if (gone) {
-        db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(gone.id)
-        result.restored++
-        await refreshIfChanged(db, gone, fileInfo, result)
-        continue
+        // A video with no duration is a stub left by a crash mid-probe: fill it in again.
+        if (known.file_type === 'video' && known.duration == null) {
+          try { if (await fillMetadata(db, known.id, fileInfo)) result.updated++ } catch (err) { result.errors.push({ file: fileInfo.filename, error: err.message }) }
+        } else await refreshIfChanged(db, known, fileInfo, result)
+        return
       }
       try {
         await processFile(db, fileInfo)
@@ -95,16 +110,16 @@ export async function runScan() {
       } catch (err) {
         result.errors.push({ file: fileInfo.filename, error: err.message })
       }
-    }
+    })
 
     // Backfill file_size for rows that predate the column (or whose stat failed before)
     const missingSize = db.prepare('SELECT id, filepath FROM files WHERE file_size IS NULL AND is_missing = 0').all()
+    const sizes = []
     for (const row of missingSize) {
-      try {
-        const stat = await fs.stat(row.filepath)
-        db.prepare('UPDATE files SET file_size = ? WHERE id = ?').run(stat.size, row.id)
-      } catch { /* leave null; will retry next scan */ }
+      try { sizes.push([(await fs.stat(row.filepath)).size, row.id]) } catch { /* leave null; will retry next scan */ }
     }
+    const setSize = db.prepare('UPDATE files SET file_size = ? WHERE id = ?')
+    db.transaction(() => { for (const s of sizes) setSize.run(...s) })()
 
     lastScanResult = { ...result, scannedAt: new Date().toISOString() }
     return result
@@ -176,7 +191,10 @@ async function refreshIfChanged(db, row, fileInfo, result) {
         UPDATE files SET duration = ?, width = ?, height = ?, fps = ?, aspect_ratio = ?, thumbnail_path = ?,
           file_size = ?, file_mtime_ms = ?, media_rev = media_rev + 1 WHERE id = ?
       `).run(meta.duration ?? null, meta.width ?? null, meta.height ?? null, meta.fps ?? null, aspectRatio, thumbnailPath, fileInfo.size, fileInfo.mtimeMs, row.id)
+      db.prepare('UPDATE files SET fingerprint = NULL WHERE id = ?').run(row.id)
       db.prepare('DELETE FROM transcripts WHERE file_id = ?').run(row.id)
+      db.prepare(`DELETE FROM file_tags WHERE file_id = ? AND source = 'system' AND tag_id IN
+        (SELECT t.id FROM tags t JOIN tag_categories c ON c.id = t.category_id WHERE c.name = 'Aspect Ratio')`).run(row.id)
       if (aspectRatio) applyAspectRatioTag(db, row.id, aspectRatio)
       recordEvent(db, row.id, { user_id: null, token_id: null, label: 'Library scan' }, 'file_replaced', { filename: fileInfo.filename })
     })()
@@ -202,14 +220,17 @@ async function processFile(db, fileInfo) {
     filename: fileInfo.filename, source, ...(claim?.detail || {}),
   })
 
+  await fillMetadata(db, id, fileInfo)
+}
+
+// Probe, thumbnail and record size/fingerprint for a row (also used to finish stub rows left by a crash).
+async function fillMetadata(db, id, fileInfo) {
   let meta = {}
   try {
     meta = fileInfo.file_type === 'video'
       ? await probeVideo(fileInfo.filepath)
       : await probeImage(fileInfo.filepath)
   } catch { /* leave nulls */ }
-
-  const fileSize = fileInfo.size ?? null
 
   let thumbnailPath = null
   try {
@@ -220,15 +241,17 @@ async function processFile(db, fileInfo) {
 
   const aspectRatio = detectAspectRatio(meta.width, meta.height)
 
-  db.prepare(`
-    UPDATE files
-    SET duration = ?, width = ?, height = ?, fps = ?,
-        aspect_ratio = ?, thumbnail_path = ?, file_size = ?, file_mtime_ms = ?
-    WHERE id = ?
-  `).run(meta.duration ?? null, meta.width ?? null, meta.height ?? null,
-         meta.fps ?? null, aspectRatio, thumbnailPath, fileSize, fileInfo.mtimeMs ?? null, id)
-
-  if (aspectRatio) applyAspectRatioTag(db, id, aspectRatio)
+  db.transaction(() => {
+    db.prepare(`
+      UPDATE files
+      SET duration = ?, width = ?, height = ?, fps = ?,
+          aspect_ratio = ?, thumbnail_path = ?, file_size = ?, file_mtime_ms = ?
+      WHERE id = ?
+    `).run(meta.duration ?? null, meta.width ?? null, meta.height ?? null,
+           meta.fps ?? null, aspectRatio, thumbnailPath, fileInfo.size ?? null, fileInfo.mtimeMs ?? null, id)
+    if (aspectRatio) applyAspectRatioTag(db, id, aspectRatio)
+  })()
+  return meta.duration != null
 }
 
 function detectAspectRatio(w, h) {

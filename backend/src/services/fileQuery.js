@@ -1,3 +1,7 @@
+import { HttpError } from './errors.js'
+
+const contains = (text) => `%${text.trim().replace(/[!%_]/g, '!$&')}%`
+
 const UNTAGGED_SQL = `NOT EXISTS (
         SELECT 1 FROM file_tags ft
         JOIN tags t ON t.id = ft.tag_id
@@ -56,7 +60,13 @@ export function decodeCursor(c) {
 // Shared WHERE-clause builder for the file list and the filter-aware "next file" lookup.
 // Tag filtering is AND-across-categories, OR-within-category.
 export function buildFileFilter(db, { view = 'all', tags = '', search = '', favorites = '', untagged = '', folder = '', subfolders = '', status = '', source = '', trash = '', uploader = '', group = '', hasSource = '', durationMin = '', durationMax = '', sourcePostId = '' } = {}) {
-  const tagIds = tags ? String(tags).split(',').map(Number).filter(Boolean) : []
+  const parts = tags === '' ? [] : Array.isArray(tags) ? tags : typeof tags === 'string' ? tags.split(',') : [tags]
+  if (tags !== '' && (!parts.length || parts.some((v) =>
+    !(typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v.trim()))) ||
+    !Number.isSafeInteger(Number(v)) || Number(v) <= 0))) {
+    throw new HttpError(400, 'Tag filters must contain positive integer IDs')
+  }
+  const tagIds = [...new Set(parts.map(Number))]
   const tagConditions = []
   const tagParams = []
 
@@ -65,6 +75,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
       `SELECT t.id, t.category_id FROM tags t WHERE t.id IN (${tagIds.map(() => '?').join(',')})`
     ).all(...tagIds)
 
+    if (tagRows.length !== tagIds.length) throw new HttpError(400, 'One or more filter tags no longer exist')
     const byCategory = {}
     for (const t of tagRows) {
       ;(byCategory[t.category_id] = byCategory[t.category_id] || []).push(t.id)
@@ -83,11 +94,11 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
   const preParams = []
   let searchSql = null
   if (search.trim()) {
-    const like = `%${search.trim()}%`
+    const like = contains(search)
     const momentsOn = db.prepare("SELECT value FROM settings WHERE key = 'moments_enabled'").get()?.value === 'true'
-    searchSql = `(f.filename LIKE ? OR f.notes LIKE ? OR f.description LIKE ? OR f.uploader_name LIKE ? OR
-      (SELECT ai_description FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev ORDER BY run_id DESC LIMIT 1) LIKE ?${momentsOn
-      ? " OR EXISTS (SELECT 1 FROM moments m WHERE m.file_id = f.id AND m.deleted_at IS NULL AND m.review_state = 'accepted' AND (m.title LIKE ? OR m.description LIKE ? OR m.sound_cue LIKE ?))" : ''})`
+    searchSql = `(f.filename LIKE ? ESCAPE '!' OR f.notes LIKE ? ESCAPE '!' OR f.description LIKE ? ESCAPE '!' OR f.uploader_name LIKE ? ESCAPE '!' OR
+      (SELECT ai_description FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev ORDER BY run_id DESC LIMIT 1) LIKE ? ESCAPE '!'${momentsOn
+      ? " OR EXISTS (SELECT 1 FROM moments m WHERE m.file_id = f.id AND m.deleted_at IS NULL AND m.review_state = 'accepted' AND (m.title LIKE ? ESCAPE '!' OR m.description LIKE ? ESCAPE '!' OR m.sound_cue LIKE ? ESCAPE '!'))" : ''})`
     preParams.push(like, like, like, like, like, ...(momentsOn ? [like, like, like] : []))
   }
 
@@ -119,8 +130,8 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     uploaderCondition = 'f.uploaded_by = ?'
     uploaderParams.push(Number(uploader))
   } else if (typeof uploader === 'string' && uploader.trim()) {
-    const like = `%${uploader.trim().replace(/[\\%_]/g, '\\$&')}%`
-    uploaderCondition = `(f.uploader_name LIKE ? ESCAPE '\\' OR ${UPLOADER_NAME} LIKE ? ESCAPE '\\')`
+    const like = contains(uploader)
+    uploaderCondition = `(f.uploader_name LIKE ? ESCAPE '!' OR ${UPLOADER_NAME} LIKE ? ESCAPE '!')`
     uploaderParams.push(like, like)
   }
 
@@ -235,12 +246,12 @@ export function groupInfoFor(db, rows) {
 
 // Library collapse: a group counts as ONE entry, represented by its first matching member
 // (ORDER BY group_position, id), when ANY member matches the filters. Same params as `where`.
-// Callers drop the helper column rn from the rows.
-export function collapsedSource(where) {
+export function collapsedSource(db, where) {
+  if (!db.prepare('SELECT 1 FROM files WHERE group_id IS NOT NULL LIMIT 1').get()) return null
   return {
-    with: `WITH matched AS (SELECT f.* FROM files f WHERE ${where}),
-      ranked AS (SELECT matched.*, CASE WHEN group_id IS NULL THEN 1
-        ELSE ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY group_position IS NULL, group_position, id) END AS rn FROM matched)`,
-    from: 'ranked f WHERE f.rn = 1',
+    with: `WITH matched AS (SELECT f.id, f.group_id, f.group_position FROM files f WHERE ${where}),
+      ranked AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY group_id ORDER BY group_position IS NULL, group_position, id) AS rn
+        FROM matched WHERE group_id IS NOT NULL)`,
+    from: `files f WHERE f.id IN (SELECT id FROM matched WHERE group_id IS NULL UNION ALL SELECT id FROM ranked WHERE rn = 1)`,
   }
 }

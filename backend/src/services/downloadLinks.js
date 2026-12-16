@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 
 // Short-lived signed download links for original media files. The link is stateless: it carries the file id
-// and an expiry, signed with an HMAC key kept in the secrets table (created on first use, so links survive
+// and an expiry, bound to the current revision and signed with an HMAC key kept in the secrets table (created on first use, so links survive
 // restarts). Anyone holding a valid link can download that one file until it expires, nothing else.
 export const MIN_TTL = 60
 export const MAX_TTL = 7 * 24 * 3600
@@ -17,7 +17,11 @@ function secret(db) {
   return row.value
 }
 
-const mac = (db, id, exp) => createHmac('sha256', secret(db)).update(`dl:${id}:${exp}`).digest('base64url')
+function mac(db, id, exp) {
+  const file = db.prepare('SELECT media_rev FROM files WHERE id = ?').get(id)
+  if (!file) return null
+  return createHmac('sha256', secret(db)).update(`dl:${id}:${file.media_rev}:${exp}`).digest('base64url')
+}
 
 export function signDownload(db, id, ttlSeconds = DEFAULT_TTL, now = Date.now()) {
   const ttl = Math.min(MAX_TTL, Math.max(MIN_TTL, Math.floor(Number(ttlSeconds)) || DEFAULT_TTL))
@@ -29,7 +33,9 @@ export function signDownload(db, id, ttlSeconds = DEFAULT_TTL, now = Date.now())
 export function verifyDownload(db, id, exp, sig, now = Date.now()) {
   const e = Number(exp)
   if (!Number.isInteger(e) || typeof sig !== 'string') return 'invalid'
-  const want = Buffer.from(mac(db, id, e))
+  const expected = mac(db, id, e)
+  if (!expected) return 'invalid'
+  const want = Buffer.from(expected)
   const got = Buffer.from(sig)
   if (want.length !== got.length || !timingSafeEqual(want, got)) return 'invalid'
   return e < Math.floor(now / 1000) ? 'expired' : 'ok'
