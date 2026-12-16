@@ -63,7 +63,7 @@ Download the original with one full GET and verify its byte length. Range reques
 | `motionbase_view_contact_sheet` with `start` / `end` | Zoom into a time range of a clip |
 | `motionbase_get_transcript` | Speech-to-text of a clip from a local whisper (optional, cached) |
 | `motionbase_delete_files` | Soft delete (Trash), needs `confirm: true` |
-| `motionbase_rename_file` | Rename on disk and in the library |
+| `motionbase_rename_file` | Rename within the same directory. Supply a basename without a leading dot, `..`, slash, backslash or NUL. The 200-character limit includes the extension, which is preserved if omitted. |
 | `motionbase_merge_files` | Fold duplicates into a keeper (tags, notes, source fields), needs `confirm: true` |
 | `motionbase_edit_taxonomy` | Rename / update / move / merge / delete / reorder categories and tags |
 | `motionbase_edit_folder` | Rename, move, delete folders |
@@ -135,7 +135,7 @@ Environment: `MOTIONBASE_URL` (default `http://localhost:3001`) and `MOTIONBASE_
 MCP has no video content type, and base64 inside a tool result is impractical for real clips, so MotionBase hands out a **link** instead. `motionbase_get_file_url` (`id`, optional `ttl_seconds`, 60 s to 7 days, default 1 h) returns a `resource_link` and JSON with `url`, `expires_at`, `size_bytes`, `mime_type`. The agent (or a service it drives, e.g. a model's Files API upload or a `video_read` bridge) fetches the URL with a plain `GET`; `Range` requests work, no `Authorization` header is needed.
 
 - **Auth and expiry:** the link is an HMAC-signed `/dl/<id>/<name>?exp=...&sig=...` URL. It opens exactly one file until `exp`, then answers `410` (ask for a new link). A tampered link or another file's id gives `403`; a trashed or missing file gives `404`. The signing key is stored in the database (setting `download_link_secret`), so links survive restarts; deleting that setting revokes every outstanding link. Anyone holding a link can download that file, so treat it like a secret.
-- **Reachability:** the URL must be reachable from where it is fetched. Set `PUBLIC_URL` (e.g. `https://motionbase.example.com`) on the server. Without it the link uses the address the MCP client connected to: the `Host` header, or `X-Forwarded-Host` / `X-Forwarded-Proto` only when `TRUST_PROXY=1` is set (forwarded headers are ignored otherwise, since any client can send them). Links built from `localhost` or a LAN address only work for clients on that network, not for a cloud-hosted agent.
+- **Reachability:** the URL must be reachable from where it is fetched. Set `PUBLIC_URL` (e.g. `https://motionbase.example.com`) on the server. Without it, links use the request address. Behind a proxy, [configure the proxy hop count](ACCOUNTS.md#security-notes) and overwrite forwarded headers at the edge. Links built from `localhost` or a LAN address only work for clients on that network, not for a cloud-hosted agent.
 - **Limits:** the original file is served as is (no size cap or transcoding), so very large files are the fetching side's problem. Whether a model can take the file depends on the client and model: the link gives access, it does not make a client forward the video to the model.
 
 ## Try it

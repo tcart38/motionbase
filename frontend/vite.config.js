@@ -22,8 +22,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:3001',
-      '/thumbnails': 'http://localhost:3001',
+      // Keep the browser's Host so the backend's same-origin CSRF check sees a matching Origin.
+      '/api': { target: 'http://localhost:3001', changeOrigin: false },
+      '/thumbnails': { target: 'http://localhost:3001', changeOrigin: false },
     },
   },
 })

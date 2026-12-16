@@ -117,17 +117,25 @@ export function validateDisplayName(name, fallback) {
   return d
 }
 
-export async function createUser(db, { username, display_name, password, role = 'user', pending = false }) {
+export async function createUser(db, fields) {
+  const insert = await prepareUserInsert(db, fields)
+  return insert()
+}
+
+// Hash before taking the write lock so setup can insert synchronously inside its transaction.
+export async function prepareUserInsert(db, { username, display_name, password, role = 'user', pending = false }) {
   const uname = validateUsername(username)
   const display = validateDisplayName(display_name, uname)
   if (!['admin', 'user'].includes(role)) throw new HttpError(400, "role must be 'admin' or 'user'")
   validatePassword(password)
   if (getUserByName(db, uname)) throw new HttpError(409, 'That username is already taken')
   const hash = await hashPassword(password)
-  const { lastInsertRowid } = db.prepare(
-    'INSERT INTO users (username, display_name, password_hash, role, pending) VALUES (?, ?, ?, ?, ?)'
-  ).run(uname, display, hash, role, pending ? 1 : 0)
-  return getUser(db, lastInsertRowid)
+  return () => {
+    const { lastInsertRowid } = db.prepare(
+      'INSERT INTO users (username, display_name, password_hash, role, pending) VALUES (?, ?, ?, ?, ?)'
+    ).run(uname, display, hash, role, pending ? 1 : 0)
+    return getUser(db, lastInsertRowid)
+  }
 }
 
 export async function setPassword(db, userId, password) {

@@ -1,11 +1,27 @@
 // Shared write path for file metadata (used by the UI routes and the agent API).
-// Filename changes touch the disk and stay in the route.
+import { lstatSync } from 'fs'
+import path from 'path'
 import { HttpError } from './errors.js'
 import { getPathMap } from './folders.js'
 import { recordEvent, describeTags, truncate } from './history.js'
 
 // Source metadata columns agents can set (see agentUpdates.SOURCE_FIELDS).
 export const SOURCE_COLUMNS = ['uploader_name', 'upload_source', 'source_url', 'description', 'source_post_id']
+
+export function renameTarget(db, file, filename) {
+  let name = typeof filename === 'string' ? filename.trim() : ''
+  if (!name) throw new HttpError(400, 'filename is required')
+  if (/[\\/\x00]/.test(name) || name.startsWith('.') || name.includes('..')) {
+    throw new HttpError(400, 'filename cannot contain slashes, NUL or .., or start with a dot')
+  }
+  if (!path.extname(name)) name += path.extname(file.filename)
+  if (name.length > 200) throw new HttpError(400, 'filename must be at most 200 characters')
+  const to = path.join(path.dirname(file.filepath), name)
+  if (to !== file.filepath && (lstatSync(to, { throwIfNoEntry: false }) || db.prepare('SELECT 1 FROM files WHERE filepath = ?').get(to))) {
+    throw new HttpError(409, `A file named "${name}" already exists in that folder`)
+  }
+  return { name, to }
+}
 
 export function getSystemTagIds(db) {
   return new Set(db.prepare(`
@@ -172,19 +188,24 @@ function markReviewed(db, fileId, actor) {
   `).run(actor, fileId)
 }
 
-// Validate a change-set's references (tag ids, folder id). Throws HttpError(400/404).
+// Validate edits and referenced tags and folders before applying any changes.
 export function validateChanges(db, changes) {
-  const ids = [...(changes.tag_ids || []), ...(changes.add_tag_ids || []), ...(changes.remove_tag_ids || [])]
+  if (changes.notes != null && typeof changes.notes !== 'string') throw new HttpError(400, 'notes must be text or null')
+  for (const k of ['is_favorite', 'mark_reviewed', 'needs_tagging']) {
+    if (changes[k] !== undefined && ![true, false, 1, 0].includes(changes[k])) throw new HttpError(400, `${k} must be a boolean or 0/1`)
+  }
   for (const k of ['tag_ids', 'add_tag_ids', 'remove_tag_ids']) {
     if (changes[k] !== undefined && !Array.isArray(changes[k])) throw new HttpError(400, `${k} must be an array`)
   }
+  const ids = [...(changes.tag_ids || []), ...(changes.add_tag_ids || []), ...(changes.remove_tag_ids || [])]
   if (ids.length) {
-    const uniq = [...new Set(ids.map(Number))]
-    if (uniq.some((n) => !Number.isInteger(n))) throw new HttpError(400, 'Tag ids must be integers')
+    if (!ids.every(Number.isInteger)) throw new HttpError(400, 'Tag ids must be integers')
+    const uniq = [...new Set(ids)]
     const found = db.prepare(`SELECT id FROM tags WHERE id IN (${uniq.map(() => '?').join(',')})`).all(...uniq)
     if (found.length !== uniq.length) throw new HttpError(404, 'One or more tags not found')
   }
   if (changes.folder_id != null) {
+    if (!Number.isInteger(changes.folder_id)) throw new HttpError(400, 'folder_id must be an integer or null')
     if (!db.prepare('SELECT 1 FROM folders WHERE id = ?').get(changes.folder_id)) {
       throw new HttpError(404, 'Folder not found')
     }

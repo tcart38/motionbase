@@ -89,8 +89,8 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings). `0` disables auto-scan. |
 | `AGENT_API_TOKEN` | —     | Optional static bearer token for the [Agent API](docs/AGENT_API.md), in addition to tokens created in Settings. |
 | `IMPORT_DIR`    | `/import` | Folder the Agent API / MCP may import from (mount your videos here). Extra allowed folders: `IMPORT_ALLOWED_DIRS` (comma-separated). |
-| `TRUST_PROXY`   | —       | Set to `1` behind a reverse proxy so the login rate limit uses the real client address (`X-Forwarded-For`). |
-| `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file_url`; defaults to the request's `Host` (or the proxy's `X-Forwarded-Host`/`-Proto` when `TRUST_PROXY=1`). |
+| `TRUST_PROXY`   | `0`     | Number of trusted reverse proxies between every client and MotionBase. Set `1` for one proxy (`true` also means one), `2` for two. Block direct access when enabled. See [proxy setup](docs/ACCOUNTS.md#security-notes). |
+| `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file_url`; set this explicitly behind a proxy for a stable public address. |
 | `EXPORT_DIR`    | `$DATA_DIR/exports` | Where server-side [export jobs](docs/EXPORT.md) write. Must not be inside `MEDIA_DIR`. |
 | `FRAME_CONCURRENCY` | `2`   | Max simultaneous `ffmpeg` processes for agent frame/contact-sheet extraction. |
 | `NODE_ENV`      | —       | Set to `production` in the Docker image; enables serving the built frontend. |
