@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- MotionBase now requires Node.js 22 or later. CI and the Docker image use Node.js 22 LTS.
+
 ## [0.12.0]
 
 ### Added

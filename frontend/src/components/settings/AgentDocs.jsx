@@ -206,7 +206,7 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
 
             <p className="text-xs font-medium">Option 2: local program (stdio)</p>
             <Code label="Copy config">{cfgStdio}</Code>
-            <p className="text-xs text-muted-foreground">Needs this repo cloned (<code>cd mcp && npm install</code>) and Node 20+. Or run the copy inside the MotionBase container, with no clone:</p>
+            <p className="text-xs text-muted-foreground">Needs this repo cloned (<code>cd mcp && npm install</code>) and Node 22+. Or run the copy inside the MotionBase container, with no clone:</p>
             <Code label="Copy commands">{cfgDocker}</Code>
             <p className="text-xs text-muted-foreground">Tools: status, taxonomy, list/get files, view contact sheet and frames, claim/release, update files (with dry run), create categories/tags/folders, recent activity. Same safety rules as the API: it cannot delete anything.</p>
           </TabsContent>
