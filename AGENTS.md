@@ -4,7 +4,7 @@ Shared by every coding agent working in this repo: Codex reads this file and Cla
 
 ## Layout
 
-- `backend/`: Node 20+ (ESM; Node 22 locally, CI and Docker on 20) + Express + SQLite (`better-sqlite3`). The entry point is `src/index.js` and the app is `src/app.js`. HTTP handlers live in `src/routes/`, logic in `src/services/`, the agent API in `src/agent/`, and the schema and migrations in `src/db/`.
+- `backend/`: Node 22 (ESM) + Express + SQLite (`better-sqlite3`). The entry point is `src/index.js` and the app is `src/app.js`. HTTP handlers live in `src/routes/`, logic in `src/services/`, the agent API in `src/agent/`, and the schema and migrations in `src/db/`.
 - `frontend/`: React 19 + Vite + Tailwind v4 + shadcn/ui (Base UI, not Radix). Plain JavaScript, no TypeScript, and `@` = `frontend/src`. Read `frontend/DESIGN_NOTES.md` before UI work.
 - `mcp/`: the MCP server (stdio, also mounted by the backend at `/mcp`).
 - `scripts/`: the Python catalog worker and telemetry (stdlib, Python 3.10+).
