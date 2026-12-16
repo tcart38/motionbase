@@ -313,7 +313,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     async (a) => text(await call('POST', '/files/delete', { body: a })))
 
   tool('motionbase_rename_file',
-    'Rename a video file on disk and in the library (keeps the extension if you leave it out; refuses names that already exist).' + undoNote,
+    'Rename a video in its directory. Use a basename without a leading dot, .., slash, backslash or NUL. The 200-character limit includes the extension, which is preserved if omitted. Existing names are refused.' + undoNote,
     { id: z.number().int(), filename: z.string(), dry_run: z.boolean().optional() },
     async ({ id, ...b }) => text(await call('POST', `/files/${id}/rename`, { body: b })))
 

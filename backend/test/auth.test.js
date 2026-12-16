@@ -39,6 +39,20 @@ test('login off: nothing changes, open access, accounts are not required', async
   assert.equal(mig.value, 'false')
 })
 
+test('login off blocks cross-origin and non-JSON writes without granting CORS', async () => {
+  const origin = { Origin: 'https://other.example' }
+  const url = '/API/tokens'
+  for (const method of ['GET', 'OPTIONS']) {
+    const r = await t.api(method, url, undefined, origin)
+    assert.equal(r.headers.get('access-control-allow-origin'), null)
+  }
+  assert.equal((await t.post(url, { name: 'blocked' }, origin)).status, 403)
+  assert.equal((await t.post(url, { name: 'blocked' }, { ...origin, 'X-Forwarded-Host': 'other.example' })).status, 403)
+  assert.equal((await t.post('/api/auth/setup', { username: 'blocked', password: PW }, origin)).status, 403)
+  assert.equal((await t.post(url, {}, { 'Content-Type': 'text/plain' })).status, 403)
+  assert.equal((await t.post(url, { name: 'allowed' }, { Origin: t.baseUrl })).status, 201)
+})
+
 test('setup validates, creates the admin, turns login on and signs in', async () => {
   assert.equal((await t.post('/api/auth/setup', { username: 'admin', password: 'short' })).status, 400)
   assert.equal((await t.post('/api/auth/setup', { username: 'a b', password: PW })).status, 400)
@@ -79,6 +93,22 @@ test('Secure cookie when the request is https behind a proxy', async () => {
   assert.match(cookieOf(r).raw, /; Secure/)
 })
 
+test('mixed-case reads and writes require a session', async () => {
+  const id = addFile(t, 'case.mp4')
+  const url = `/API/FiLeS/${id}`
+  for (const path of [url, '/aPi/FILES', '/ThUmBnAiLs/1.jpg']) {
+    assert.equal((await t.get(path)).status, 401, path)
+  }
+  assert.equal((await t.patch(url, { notes: 'blocked' })).status, 401)
+  assert.equal((await t.post('/API/files/trash', { file_ids: [id] })).status, 401)
+  const headers = as((await login('admin')).c)
+  const file = await t.get(url, headers)
+  assert.equal(file.status, 200)
+  assert.equal(file.data.deleted_at, null)
+  assert.notEqual(file.data.notes, 'blocked')
+  assert.equal((await t.patch(url, { notes: 'ok' }, headers)).data.notes, 'ok')
+})
+
 test('with login on: 401 without a session; bearer-token agent API and public paths still work', async () => {
   for (const u of ['/api/files', '/api/tags', '/api/settings', '/api/tokens', '/api/users', '/api/folders']) {
     const r = await t.get(u)
@@ -95,10 +125,11 @@ test('with login on: 401 without a session; bearer-token agent API and public pa
   assert.ok(tok.user_id)
   assert.equal(tok.owner.username, 'Admin')
   const bearer = { Authorization: `Bearer ${tok.token}` }
+  assert.equal((await t.post('/API/agent/v1/folders', { name: 'agent' }, { ...bearer, Origin: 'https://other.example' })).status, 201)
   assert.equal((await t.get('/api/agent/v1/status', bearer)).status, 200)
   assert.equal((await t.get('/api/agent/v1/status', as(c))).status, 401) // a cookie is not an agent credential
   // /mcp keeps bearer auth: no token -> its own 401 (not login_required)
-  const mcp = await t.post('/mcp', {})
+  const mcp = await t.post('/mcp', {}, { Origin: 'https://other.example' })
   assert.equal(mcp.status, 401)
   assert.equal(mcp.data.login_required, undefined)
 })
@@ -240,6 +271,21 @@ test('users: create, roles, guards, password reset, disabling', async () => {
   assert.equal(page.entries.length, 2)
   assert.ok(page.next_before)
   assert.ok((await t.get(`/api/admin/audit?limit=2&before=${page.next_before}`, A)).data.entries.every((e) => e.id < page.next_before))
+})
+
+test('missing-file cleanup requires an admin and confirmed absence', async () => {
+  const admin = as((await login('admin')).c)
+  const user = as((await login('bob', 'a brand new password')).c)
+  const id = addFile(t, 'present.mp4')
+  const url = `/api/files/${id}`
+  assert.equal((await t.del(url, admin)).status, 409)
+  t.db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(id)
+  assert.equal((await t.del(url, admin)).status, 409) // the file came back after a scan
+  const { unlinkSync } = await import('fs')
+  unlinkSync(path.join(t.mediaDir, 'present.mp4'))
+  assert.equal((await t.del(url, user)).status, 403)
+  assert.equal((await t.del(url, admin)).status, 200)
+  assert.equal((await t.del(url, admin)).status, 404)
 })
 
 test('last-admin and self-disable guards', async () => {

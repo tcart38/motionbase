@@ -5,15 +5,14 @@
 //   - is applied all-or-nothing,
 //   - is written to the activity log with a journal of inverse steps (see journal.js) so it can be undone.
 import { mergeMomentTags, removeMomentTags } from './moments.js'
-import { existsSync, renameSync } from 'fs'
-import path from 'path'
+import { renameSync } from 'fs'
 import { HttpError } from './errors.js'
 import { Journal } from './journal.js'
 import { logActivity } from './activity.js'
 import { recordEvent, actorFromAgent } from './history.js'
 import { expandGroups, parseIds } from './groups.js'
 import { findByPath, getFolder, getPathMap, descendantIds, renameFolder, moveFolder, deleteFolder } from './folders.js'
-import { SOURCE_COLUMNS } from './fileMutations.js'
+import { SOURCE_COLUMNS, renameTarget } from './fileMutations.js'
 
 const ROLLBACK = Symbol('rollback')
 const isTrue = (v) => v === true
@@ -75,15 +74,8 @@ export function renameFile(db, agent, { file_id, filename, dry_run = false }) {
   if (!Number.isInteger(file_id)) throw new HttpError(400, 'file_id must be an integer')
   return runOp(db, agent, 'files.rename', { dry_run }, ({ journal, live, by }) => {
     const [file] = liveFiles(db, [file_id])
-    let name = typeof filename === 'string' ? filename.trim() : ''
-    if (!name) throw new HttpError(400, 'filename is required')
-    if (/[\\/\x00]/.test(name) || name === '.' || name === '..' || name.startsWith('.')) throw new HttpError(400, 'filename cannot contain slashes or start with a dot')
-    const ext = path.extname(file.filename)
-    if (ext && !path.extname(name)) name += ext // keep the extension when none is given
-    if (name.length > 200) throw new HttpError(400, 'filename must be at most 200 characters')
-    const to = path.join(path.dirname(file.filepath), name)
+    const { name, to } = renameTarget(db, file, filename)
     if (to === file.filepath) return { summary: { file_id, filename: name, unchanged: true } }
-    if (existsSync(to) || db.prepare('SELECT 1 FROM files WHERE filepath = ?').get(to)) throw new HttpError(409, `A file named "${name}" already exists in that folder`)
     journal.set('files', file.id, ['filename', 'filepath'])
     db.prepare('UPDATE files SET filename = ?, filepath = ? WHERE id = ?').run(name, to, file.id)
     if (live) { renameSync(file.filepath, to); journal.renamed(file.filepath, to) }

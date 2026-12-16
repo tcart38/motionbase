@@ -54,6 +54,7 @@ test('rename keeps the extension, refuses clashes, and undo renames back on disk
   assert.ok(existsSync(path.join(ctx.mediaDir, 'ren-new.mp4')) && !existsSync(path.join(ctx.mediaDir, 'ren-old.mp4')))
   assert.equal((await ctx.post(`${A}/files/${id}/rename`, { filename: 'ren-taken.mp4' }, H)).status, 409)
   assert.equal((await ctx.post(`${A}/files/${id}/rename`, { filename: '../evil.mp4' }, H)).status, 400)
+  assert.equal((await ctx.post(`${A}/files/${id}/rename`, { filename: 'bad..name.mp4' }, H)).status, 400)
   r = await ctx.post(`${A}/files/${id}/rename`, { filename: 'dry.mp4', dry_run: true }, H)
   assert.equal(r.data.applied, false)
   assert.ok(existsSync(path.join(ctx.mediaDir, 'ren-new.mp4')))

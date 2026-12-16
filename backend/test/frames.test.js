@@ -63,9 +63,11 @@ test('frames, contact sheet (needs ffmpeg)', { skip: !hasFfmpeg && 'ffmpeg not i
   assert.equal((await ctx.get(`${A}/files/${img}/frames/0.jpg`, H)).status, 200)
 
   // cache invalidated on delete
-  const { existsSync } = await import('fs')
+  const { existsSync, unlinkSync } = await import('fs')
   const dir = path.join(ctx.dataDir, 'frames', String(vid))
   assert.ok(existsSync(dir))
-  await ctx.del(`/api/files/${vid}`)
+  unlinkSync(path.join(ctx.mediaDir, 'clip.mp4'))
+  ctx.db.prepare('UPDATE files SET is_missing = 1 WHERE id = ?').run(vid)
+  assert.equal((await ctx.del(`/api/files/${vid}`)).status, 200)
   assert.equal(existsSync(dir), false)
 })

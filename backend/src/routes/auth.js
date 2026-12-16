@@ -8,7 +8,7 @@ import { requireUser } from '../middleware/session.js'
 import {
   SESSION_COOKIE, areSignupsEnabled, audit, recordSignup, signupLimited, signupsRequireApproval, clearFailures, clearSessionCookie, countUsers, createSession, createUser,
   deleteSessionByToken, deleteUserSessions, fakeVerify, getUser, getUserByName, isAuthEnabled, parseCookies,
-  publicUser, rateLimited, recordFailure, setAuthEnabled, setPassword, setSessionCookie, userActor,
+  prepareUserInsert, publicUser, rateLimited, recordFailure, setAuthEnabled, setPassword, setSessionCookie, userActor,
   validateDisplayName, validatePassword, verifyPassword,
 } from '../services/auth.js'
 
@@ -77,15 +77,24 @@ router.get('/directory', (req, res) => {
 // First run: creates the first admin, turns login on and signs them in.
 router.post('/setup', wrap(async (req, res) => {
   const db = getDb()
-  if (countUsers(db) > 0) throw new HttpError(409, 'Setup is already done. Use enable to turn login on again.')
+  const checkSetup = () => {
+    if (countUsers(db) > 0) throw new HttpError(409, 'Setup is already done. Use enable to turn login on again.')
+  }
+  checkSetup()
   const { username, display_name, password } = req.body || {}
-  const user = await createUser(db, { username, display_name, password, role: 'admin' })
-  setAuthEnabled(db, true)
-  audit(db, userActor(user), 'user_created', { id: user.id, username: user.username, role: 'admin', setup: true })
-  audit(db, userActor(user), 'login_enabled')
-  startSession(req, res, user)
-  audit(db, userActor(user), 'login', { username: user.username })
-  res.status(201).json({ user: publicUser(getUser(db, user.id)) })
+  const insert = await prepareUserInsert(db, { username, display_name, password, role: 'admin' })
+  const { user, token } = db.transaction(() => {
+    checkSetup()
+    const user = insert()
+    setAuthEnabled(db, true)
+    audit(db, userActor(user), 'user_created', { id: user.id, username: user.username, role: 'admin', setup: true })
+    audit(db, userActor(user), 'login_enabled')
+    const token = createSession(db, user.id, req.headers['user-agent'])
+    audit(db, userActor(user), 'login', { username: user.username })
+    return { user: publicUser(getUser(db, user.id)), token }
+  }).immediate()
+  setSessionCookie(req, res, token)
+  res.status(201).json({ user })
 }))
 
 // Login is off but accounts exist: an admin proves who they are to turn it back on.

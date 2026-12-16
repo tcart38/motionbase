@@ -123,8 +123,8 @@ test('import-from-disk mirrors directory structure', async () => {
   assert.ok(tree.find((x) => x.name === '2024' && x.parent_id === tree.find((y) => y.name === 'Client').id))
 })
 
-test('delete file removes thumbnail and cached frames', async () => {
-  const id = addFile(ctx, 'del.mp4')
+test('missing-file cleanup removes thumbnail and cached frames', async () => {
+  const id = addFile(ctx, 'del.mp4', { filepath: path.join(ctx.mediaDir, 'del.mp4'), is_missing: 1 })
   const thumb = path.join(ctx.dataDir, 'thumbnails', `${id}.jpg`)
   mkdirSync(path.dirname(thumb), { recursive: true })
   writeFileSync(thumb, 'x')
@@ -132,7 +132,7 @@ test('delete file removes thumbnail and cached frames', async () => {
   const fdir = path.join(ctx.dataDir, 'frames', String(id))
   mkdirSync(fdir, { recursive: true })
   writeFileSync(path.join(fdir, 'f.jpg'), 'x')
-  await ctx.del(`/api/files/${id}`)
+  assert.equal((await ctx.del(`/api/files/${id}`)).status, 200)
   const { existsSync } = await import('fs')
   assert.equal(existsSync(thumb), false)
   assert.equal(existsSync(fdir), false)

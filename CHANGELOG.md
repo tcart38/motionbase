@@ -4,6 +4,10 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Security
+- Protected routes require login regardless of path casing. Web writes check origins even with login off, and the server no longer grants open CORS access. First setup creates only one admin. `TRUST_PROXY` now counts hops, with `true` meaning one.
+- File renames reject unsafe or occupied names and web edits roll back on failure. Only admins can remove missing records, and the file must still be absent.
+
 ### Changed
 - MotionBase now requires Node.js 22 or later. CI and the Docker image use Node.js 22 LTS.
 

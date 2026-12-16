@@ -7,8 +7,6 @@ import {
 const PUBLIC = [
   /^\/api\/auth\/(status|login|setup|enable|signup)$/,
   /^\/api\/health$/,
-  /^\/api\/agent\/v1(\/|$)/,
-  /^\/mcp(\/|$)/,
 ]
 const guarded = (p) => p.startsWith('/api/') || p === '/api' || p.startsWith('/thumbnails')
 const isPublic = (p) => PUBLIC.some((re) => re.test(p))
@@ -22,11 +20,12 @@ function csrfProblem(req) {
   if (origin !== undefined) {
     let host = null
     try { host = new URL(origin).host } catch { /* "null" etc. */ }
-    const allowed = [req.headers.host, req.headers['x-forwarded-host']].filter(Boolean)
+    const allowed = [req.headers.host]
+    if (req.app.get('trust proxy')) allowed.push(req.headers['x-forwarded-host'])
     if (!host || !allowed.includes(host)) return 'Cross-origin request blocked'
   }
   const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding']
-  if (hasBody && !req.is('json') && !(req.path === '/api/upload' && req.is('multipart/form-data'))) {
+  if (hasBody && !req.is('json') && !(/^\/api\/upload\/?$/i.test(req.path) && req.is('multipart/form-data'))) {
     return 'Content-Type must be application/json'
   }
   return null
@@ -38,10 +37,10 @@ export function sessionMiddleware(req, res, next) {
   const db = getDb()
   req.authEnabled = isAuthEnabled(db)
   req.user = null
-  if (!req.authEnabled || !guarded(req.path)) return next()
+  const path = req.path.toLowerCase() // Express matches route prefixes case-insensitively.
+  if (!guarded(path) || /^\/api\/agent\/v1(\/|$)/.test(path)) return next()
 
-  const agentPath = /^\/api\/agent\/v1(\/|$)/.test(req.path) || /^\/mcp(\/|$)/.test(req.path)
-  if (!agentPath) {
+  if (req.authEnabled) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE]
     const s = resolveSession(db, token)
     if (s) {
@@ -52,13 +51,12 @@ export function sessionMiddleware(req, res, next) {
     }
   }
 
-  const authPost = /^\/api\/auth\/(login|setup|enable|signup)$/.test(req.path)
-  if (req.user || authPost) {
-    const problem = csrfProblem(req)
-    if (problem) return res.status(403).json({ error: problem })
+  if (req.authEnabled && !req.user && !isPublic(path)) {
+    return res.status(401).json({ error: 'Login required', login_required: true })
   }
-  if (isPublic(req.path) || req.user) return next()
-  res.status(401).json({ error: 'Login required', login_required: true })
+  const problem = csrfProblem(req)
+  if (problem) return res.status(403).json({ error: problem })
+  next()
 }
 
 // 401 unless signed in (when login is off there is no user, so account routes say so).

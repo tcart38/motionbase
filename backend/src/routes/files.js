@@ -1,12 +1,12 @@
 import { similar } from '../services/visualSimilarity.js'
 import { Router } from 'express'
-import { createReadStream, statSync, renameSync, existsSync, rmSync } from 'fs'
+import { createReadStream, statSync, renameSync, lstatSync, rmSync } from 'fs'
 import path from 'path'
 import { getDb } from '../db/index.js'
 import { orderBy, sortKeys, keySelect, afterKeys, encodeCursor, decodeCursor, buildFileFilter, attachTags, getFileWithTags, collapsedSource } from '../services/fileQuery.js'
 import { config } from '../config.js'
 import { HttpError } from '../services/errors.js'
-import { applyFileUpdate, validateChanges } from '../services/fileMutations.js'
+import { applyFileUpdate, renameTarget, validateChanges } from '../services/fileMutations.js'
 import { requireAdmin } from '../middleware/session.js'
 import { actorFromReq, recordEvent, getHistory } from '../services/history.js'
 import { audit, userActor } from '../services/auth.js'
@@ -274,34 +274,36 @@ router.patch('/:id', (req, res) => {
 
   const { needs_tagging, tag_ids, filename, is_favorite, notes, folder_id, mark_reviewed } = req.body
 
-  if (filename !== undefined) {
-    const newName = String(filename).trim()
-    if (!newName) return res.status(400).json({ error: 'Filename cannot be empty' })
-    const newFilepath = path.join(path.dirname(file.filepath), newName)
-    if (newFilepath !== file.filepath) {
-      if (existsSync(newFilepath)) return res.status(409).json({ error: 'A file with that name already exists' })
-      try {
-        renameSync(file.filepath, newFilepath)
-      } catch (err) {
-        return res.status(500).json({ error: 'Could not rename file: ' + err.message })
-      }
-      db.prepare('UPDATE files SET filename = ?, filepath = ? WHERE id = ?').run(newName, newFilepath, file.id)
-      recordEvent(db, file.id, actorFromReq(req), 'renamed', { from: file.filename, to: newName })
-    }
-  }
-
   const changes = { needs_tagging, tag_ids, is_favorite, notes, folder_id, mark_reviewed }
   validateChanges(db, changes)
-  db.transaction(() => applyFileUpdate(db, file, changes, { by: actorFromReq(req) }))()
+  const target = filename === undefined ? null : renameTarget(db, file, filename)
+  const by = actorFromReq(req)
+  let moved = false
+  try {
+    db.transaction(() => {
+      applyFileUpdate(db, file, changes, { by })
+      if (!target || target.to === file.filepath) return
+      renameSync(file.filepath, target.to)
+      moved = true
+      db.prepare('UPDATE files SET filename = ?, filepath = ? WHERE id = ?').run(target.name, target.to, file.id)
+      recordEvent(db, file.id, by, 'renamed', { from: file.filename, to: target.name })
+    })()
+  } catch (err) {
+    if (moved) renameSync(target.to, file.filepath)
+    throw err
+  }
 
   res.json(getFileWithTags(db, file.id))
 })
 
 // DELETE /api/files/:id — permanently remove a missing file record
-router.delete('/:id', (req, res) => {
+router.delete('/:id', requireAdmin, (req, res) => {
   const db = getDb()
   const file = db.prepare('SELECT * FROM files WHERE id = ?').get(req.params.id)
   if (!file) return res.status(404).json({ error: 'Not found' })
+  if (file.is_missing !== 1 || lstatSync(file.filepath, { throwIfNoEntry: false })) {
+    throw new HttpError(409, 'Only missing files can be removed')
+  }
   db.prepare('DELETE FROM files WHERE id = ?').run(file.id)
   if (file.group_id) dissolveIfSmall(db, file.group_id, actorFromReq(req), { countTrashed: true })
   audit(db, userActor(req.user), 'purge', { count: 1, record_only: true, files: [{ id: file.id, filename: file.filename }] })

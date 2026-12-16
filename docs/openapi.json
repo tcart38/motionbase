@@ -495,7 +495,8 @@
                 "type": "object",
                 "properties": {
                   "filename": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Basename without a leading dot, .., slash, backslash or NUL. Maximum 200 characters including the extension, preserved if omitted."
                   },
                   "confirm": {
                     "type": "boolean",

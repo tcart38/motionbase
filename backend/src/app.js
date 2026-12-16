@@ -1,6 +1,5 @@
 import catalogRouter from './routes/catalog.js'
 import express from 'express'
-import cors from 'cors'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { config } from './config.js'
@@ -32,8 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // Builds the Express app. The database must already be initialised (initDb()).
 export function createApp({ serveFrontend = config.isProd } = {}) {
   const app = express()
-  if (config.trustProxy) app.set('trust proxy', true)
-  app.use(cors())
+  app.set('trust proxy', config.trustProxy)
   // The metadata restore route takes a much larger JSON body; it parses its own (after the admin check).
   const smallJson = express.json({ limit: '2mb' })
   app.use((req, res, next) => (req.path === '/api/import/metadata' ? next() : smallJson(req, res, next)))

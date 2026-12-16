@@ -186,7 +186,7 @@ All of these take `dry_run` and return `{action, applied, dry_run, needs_confirm
 | Endpoint | Body | Notes |
 |---|---|---|
 | `POST /files/delete` | `{file_ids, expand_groups?, confirm}` | Soft delete to the Trash; nothing leaves the disk; no purge for agents. |
-| `POST /files/{id}/rename` | `{filename}` | Renames on disk; keeps the extension if omitted; 409 if the name exists. |
+| `POST /files/{id}/rename` | `{filename}` | Use a basename up to 200 characters including the extension. No leading dot, `..`, slash, backslash or NUL. An omitted extension is preserved. Returns 409 for a collision on disk or in the library. |
 | `POST /files/merge` | `{keep_id, merge_ids, confirm}` | Tags added to the keeper (its single-select choices win), notes appended under "Merged from", empty source fields and favorite carried over; merged files go to the Trash. |
 | `POST /files/bulk-update` | `{filter, changes, create_missing?, dry_run?, confirm?}` | `filter` takes the list filters (status, folder, subfolders, tags, search, favorites, uploader, has_source, source_post_id, duration_min, duration_max); at least one. `changes` are the update fields. Max 2000 matches; more than 25 need `confirm`. The preview returns `matched`, `sample_file_ids`, `preview`. |
 | `POST /taxonomy/edit` | `{action, ...}` | Actions `rename_category`, `update_category` (description, selection), `rename_tag`, `update_tag`, `move_tag` (`to_category`), `merge_tags` (`into_tag`, `into_category?`), `merge_categories` (`into_category`), `delete_tag`, `delete_category`, `reorder_categories`, `reorder_tags` (`order`). merge_* and delete_* need `confirm`. Single-select categories are protected: a move or merge that would leave a file with two tags is refused (422). |
