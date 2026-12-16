@@ -76,7 +76,7 @@ Download the original with one full GET and verify its byte length. Range reques
 | | **URL (remote, streamable HTTP)** — recommended | **Local program (stdio)** |
 |---|---|---|
 | Where it runs | Inside MotionBase, at `http://HOST:PORT/mcp` | On the computer running your AI tool (the tool launches it) |
-| Install | Nothing | Node 20+ and the `mcp/` folder (or run the copy in the Docker image over `docker exec` / SSH) |
+| Install | Nothing | Node 22+ and the `mcp/` folder (or run the copy in the Docker image over `docker exec` / SSH) |
 | Auth | `Authorization: Bearer mb_...` header | `MOTIONBASE_TOKEN` environment variable |
 | Works from | Any machine that can reach the server | The machine that runs the program (it calls MotionBase over HTTP) |
 | Supported by | Remote-capable clients (Claude Code, Cursor, VS Code, Windsurf, Gemini CLI, ...) | Every MCP client, including local-only ones |

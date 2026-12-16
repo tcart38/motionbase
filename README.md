@@ -21,13 +21,13 @@ A self-hosted library for motion and graphic design inspiration. MotionBase watc
 
 ## Tech stack
 
-- **Backend**: Node.js 20+ and Express, SQLite via `better-sqlite3` with versioned migrations (`PRAGMA user_version`, automatic pre-upgrade backup), `ffprobe`/`ffmpeg` for metadata, thumbnails and agent frames, `yt-dlp` for URL imports. Tests use `node:test`.
+- **Backend**: Node.js 22+ and Express, SQLite via `better-sqlite3` with versioned migrations (`PRAGMA user_version`, automatic pre-upgrade backup), `ffprobe`/`ffmpeg` for metadata, thumbnails and agent frames, `yt-dlp` for URL imports. Tests use `node:test`.
 - **Frontend**: React 19, Vite 5 and Tailwind CSS v4. UI built on [shadcn/ui](https://ui.shadcn.com) (Base UI primitives, preset `b7CSfRACu`, Remix icons, Inter font), TanStack Query for data fetching, react-router 6, sonner toasts and cmdk for the command palette. Plain JavaScript (no TypeScript). See `frontend/DESIGN_NOTES.md`.
 - **Deployment**: single Docker image (multi-stage build bundles the frontend into the backend's static assets). Every push to `main` auto-builds and publishes the image to GitHub Container Registry as `ghcr.io/tcart38/motionbase:latest` via GitHub Actions (`.github/workflows/docker-publish.yml`).
 
 ## Running locally (development)
 
-Requires Node.js 20+ (22 recommended) and `ffmpeg` on your `PATH` (thumbnails, metadata, agent frames). URL imports need Python and yt-dlp. Catalog worker tests and supervised analysis need Python 3.10+. The repo uses npm.
+Requires Node.js 22+ and `ffmpeg` on your `PATH` (thumbnails, metadata, agent frames). URL imports need Python and yt-dlp. Catalog worker tests and supervised analysis need Python 3.10+. The repo uses npm.
 
 ```bash
 # Backend

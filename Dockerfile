@@ -1,5 +1,5 @@
 # ── Stage 1: build frontend ──────────────────────────────────────────────────
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json* ./
@@ -27,7 +27,7 @@ RUN mkdir -p /out && cp build/bin/whisper-cli /out/ && \
     fi
 
 # ── Stage 3: runtime ──────────────────────────────────────────────────────────
-FROM node:20-alpine AS runtime
+FROM node:22-alpine AS runtime
 
 # Install ffmpeg, Python, and yt-dlp
 RUN apk add --no-cache ffmpeg python3 py3-pip && \
