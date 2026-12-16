@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'fs'
+import { writeFileSync, utimesSync } from 'fs'
 import path from 'path'
 import { startTestServer, addFile } from './helpers.js'
 import { signDownload, verifyDownload } from '../src/services/downloadLinks.js'
@@ -135,4 +135,23 @@ test('no link is issued for a file flagged missing', async () => {
   assert.equal((await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, H)).status, 404)
   ctx.db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(id)
   assert.equal((await ctx.post(`/api/agent/v1/files/${id}/download-url`, {}, H)).status, 200)
+})
+
+test('download links reject replacements before and after scanning', async () => {
+  const { runScan } = await import('../src/services/scanner.js')
+  const file = addFile(ctx, 'replace.mp4')
+  const pathOnDisk = path.join(ctx.mediaDir, 'replace.mp4')
+  const issue = () => ctx.post(`/api/agent/v1/files/${file}/download-url`, {}, H)
+  utimesSync(pathOnDisk, 100, 100)
+  const { url } = (await issue()).data
+  writeFileSync(pathOnDisk, 'y')
+  utimesSync(pathOnDisk, 200, 200)
+  assert.equal((await fetch(url)).status, 404)
+  assert.equal((await issue()).status, 409)
+  writeFileSync(pathOnDisk, 'longer')
+  utimesSync(pathOnDisk, 100, 100)
+  assert.equal((await rangeOf(url, 'bytes=0-1')).status, 404)
+  await runScan()
+  assert.equal((await fetch(url)).status, 403)
+  assert.equal(await (await fetch((await issue()).data.url)).text(), 'longer')
 })

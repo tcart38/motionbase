@@ -758,6 +758,9 @@
           },
           "404": {
             "description": "Not found, trashed or missing on disk"
+          },
+          "409": {
+            "description": "Media changed on disk since the last scan; rescan first"
           }
         }
       }

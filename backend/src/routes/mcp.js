@@ -27,10 +27,7 @@ router.post('/', agentAuth, async (req, res, next) => {
   try {
     const { handleMcpHttp } = await load()
     const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '')[1]
-    const fwd = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim()
-    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || req.protocol
-    const publicBase = config.publicUrl || `${proto}://${fwd || req.get('host')}`
-    await handleMcpHttp(req, res, { baseUrl: `http://127.0.0.1:${config.port}`, token, publicBase })
+    await handleMcpHttp(req, res, { baseUrl: `http://127.0.0.1:${config.port}`, token, publicBase: publicBase(req) })
   } catch (err) {
     if (res.headersSent) return
     if (/not found|Cannot find/i.test(err.message)) return res.status(501).json({ error: 'MCP server is not installed in this build (run npm install in mcp/)' })
