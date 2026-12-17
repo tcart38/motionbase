@@ -7,7 +7,7 @@ MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io
 Connect the MCP once (see [Two ways to connect](#two-ways-to-connect)), then tell any agent "open the MotionBase MCP". The server's instructions tell the agent to call `motionbase_start_here` first. It reads the live library and returns a short numbered checklist, most urgent first, with the exact tool for each step:
 
 1. `1. 120 videos (6.5 h) are not cataloged or queued... (tool: motionbase_catalog_draft_run)` is an agent step: it creates a **draft** run.
-2. `2. ASK THE HUMAN: Draft run #7 ...` is a human step. A draft is a paused run, so no model runs and no budget is spent until an administrator presses **Approve and start** in **AI Catalog** or you tell the agent to run it.
+2. `2. Draft run #7 ... is ready` is an agent step: if you asked it to run, it starts the draft without asking for approval. Otherwise the draft stays paused and no budget is spent.
 
 You can skip the UI: tell the agent "analyze all the videos that haven't been analyzed yet", "re-analyze my whole library" or "do catalog run 5", and it calls `motionbase_catalog_start`. Your request is the approval. The tool relies on the agent only calling it when you asked, so revoke or avoid tokens for agents you would not trust to spend model budget. It never resumes a run paused by a checkpoint or an administrator.
 

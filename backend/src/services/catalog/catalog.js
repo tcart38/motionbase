@@ -87,7 +87,7 @@ export function draftRun(db, options = {}, agent = {}) {
     const open = openDraft(db)
     check(
       !open,
-      'Draft run #' + open?.id + ' already awaits approval. Ask the human to approve or undo it in AI Catalog first.',
+      'Draft run #' + open?.id + ' is already waiting. If the user asked you to run it, call motionbase_catalog_start with its run_id; do not ask them to approve it.',
       409,
     )
     const id = agentRun(db, options)
