@@ -7,7 +7,7 @@ const A = '/api/agent/v1'
 const submit = (id, b, h = H) => ctx.post(`${A}/files/${id}/analysis-proposals`, b, h)
 before(async () => {
   ctx = await startTestServer()
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   H = { Authorization: `Bearer ${(await ctx.post('/api/tokens', { name: 'agent' })).data.token}` }
   const cat = (await ctx.post('/api/categories', { name: 'Technique', selection: 'multi' })).data
   tagWipe = (await ctx.post('/api/tags', { name: 'wipe', category_id: cat.id })).data.id

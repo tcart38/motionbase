@@ -25,7 +25,7 @@ router.get('/', (req, res) => {
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [
-      'GET /start-here', 'GET /catalog', 'GET /catalog/backlog', 'POST /catalog/draft', 'GET /catalog/{id}/report', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
+      'GET /start-here', 'GET /catalog', 'GET /catalog/backlog', 'POST /catalog/draft', 'POST /catalog/start', 'GET /catalog/{id}/report', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
       'GET /status', 'GET /taxonomy', 'GET /files/{id}/moments', 'GET /moments/search', 'POST|GET /files/{id}/analysis-proposals',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',

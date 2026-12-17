@@ -14,6 +14,11 @@ export const MAX_TAGS = 30
 export function momentsEnabled(db) {
   return db.prepare("SELECT value FROM settings WHERE key = 'moments_enabled'").get()?.value === 'true'
 }
+// On unless turned off: agent moments are accepted as they arrive instead of waiting for a person.
+export function momentsAutoAccept(db) {
+  return db.prepare("SELECT value FROM settings WHERE key = 'moments_auto_accept'").get()?.value !== 'false'
+}
+
 export function requireMoments(db) {
   if (!momentsEnabled(db)) throw new HttpError(404, 'Moments are turned off (Settings, General)', { code: 'moments_disabled' })
 }

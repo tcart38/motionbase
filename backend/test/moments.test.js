@@ -23,7 +23,7 @@ test('moments are off by default and answer 404 with a code', async () => {
 })
 
 test('create, list, edit with revision check, delete, restore, undo', async () => {
-  assert.equal((await ctx.api('PUT', '/api/settings', { moments_enabled: true })).status, 200)
+  assert.equal((await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })).status, 200)
   const bad = (b) => ctx.post(`/api/files/${fileId}/moments`, b)
   assert.equal((await bad({ start_ms: 5000, end_ms: 5000, title: 'x' })).status, 400)
   assert.equal((await bad({ start_ms: 0, end_ms: 31000, title: 'x' })).status, 400)
@@ -80,14 +80,14 @@ test('turning the flag off hides moments without deleting them', async () => {
 })
 
 test('purging the file removes its moments; images are refused', async () => {
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const img = addFile(ctx, 'still.png', { file_type: 'image', duration: null })
   assert.equal((await ctx.post(`/api/files/${img}/moments`, { start_ms: 0, end_ms: 100, title: 'x' })).status, 422)
   assert.equal((await ctx.get('/api/files/9999/moments')).status, 404)
 })
 
 test('tag merge and delete keep moment tags consistent and undoable', async () => {
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const H = { Authorization: `Bearer ${(await ctx.post('/api/tokens', { name: 'agent' })).data.token}` }
   const f = addFile(ctx, 'merge.mp4', { duration: 20 })
   const a = (await ctx.post(`/api/files/${f}/moments`, { start_ms: 0, end_ms: 1000, title: 'm1', tag_ids: [tagA, tagB] })).data.moment
@@ -107,7 +107,7 @@ test('tag merge and delete keep moment tags consistent and undoable', async () =
 })
 
 test('export carries accepted moments and restore adds them back without touching existing ones', async () => {
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const f = addFile(ctx, 'portable.mp4', { duration: 12, file_size: 1234 })
   const a = (await ctx.post(`/api/files/${f}/moments`, { start_ms: 1000, end_ms: 2500, title: 'Keep me', description: 'd', sound_cue: 'whoosh', tag_ids: [tagA, tagB] })).data.moment
   await ctx.post(`/api/files/${f}/moments`, { start_ms: 4000, end_ms: 5000, title: 'Gone soon' })
@@ -152,7 +152,7 @@ test('a moment has a representative frame (middle of its range)', async (t) => {
   if (!hasFfmpeg) return t.skip('ffmpeg not installed')
   const { spawnSync } = await import('child_process')
   const path = await import('path')
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const out = path.join(ctx.mediaDir, 'real.mp4')
   spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=160x90:rate=10', '-pix_fmt', 'yuv420p', '-y', out])
   const f = addFile(ctx, 'real.mp4', { filepath: out, duration: 2 })

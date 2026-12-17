@@ -6,8 +6,11 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ### Changed
 - Importing from a URL no longer writes the author, link and caption into a video's notes. They appear in the player's **Info** tab as **Source URL**, **Author**, **Posted** and an expandable **Post description**. Notes already on existing videos are left as they are.
+- **Moments from agents are now accepted automatically** and searchable at once, instead of waiting for approval. Turn off **Settings → General → Add agent moments without asking me to approve them** to review them as before. Drafts already waiting stay in the Inbox. Undoing a catalog run still removes its untouched moments.
 
 ### Added
+- You can run cataloging entirely from your agent's chat: `motionbase_catalog_start` (`POST /api/agent/v1/catalog/start`) analyzes new videos, re-analyzes the whole library, or starts a draft when you ask. **This means an agent token can now start a run without an administrator pressing anything.** Runs paused by a checkpoint or an administrator still need an administrator.
+- Runs and each committed submission report a text `progress_bar` that agents show in chat.
 - Agents can start from `motionbase_start_here` (also `GET /api/agent/v1/start-here`): the MCP server now tells every client to call it first, and it returns a short prioritised checklist (setup gaps, uncataloged backlog, drafts awaiting approval, active runs, reviews, failed videos, failed imports) with the exact next tool and which steps need a human. New `motionbase_catalog_backlog` (`GET /catalog/backlog`) counts uncataloged videos, and `motionbase_catalog_draft_run` (`POST /catalog/draft`) queues them as a paused draft run that only an administrator can approve, so an agent cannot spend model budget on its own.
 - `CATALOG_AUTO_DRAFT_MIN=N` (off by default) drafts a catalog run after a scan once N videos are uncataloged and no run is open. It never starts the run.
 - `catalog_worker.py --follow` keeps serving approved runs and polls for the next one instead of exiting when a queue drains.
@@ -15,6 +18,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - `g c` opens the AI Catalog (administrators), alongside the other `g` shortcuts. The Inbox keys now share the app's keyboard handling and the "?" cheat sheet is the only shortcut list.
 
 ### Changed
+- AI Catalog is rebuilt around one screen: what to tell your agent, the current run with a single progress bar, its videos (collapsed unless they need you) and a list of all runs. Category rules moved to **Tag rules**, technical reports to **Run details**.
+- **New run** is a short form with a live count. Sampling, seeds, extra filters, confidence thresholds and budget fields are gone from the form (the API still accepts them, and budgets can be set when resuming).
+- Agent drafts now use the same review rules as runs made in the UI (approval for new tag names, attribution evidence, coverage records).
 - Large libraries scroll more smoothly: Library cards that are off screen skip layout and paint (`content-visibility`).
 - **MCP client config:** the stdio server files were renamed, `mcp/index.js` is now `mcp/stdio.js` (in Docker: `docker exec -i motionbase node /app/mcp/stdio.js`) and `mcp/src.js` is now `mcp/server.js`. Update the command in any MCP client config that runs the stdio server. The `/mcp` HTTP endpoint is unchanged.
 - The Python catalog worker moved from `scripts/` to `worker/`: run `python3 worker/catalog_worker.py`.

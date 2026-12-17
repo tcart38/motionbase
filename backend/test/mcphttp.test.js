@@ -159,7 +159,7 @@ test('Library, agent and MCP search find words unique to AI and accepted Moment 
   const file = (await ctx.get('/api/files/' + id)).data
   assert.equal(file.ai_description, args.ai_description)
   assert.equal(file.description, 'Original caption')
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const moment = await ctx.post('/api/files/' + id + '/moments', {
     start_ms: 100, end_ms: 900, title: 'Shift', description: 'A lenticular effect',
   })

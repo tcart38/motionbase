@@ -282,7 +282,7 @@ test('mocked supervisor preserves coverage, pricing and Moment drafts through ca
   const ctx = await fixture(t),
     { db } = ctx
   process.env.PORT = new URL(ctx.baseUrl).port
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const token = (await ctx.post('/api/tokens', { name: 'fixture', catalog_only: true })).data.token
   const id = addFile(ctx, 'original.mp4')
   const run = startRun(db, {

@@ -187,7 +187,7 @@ test.describe('moments', () => {
   })
   test('an agent suggestion waits for review, can be edited and accepted, and never marks the clip reviewed', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
-    await fetch(`${API_URL}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ moments_enabled: true }) })
+    await fetch(`${API_URL}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ moments_enabled: true, moments_auto_accept: false }) })
     const { files } = await (await fetch(`${API_URL}/api/files?search=alpha&limit=5`)).json()
     const id = files[0].id
     const reviewedBefore = files[0].reviewed_at ?? null

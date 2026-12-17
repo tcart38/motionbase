@@ -23,25 +23,25 @@ async function draft(name, index = 0) {
   )
 }
 
-test('the AI Catalog shows how many videos wait and opens the new run form', async ({ page }) => {
+test('the AI Catalog shows how many videos wait and what to tell an agent', async ({ page }) => {
   await page.route('**/api/catalog/backlog', (r) =>
     r.fulfill({ json: { videos: 7, total_duration: 9000, unknown_duration: 0, queued: 0, unqueued: 7, sample: [] } }),
   )
   await page.goto('/catalog')
   const notice = page.getByRole('status').filter({ hasText: 'not yet cataloged' })
   await expect(notice).toHaveText(/7 videos not yet cataloged \(about 2\.5 h\)/)
-  await notice.getByRole('button', { name: 'Catalog them' }).click()
-  await expect(page.getByRole('button', { name: 'Preview selection' })).toBeVisible()
-  await expect(page.getByRole('status').filter({ hasText: 'not yet cataloged' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Copy: Analyze all/ })).toBeVisible()
+  await page.getByRole('button', { name: 'New run' }).click()
+  await expect(page.getByRole('button', { name: 'Create run' })).toBeVisible()
 })
 
-test('the notice is hidden when nothing waits', async ({ page }) => {
+test('nothing waiting is said plainly', async ({ page }) => {
   await page.route('**/api/catalog/backlog', (r) =>
     r.fulfill({ json: { videos: 0, total_duration: 0, unknown_duration: 0, queued: 0, unqueued: 0, sample: [] } }),
   )
   await page.goto('/catalog')
   await expect(page.getByRole('button', { name: 'New run' })).toBeVisible()
-  await expect(page.getByText('not yet cataloged')).toHaveCount(0)
+  await expect(page.getByText('Every video is cataloged.')).toBeVisible()
 })
 
 test('a draft run is badged, counted in the sidebar and approved with Resume', async ({ page }) => {

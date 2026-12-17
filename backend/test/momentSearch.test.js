@@ -6,7 +6,7 @@ let ctx, H, f1, f2, f3, tag, tagFast, tagWipe, tagWide
 const A = '/api/agent/v1'
 before(async () => {
   ctx = await startTestServer()
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   H = { Authorization: `Bearer ${(await ctx.post('/api/tokens', { name: 'agent' })).data.token}` }
   const tech = (await ctx.post('/api/categories', { name: 'Technique', selection: 'multi' })).data
   const ratio = (await ctx.post('/api/categories', { name: 'Format', selection: 'multi' })).data
@@ -95,7 +95,7 @@ test('file search also finds accepted moment titles while the flag is on', async
   await ctx.api('PUT', '/api/settings', { moments_enabled: false })
   assert.equal((await ctx.get('/api/files?search=Closing&limit=10')).data.files.length, 0)
   assert.equal((await ctx.get('/api/moments/search?q=pill')).status, 404)
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
 })
 
 test('agent API: list a file\'s moments and search them', async () => {

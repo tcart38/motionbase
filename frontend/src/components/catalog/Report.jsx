@@ -93,12 +93,6 @@ export function Estimates({ run }) {
   const remains = run.counts.pending + run.counts.watching
   return (
     <div className="space-y-2">
-      {run.state === 'undone' && <p>This run was undone. Results below show its history.</p>}
-      {run.state !== 'undone' && run.pause_reason && !isDraft(run) && (
-        <p role="alert" className="rounded-md bg-muted p-2 font-medium">
-          Paused · {run.pause_reason}. Check results before resuming.
-        </p>
-      )}
       {run.state === 'finished' && (
         <p className="font-medium">
           Queue drained. Check review decisions, failures and coverage in the completion report.

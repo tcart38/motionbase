@@ -45,7 +45,7 @@ Click a moment to play just that range. The link button copies `/player/{id}?...
 Read: `GET /api/agent/v1/files/{id}/moments`, `GET /api/agent/v1/moments/search`, MCP `motionbase_get_moments` and `motionbase_search_moments`. Agents cannot create or edit real moments; they **propose** (below).
 
 ## Proposals: agents suggest, people decide
-`POST /api/agent/v1/files/{id}/analysis-proposals` (MCP `motionbase_propose_moments`) records what an agent saw as **drafts**:
+`POST /api/agent/v1/files/{id}/analysis-proposals` (MCP `motionbase_propose_moments`) records what an agent saw. **By default moments and their tags are accepted immediately** (setting `moments_auto_accept`); with it off they are saved as **drafts**. The description below of drafts and review applies to that case, and to suggested file descriptions, which always wait for a person:
 
 - `moments`: `start_ms`, `end_ms`, `title`, optional `description`, `sound_cue`, `tags` (existing tag ids or `"Category/name"`; unknown tags are skipped, never created), `confidence` (0 to 1) and `evidence`.
 - `fields`: a suggested file `description`.
@@ -82,7 +82,7 @@ The preview validates the entire decision and rolls it back. Committing writes t
 
 1. Review whole-video tag suggestions first. When you approve a name or merge an alias, matching labels on that video's unedited pending drafts become selectable. Unknown labels are retained in `unresolved_tags` and never create vocabulary on their own. If you accept a Moment first, unresolved labels stay in its proposal history. Add the tags manually later if needed.
 2. In AI Catalog, filter for pending Moment decisions. Open the suggestions for the run, audition the range, edit it if needed, choose tags and accept or reject. The same proposals appear in the Inbox and player. Each identifies its source through `run.catalog_run`. Accepted Moments return `catalog_run` in the session API. These proposals never write to the source caption.
-3. Check pending, accepted and rejected counts separately from the video queue. A successful analysis may have zero drafts, or drafts awaiting a person. There is no automatic acceptance.
+3. Check pending, accepted and rejected counts separately from the video queue. A successful analysis may have zero drafts, or drafts awaiting a person. With `moments_auto_accept` on (the default) they are accepted on arrival; delete any you do not want, and they will not be proposed again. Undo run also removes automatically accepted moments nobody has edited.
 
 **Undo run** withdraws only pristine pending proposals and their draft tag links. The file audit retains the withdrawn ranges and evidence without creating searchable content. Accepted or rejected decisions, separately edited or reopened drafts and manual Moments remain. Use the player for any further changes. Undoing a review through activity history fails if someone has edited the Moment since that decision. The catalog submission uses run undo exclusively, avoiding a second activity action that could delete decisions.
 
