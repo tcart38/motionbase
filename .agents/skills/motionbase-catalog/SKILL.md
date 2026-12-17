@@ -3,6 +3,8 @@ name: motionbase-catalog
 description: Review one authorized MotionBase AI Catalog run through MCP with original video, sound, tags, descriptions, coverage records and human-reviewed Moments. Also reconcile a run without claiming footage.
 ---
 
+Start every session by calling motionbase_start_here. Do what its checklist says, in order, and ask the human for steps marked ASK THE HUMAN. Queue new videos with motionbase_catalog_draft_run (a draft never starts; the human approves it in AI Catalog). Never start a worker or claim videos from a draft or paused run. When start_here says nothing needs doing, stop.
+
 Use Video Understanding for analysis. For a read-only audit, use only motionbase_catalog_runs and motionbase_catalog_report. Follow next_after through all pages of the requested run. Do not claim, download, renew or submit during an audit.
 
 ## Before viewing

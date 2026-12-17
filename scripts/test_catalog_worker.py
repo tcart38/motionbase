@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from catalog_worker import (supervise, Lease, Stop, ToolError, inspect_preview, parse_args,
-                            review, failure, mcp, Rejected, limit_time, prompt)
+                            review, failure, mcp, Rejected, limit_time, prompt, follow)
 from catalog_telemetry import Telemetry, price, token_usage
 
 
@@ -434,3 +434,115 @@ sys.exit(1)"""
                 self.exercise([], *flags)
                 self.worker.assert_not_called()
             self.assertEqual(self.results[0]["tokens"], 20)
+
+
+class Follow(unittest.TestCase):
+    def options(self, *flags):
+        options = parse_args(["--follow", "--owner", "w", "--model", "m", *flags])
+        options.state_dir = None
+        return options
+
+    def test_arguments(self):
+        self.assertEqual(self.options().follow_interval, 60)
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            parse_args([])
+        for argv in (["3", "--follow"], ["--follow", "--follow-interval", "0"]):
+            with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+                parse_args(argv)
+
+    def test_serves_each_approved_run_then_polls_and_stops_on_ctrl_c(self):
+        options = self.options("--follow-interval", "7")
+        listings = iter([
+            [dict(id=5, state="paused"), dict(id=4, state="active")],  # oldest active run first
+            [dict(id=4, state="finished")],                              # drained: nothing approved yet
+            [dict(id=4, state="finished")],                              # still nothing
+            [dict(id=9, state="active"), dict(id=8, state="active")],
+        ])
+        served, sleeps = [], []
+
+        def work(run_id, owner, model, call, wait, options):
+            served.append((run_id, options.run_id, owner, model))
+            return "finished"
+
+        def wait(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                options.shutdown.set()  # Ctrl+C while idle
+            return options.shutdown.is_set()
+
+        with redirect_stdout(io.StringIO()) as out:
+            reason = follow(options, lambda name: next(listings), wait, work)
+        self.assertEqual(served, [(4, 4, "w", "m")])
+        self.assertEqual(sleeps, [7, 7])
+        self.assertIsNone(reason)
+        self.assertEqual(out.getvalue().count('"status": "idle"'), 1)
+
+    def test_server_pauses_do_not_end_follow_but_operator_stops_do(self):
+        # (stop reason, state of the run afterwards, does follow end?)
+        for reason, state, ends in (
+                ("paused", "paused", False),
+                ("Quality checkpoint reached after 5 reviews", "paused", False),
+                ("catalog_next rejected. Check run state and MCP settings.", "paused", False),
+                ("Session video limit", "active", True),
+                ("Reached tokens budget", "active", True),
+                ("Repeated provider, coverage or transfer failures", "active", True)):
+            options = self.options()
+            served = []
+
+            def work(run_id, *args, **kwargs):
+                served.append(run_id)
+                if not ends:
+                    options.shutdown.set()
+                return reason
+
+            def call(name, served=served):
+                return [dict(id=2, state="active" if not served else state)]
+
+            with redirect_stdout(io.StringIO()):
+                result = follow(options, call, lambda s: None, work)
+            self.assertEqual(served, [2], reason)
+            self.assertEqual(result, reason if ends else None, reason)
+
+    def test_outage_while_listing_waits_and_retries(self):
+        options = self.options()
+        calls, sleeps = [], []
+
+        def call(name):
+            calls.append(name)
+            if len(calls) == 1:
+                raise ConnectionError("down")
+            options.shutdown.set()
+            return []
+
+        with redirect_stdout(io.StringIO()):
+            follow(options, call, sleeps.append, Mock())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps[0], 60)
+
+    def test_follow_reuses_limit_waits_inside_the_run(self):
+        options = self.options("--retries", "0", "--max-videos", "1")
+        sleeps, results = [], []
+        limit = failure("429", "rate_limit")
+        worker = Mock(side_effect=[dict(limit, reset_at=400), dict(outcome="review", tags=[], tokens=1)])
+
+        def call(name, **args):
+            if name == "catalog_runs":
+                return [dict(id=3, state="active")]
+            if name == "taxonomy":
+                return {}
+            if name == "catalog_next":
+                return dict(status="watch", file_id=1, filename="a.mp4", revision=1, lease="l")
+            if name == "catalog_renew":
+                return {}
+            if args["dry_run"]:
+                return preview(1, args["outcome"])
+            results.append(args)
+            return dict(state=args["outcome"])
+
+        def work(run_id, owner, model, call, wait, options):
+            return supervise(run_id, owner, model, call, worker, wait, options)
+
+        with redirect_stdout(io.StringIO()), patch("catalog_worker.time.time", return_value=100):
+            self.assertEqual(follow(options, call, sleeps.append, work), "Session video limit")
+        self.assertEqual(sleeps, [300])
+        self.assertEqual(len(results), 1)

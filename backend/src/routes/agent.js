@@ -1,6 +1,7 @@
 import { buildTaxonomy } from '../services/taxonomy.js'
 export { buildTaxonomy }
 import { agentCatalog } from './catalog.js'
+import { startHere } from '../services/startHere.js'
 import { Router } from 'express'
 import { existsSync, readFileSync } from 'fs'
 import path from 'path'
@@ -54,7 +55,7 @@ router.get('/', (req, res) => {
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [
-      'GET /catalog', 'GET /catalog/{id}/report', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
+      'GET /start-here', 'GET /catalog', 'GET /catalog/backlog', 'POST /catalog/draft', 'GET /catalog/{id}/report', 'POST /catalog/next', 'POST /catalog/renew', 'POST /catalog/submit', 'POST /catalog/sequence',
       'GET /status', 'GET /taxonomy', 'GET /files/{id}/moments', 'GET /moments/search', 'POST|GET /files/{id}/analysis-proposals',
       'GET /files', 'GET /files/{id}', 'PATCH /files/{id}',
       'GET /duplicates', 'POST /match',
@@ -77,7 +78,7 @@ router.get('/openapi.json', (req, res) => res.json(buildOpenApi(version)))
 router.use(agentAuth)
 router.use('/catalog', agentCatalog)
 router.use((req,res,next) => {
-  if (!req.agent.catalogOnly || (req.method === 'GET' && ['/taxonomy','/status','/style-guide'].includes(req.path))) return next()
+  if (!req.agent.catalogOnly || (req.method === 'GET' && ['/taxonomy','/status','/style-guide','/start-here'].includes(req.path))) return next()
   res.status(403).json({error:'Catalog-only token. Use motionbase_catalog_next and motionbase_catalog_submit.'})
 })
 
@@ -175,6 +176,8 @@ function serializeFiles(db, rows) {
 const fileById = (db, id) => serializeFiles(db, [requireFile(db, id)])[0]
 
 // ---- status / taxonomy -------------------------------------------------------
+
+router.get('/start-here', (req, res) => res.json(startHere(getDb(), req.agent)))
 
 router.get('/status', wrap(async (req, res) => {
   const db = getDb()

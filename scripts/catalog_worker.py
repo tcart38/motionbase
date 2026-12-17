@@ -1,5 +1,6 @@
 """Opt-in MotionBase supervisor. One bounded, read-only Codex session per original."""
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -622,12 +623,9 @@ def supervise(run_id, owner, model, call=mcp, analyze=review, wait=time.sleep, o
                 raise Stop(result["pause_reason"])
             if systemic >= options.systemic_limit:
                 raise Stop("Repeated provider, coverage or transfer failures")
-        except Stop as exc:
+        except (Stop, ToolError) as exc:
             journal.log("stopped", reason=str(exc))
-            return
-        except ToolError as exc:
-            journal.log("stopped", reason=str(exc))
-            return
+            return str(exc)
         except (OSError, ValueError) as exc:
             if isinstance(exc, HTTPError) and exc.code in (401, 403):
                 raise SystemExit("MotionBase access denied. Check the catalog token.")
@@ -639,9 +637,52 @@ def supervise(run_id, owner, model, call=mcp, analyze=review, wait=time.sleep, o
     journal.log("stopped", reason="Shutdown requested" if options.shutdown.is_set() else "Session timeout")
 
 
+# Stop reasons that only mean "this run has nothing left for me". Any other stop also lets follow mode
+# carry on when the server has since paused or finished the run (checkpoint, failure limit, "Run is paused").
+# It exits while the run is still active: budgets, limit waits, repeated failures, --max-videos, --checkpoint.
+RUN_OVER = ("finished", "paused", "undone", "Run unavailable")
+
+
+def follow(options, call=mcp, wait=time.sleep, work=supervise):
+    """--follow: serve each approved (active) run in turn and poll for the next one when none is left."""
+    deadline = time.monotonic() + (options.max_runtime or math.inf)
+    idle, last = False, None
+    while not options.shutdown.is_set() and time.monotonic() < deadline:
+        try:
+            run = next((r for r in sorted(call("catalog_runs"), key=lambda r: r["id"]) if r["state"] == "active"), None)
+        except (OSError, ValueError, ToolError) as exc:
+            if isinstance(exc, HTTPError) and exc.code in (401, 403):
+                raise SystemExit("MotionBase access denied. Check the catalog token.")
+            run = None
+        if run is None:
+            if not idle:
+                Journal(options).log("idle", reason="No approved run. Waiting for the next one.")
+            idle = True
+            wait(min(options.follow_interval, max(0, deadline - time.monotonic())))
+            continue
+        idle = False
+        if run["id"] == last:  # Never spin on a run that reports itself over but is still listed active.
+            wait(min(options.follow_interval, max(0, deadline - time.monotonic())))
+        last = run["id"]
+        current = copy.copy(options)
+        current.run_id = run["id"]
+        current.max_runtime = max(1, math.ceil(deadline - time.monotonic())) if options.max_runtime else None
+        reason = work(run["id"], current.owner, current.model, call=call, wait=wait, options=current)
+        if reason not in RUN_OVER:
+            try:
+                still = next((r for r in call("catalog_runs") if r["id"] == run["id"]), None)
+            except (OSError, ValueError, ToolError):
+                return reason
+            if still and still["state"] == "active":
+                return reason
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run_id", type=int)
+    parser.add_argument("run_id", type=int, nargs="?")
+    parser.add_argument("--follow", action="store_true",
+                        help="Instead of one run, keep serving approved runs and poll for the next (no RUN_ID)")
+    parser.add_argument("--follow-interval", type=int, default=60, metavar="SECONDS")
     parser.add_argument("--owner", default=socket.gethostname() + "-catalog")
     parser.add_argument("--model", default="gpt-6.3-astra")
     parser.add_argument("--reasoning-effort", default="high", choices=["minimal", "low", "medium", "high", "xhigh"])
@@ -658,6 +699,8 @@ def parse_args(argv=None):
     for name in ("input", "cached-input", "output"):
         parser.add_argument("--" + name + "-price", type=float, help="USD per million tokens")
     args = parser.parse_args(argv)
+    if args.follow == (args.run_id is not None):
+        parser.error("Give a RUN_ID, or --follow without one")
     for name, value in vars(args).items():
         if type(value) in (int, float) and (not math.isfinite(value) or value < 0 or (
                 not value and name != "retries" and not name.endswith("_price"))):
@@ -685,4 +728,7 @@ if __name__ == "__main__":
             raise SystemExit("Another worker is using this run and owner.")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: args.shutdown.set())
-    supervise(args.run_id, args.owner, args.model, options=args, wait=args.shutdown.wait)
+    if args.follow:
+        follow(args, wait=args.shutdown.wait)
+    else:
+        supervise(args.run_id, args.owner, args.model, options=args, wait=args.shutdown.wait)

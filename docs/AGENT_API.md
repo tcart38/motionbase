@@ -38,6 +38,7 @@ AUTH="Authorization: Bearer $TOKEN"
 ```bash
 curl $MB/                      # index (public)
 curl $MB/openapi.json          # OpenAPI 3.1 (public)
+curl -H "$AUTH" $MB/start-here # prioritised checklist: {all_clear, steps:[{n, who: agent|human, say, tool?}]}, limited to what this token can do. Catalog-only tokens may call it
 curl -H "$AUTH" $MB/status     # counts per status, leased count, requires_confirmation, ffmpeg availability
 curl -H "$AUTH" $MB/taxonomy   # categories (id, description, selection single|multi, is_system, tags[]) and folders (id, path, counts)
 ```
@@ -272,6 +273,8 @@ Use the [full-video workflow](MCP.md#full-video-cataloging) for library sweeps. 
 | Method and path | Request |
 |---|---|
 | GET /catalog | List run IDs and progress |
+| GET /catalog/backlog | Read-only. Videos with no done or review item at their current media revision: `videos`, `total_duration` (seconds), `unknown_duration`, `queued` (already in an open run), `unqueued` and a `sample` of up to five `{file_id, filename}` |
+| POST /catalog/draft | Create a **draft** run for administrator approval. Body is optional: `name`, `scope` (`all`, `untagged`, `folder`, `ids`), `folder`, `file_ids`, `limit`, `exclude_completed` (default true), `min_duration`, `max_duration`, `max_bytes`, `generate_moments`, `require_coverage`, `token_budget`. Other keys get 400. A draft is a paused run whose `pause_reason` starts with `Draft: `. `POST /catalog/next` answers 409 until an administrator presses Resume in AI Catalog, so no inference or spend starts. One open draft at a time (409), and 400 when nothing is left to catalog |
 | POST /catalog/next | `run_id`, optional `owner` and `recover` (reclaim that stopped worker’s open lease with the same token). With `recover: true`, set `recover_file_id` to restrict recovery to one assignment for that owner and token. A waiting response indicates open leases |
 | POST /catalog/renew | `lease` |
 | POST /catalog/sequence | `lease`, `start` and `end` in seconds, optional `count` |

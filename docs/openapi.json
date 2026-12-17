@@ -1023,6 +1023,109 @@
         }
       }
     },
+    "/start-here": {
+      "get": {
+        "summary": "Prioritised checklist of what needs doing now (setup gaps, backlog, drafts, runs, reviews, failures), limited to what this token can do. {all_clear, steps:[{n, who: agent|human, say, tool?}]}",
+        "responses": {
+          "200": {
+            "description": "Checklist"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/catalog/backlog": {
+      "get": {
+        "summary": "Videos with no done or review catalog item at their current media revision: videos, total_duration (s), unknown_duration, queued (already in a run), unqueued, sample",
+        "responses": {
+          "200": {
+            "description": "Backlog"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/catalog/draft": {
+      "post": {
+        "summary": "Queue uncataloged videos as a DRAFT run (paused, never starts inference) that an administrator approves with Resume in AI Catalog. One open draft at a time. exclude_completed defaults to true",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "all",
+                      "untagged",
+                      "folder",
+                      "ids"
+                    ]
+                  },
+                  "folder": {
+                    "type": "integer"
+                  },
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "limit": {
+                    "type": "integer"
+                  },
+                  "exclude_completed": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "min_duration": {
+                    "type": "number"
+                  },
+                  "max_duration": {
+                    "type": "number"
+                  },
+                  "max_bytes": {
+                    "type": "integer"
+                  },
+                  "generate_moments": {
+                    "type": "boolean"
+                  },
+                  "require_coverage": {
+                    "type": "boolean"
+                  },
+                  "token_budget": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
     "/catalog": {
       "get": {
         "summary": "List catalog runs and progress",

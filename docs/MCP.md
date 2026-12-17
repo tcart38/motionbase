@@ -2,6 +2,18 @@
 
 MotionBase speaks [MCP (Model Context Protocol)](https://modelcontextprotocol.io), so any MCP-capable AI tool or agent (Claude, Cursor, VS Code / Copilot, Windsurf, Gemini CLI, Codex, and others) gets native tools instead of hand-written HTTP calls, and sees video frames as images. It wraps the [Agent API](./AGENT_API.md). An agent can run a library end to end: look at and listen to clips, categorize in batches, import, de-duplicate, rename, merge, delete (always the soft kind) and restructure the taxonomy and folders. Catalog runs have their own progress and undo controls. Use a catalog-only token for video work.
 
+## Getting started: just say "open the MotionBase MCP"
+
+Connect the MCP once (see [Two ways to connect](#two-ways-to-connect)), then tell any agent "open the MotionBase MCP". The server's instructions tell the agent to call `motionbase_start_here` first. It reads the live library and returns a short numbered checklist, most urgent first, with the exact tool for each step:
+
+1. `1. 120 videos (6.5 h) are not cataloged or queued... (tool: motionbase_catalog_draft_run)` is an agent step: it creates a **draft** run.
+2. `2. ASK THE HUMAN: Draft run #7 ... Ask the human to open AI Catalog and press Resume.` is a human step. A draft is a paused run, so no model runs and no budget is spent until an administrator presses **Resume** in **AI Catalog**.
+3. Once the run is active, the agent starts the worker (`python3 scripts/catalog_worker.py --follow`) or claims videos itself.
+
+It also reports setup gaps (no administrator, empty style guide, categories without descriptions or tags), runs paused at a checkpoint, items awaiting human review, failed videos worth retrying and, for full-access tokens, failed import jobs. It lists only what the token can do and says so when nothing needs doing. Catalog-only tokens get `motionbase_start_here`, `motionbase_catalog_backlog` and `motionbase_catalog_draft_run` too. A catalog-only token can fill the single open-draft slot, so the human should approve or undo a draft before the next one can be made.
+
+For ongoing cataloging, `motionbase_catalog_backlog` counts videos with no done or review item at their current media revision (with total duration, how many already wait in a run and sample filenames). Set `CATALOG_AUTO_DRAFT_MIN=N` on the server to have a scan draft a run automatically once N videos are waiting and no run or draft is open. See [CATALOG_WORKER.md](CATALOG_WORKER.md#keeping-up-with-new-videos).
+
 ## Full-video cataloging
 
 Start with the [worker setup and operating procedure](CATALOG_WORKER.md) and the [catalog skill](../.agents/skills/motionbase-catalog/SKILL.md). An administrator creates a run. An authorized agent analyzes one leased original at a time. Creating a queue never starts inference. Video Understanding can upload originals to its provider. Check sharing permission before starting. Prepare the permanent guide with full access first. Catalog-only tokens can read it. To verify coverage use the instrumented worker with its default model `gpt-6.3-astra`. A model self-report stays unverifiable.
@@ -21,6 +33,9 @@ Create a **Video cataloging only** token in **Settings → Agent API**. The HTTP
 
 | MCP tool | Purpose |
 |---|---|
+| `motionbase_start_here` | Call first. A prioritised checklist of what needs doing now, the exact next tool for each step and which steps need a human |
+| `motionbase_catalog_backlog` | Read-only count, total duration and sample filenames of videos with no done or review item at their current revision, split into already queued and unqueued |
+| `motionbase_catalog_draft_run` | Queue uncataloged videos as a paused **draft** run that only an administrator can approve (**Resume** in AI Catalog). `exclude_completed` defaults to true. One open draft at a time. Accepts `name`, `scope`, `folder`, `file_ids`, `limit`, `min_duration`, `max_duration`, `max_bytes`, `generate_moments`, `require_coverage`, `token_budget` |
 | `motionbase_catalog_runs` | Select the exact authorized ID and check counts, run policies, usage, estimated remaining work, budgets and pauses |
 | `motionbase_taxonomy` | Read current policies, aliases, category descriptions and style guide |
 | `motionbase_catalog_report` | Read the audit and a page of files without claiming. Pass `run_id`, optional `state`, `limit` and `after`. Follow `next_after` until null |
@@ -45,6 +60,7 @@ Download the original with one full GET and verify its byte length. Range reques
 
 | Tool | What it does |
 |---|---|
+| `motionbase_start_here` | Call first: live checklist of what needs doing, with the tool for each step (see [Getting started](#getting-started-just-say-open-the-motionbase-mcp)) |
 | `motionbase_status` | Counts of pending / needs-review / reviewed videos |
 | `motionbase_taxonomy` | Categories (with descriptions, single/multi), tags, folders. Read first |
 | `motionbase_list_files`, `motionbase_get_file` | Browse and inspect videos. `list_files` takes `fields`, `compact` (one line per video), `export: "csv"`, `page_size` up to 1000 and filters `has_source`, `uploader`, `source_post_id`, `duration_min`, `duration_max` |

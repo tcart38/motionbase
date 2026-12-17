@@ -3,7 +3,7 @@ import { requiresConfirmation } from './agentUpdates.js'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { HttpError } from './errors.js'
-import { digest, insertRun, outstanding } from './catalogSelection.js'
+import { backlog, digest, insertRun, outstanding } from './catalogSelection.js'
 import { coverageRecord } from './catalogCoverage.js'
 import { runUsage, usageRecord, retryable, retryFailures, budgetStop } from './catalogUsage.js'
 import { proposeCatalogMoments, refreshCatalogMomentTags } from './catalogMoments.js'
@@ -32,6 +32,70 @@ const runById = (db, id) => {
 
 export function startRun(db, options) {
   return db.transaction(() => summary(db, insertRun(db, options, clean(options.name, 120))))()
+}
+
+// A draft is a paused run whose reason starts with this. Only an admin's Resume clears it, so no inference starts first.
+const DRAFT = 'Draft: '
+const DRAFT_OPTIONS = [
+  'name',
+  'scope',
+  'folder',
+  'file_ids',
+  'limit',
+  'exclude_completed',
+  'min_duration',
+  'max_duration',
+  'max_bytes',
+  'generate_moments',
+  'require_coverage',
+  'token_budget',
+]
+
+export function openDraft(db) {
+  return db
+    .prepare("SELECT id,name FROM catalog_runs WHERE state='paused' AND pause_reason LIKE ? ORDER BY id")
+    .get(DRAFT + '%')
+}
+
+// Queue a run for an administrator to approve. It never starts: claims need state 'active'.
+export function draftRun(db, options = {}, agent = {}) {
+  check(options && typeof options === 'object' && !Array.isArray(options), 'Expected an object')
+  for (const k of Object.keys(options)) check(DRAFT_OPTIONS.includes(k), 'Unsupported draft option: ' + k)
+  return db.transaction(() => {
+    const open = openDraft(db)
+    check(
+      !open,
+      'Draft run #' + open?.id + ' already awaits approval. Ask the human to approve or undo it in AI Catalog first.',
+      409,
+    )
+    const { name = 'Uncataloged videos ' + new Date().toISOString().slice(0, 10), ...rest } = options
+    const id = insertRun(db, { exclude_completed: true, ...rest }, clean(name, 120))
+    db.prepare("UPDATE catalog_runs SET state='paused',pause_reason=? WHERE id=?").run(
+      DRAFT + 'created by ' + (agent.name || 'an agent') + '. Review the selection, then Resume to approve inference.',
+      id,
+    )
+    logActivity(db, { agent, action: 'catalog.draft', detail: { run_id: id } })
+    return summary(db, id)
+  })()
+}
+
+// Runs with unfinished work that are not drafts: queued, active or paused.
+export function openRuns(db) {
+  return db
+    .prepare(
+      `SELECT r.id,r.name,r.state,r.pause_reason,
+      (SELECT count(*) FROM catalog_items i WHERE i.run_id=r.id AND i.state IN ('pending','watching')) remaining,
+      (SELECT count(*) FROM catalog_items i WHERE i.run_id=r.id) total
+      FROM catalog_runs r WHERE r.state IN ('active','paused') AND remaining>0 ORDER BY r.id`,
+    )
+    .all()
+    .map((r) => ({ ...r, draft: r.state === 'paused' && !!r.pause_reason?.startsWith(DRAFT) }))
+}
+
+// After a scan: once `min` videos wait with no open run or draft, draft one. Off when min is 0. Never starts it.
+export function autoDraft(db, min) {
+  if (!(min > 0) || openRuns(db).length || backlog(db).unqueued < min) return null
+  return draftRun(db, {}, { name: 'auto-draft' })
 }
 
 export function momentCounts(db, id) {
