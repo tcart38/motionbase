@@ -178,7 +178,7 @@ URL imports take `urls` (strings) and/or `items` (objects with `url` and optiona
 - `dry_run: true` downloads each video to scratch space (`MEDIA_DIR/.import-tmp`, removed afterwards) and reports what would happen without importing anything or changing any file.
 - A **duplicate** is an existing file with the same `source_url` or `source_post_id` (no download needed) or, after downloading, the same content (close duration plus a similar perceptual fingerprint, threshold `min_similarity`, default 0.9). Such items get `status: "duplicate"`, `duplicate_of` (file id), `duplicate_basis` (`source_url`, `source_post_id`, `content` or `path`), `similarity` and `would` (`skip` or `enrich`).
 - `on_duplicate`: `skip` (default), `enrich` (fill the existing file's **empty** `uploader`, `description`, `source_post_id`, `source_url` from the item; never overwrites; logged in the activity log, see `activity_id` and `enrich_fields`) or `import_anyway` (no duplicate checks; imports a second copy).
-- Posts with several videos (LinkedIn) are not downloaded: that item fails with `error_code: "multi_video_post"` and `media_count`, while the other items continue. Import those from the web UI, which downloads every clip and groups them.
+- Posts with several videos (LinkedIn) are not downloaded: that item fails with `error_code: "multi_video_post"` `media_count` and a `media` list (number, kind, duration), while the other items continue. Only the post's own media counts. Import those from the web UI, which downloads every clip and groups them.
 
 ### Control: delete, rename, merge, taxonomy, folders, bulk, flag
 

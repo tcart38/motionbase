@@ -70,7 +70,7 @@ export const deleteFolder = (id) => request(`/folders/${id}`, { method: 'DELETE'
 export const importFoldersFromDisk = (body = {}) => request('/folders/import-from-disk', { method: 'POST', body })
 
 // Import
-export const importUrl = (url) => request('/import', { method: 'POST', body: { url } })
+export const importUrl = (url, options) => request('/import', { method: 'POST', body: { url, ...options } })
 export const getImportJob = (id) => request(`/import/jobs/${id}`)
 
 // Scan

@@ -32,7 +32,7 @@ test('extracts every media item, de-duplicated, with post details', () => {
 
 test('extracts several <video> tags (data-sources) and JSON-LD videos', () => {
   const src = (u) => JSON.stringify([{ src: u, type: 'video/mp4' }]).replace(/"/g, '&quot;')
-  const page = `<video class="x" data-sources="${src('https://v.example/one.mp4')}"></video><video data-sources="${src('https://v.example/two.mp4')}"></video>
+  const page = `<article data-activity-urn="urn:li:activity:7530619949187248128"><video class="x" data-sources="${src('https://v.example/one.mp4')}"></video><video data-sources="${src('https://v.example/two.mp4')}"></video></article>
     <script type="application/ld+json">${JSON.stringify({ '@type': 'VideoObject', contentUrl: 'https://v.example/two.mp4?x=1', creator: { name: 'Jo' } })}</script>`
   const { items, post } = extractLinkedInPost(page)
   assert.deepEqual(items.map((i) => i.url), ['https://v.example/one.mp4', 'https://v.example/two.mp4'])
@@ -63,4 +63,22 @@ test('downloads GIFs (converted) and videos, skips stills, writes per-item notes
   assert.equal(readFileSync(path.join(media, files[0].filename), 'utf8'), 'CONVERTED')
   assert.equal(readFileSync(path.join(media, files[1].filename), 'utf8'), 'MP4-two')
   assert.ok(logs.some((l) => /still image/.test(l)))
+})
+
+test('only the requested post\'s media is taken: not other posts, comments or a second rendition', () => {
+  const page = readFileSync(new URL('./fixtures/linkedin-post-with-related.html', import.meta.url), 'utf8')
+  const { items, scoped } = extractLinkedInPost(page, 'https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/')
+  assert.equal(scoped, true)
+  assert.equal(items.length, 1)
+  assert.match(items[0].url, /\/OWN\/mp4-640p/)
+})
+
+test('the same file under two addresses is downloaded once', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'li-dup-'))
+  const files = await downloadLinkedInItems({
+    items: [{ url: 'https://v.example/a.mp4', kind: 'video' }, { url: 'https://v.example/b.mp4', kind: 'video' }],
+    post: {}, finalUrl: 'https://x.test', mediaDir: dir, tmpDir: path.join(dir, 'parts'),
+    fetchImpl: async () => new Response('same', { headers: { 'content-type': 'video/mp4' } }),
+  })
+  assert.equal(files.length, 1)
 })

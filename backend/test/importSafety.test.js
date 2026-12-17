@@ -318,6 +318,28 @@ test('browser LinkedIn short links try the resolved post then fall back to its d
   assert.equal(file.notes, null)
 })
 
+test('a LinkedIn post with several videos asks first, then imports only the chosen ones', async (t) => {
+  const { hooks } = await import('../src/services/import/importJobs.js')
+  const url = 'https://www.linkedin.com/posts/pick-activity-7000000000000000009'
+  const video = (n) => `<video src="https://media.example/pick-${n}.mp4"></video>`
+  t.mock.method(hooks, 'fetchPage', async () => ({ finalUrl: url, html: `<article data-activity-urn="urn:li:activity:7000000000000000009">${video(1)}${video(2)}</article>` }))
+  const downloadPost = hooks.downloadPost
+  t.mock.method(hooks, 'downloadPost', (opts) => downloadPost({
+    ...opts, fetchImpl: async (target) => new Response('clip ' + target.href, { headers: { 'Content-Type': 'video/mp4' } }),
+  }))
+  const count = () => ctx.db.prepare('SELECT count(*) n FROM files WHERE source_url = ?').get(url).n
+
+  const [asked] = (await browserJob((await ctx.post('/api/import', { url })).data.id)).items
+  assert.equal(asked.error_code, 'multi_video_post')
+  assert.deepEqual(asked.media.map((m) => m.n), [1, 2])
+  assert.equal(count(), 0)
+
+  assert.equal((await ctx.post('/api/import', { url, media: [] })).status, 400)
+  const [picked] = (await browserJob((await ctx.post('/api/import', { url, media: [2] })).data.id)).items
+  assert.equal(picked.status, 'imported', picked.error)
+  assert.equal(count(), 1)
+})
+
 test('browser jobs import a single LinkedIn image and credit the signed-in user in history', async (t) => {
   const { hooks } = await import('../src/services/import/importJobs.js')
   const setup = await ctx.post('/api/auth/setup', { username: 'ada', display_name: 'Ada', password: 'correct horse battery' })

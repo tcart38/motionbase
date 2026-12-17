@@ -215,7 +215,8 @@ test('import_urls: input validation', async () => {
 
 test('import_urls: per-item metadata, dry run, content duplicates and on_duplicate', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const { hooks } = await import('../src/services/import/importJobs.js')
-  const origDl = hooks.download, origPage = hooks.fetchPage
+  const origDl = hooks.download, origPage = hooks.fetchPage, origPost = hooks.downloadPost
+  hooks.downloadPost = async () => Object.assign([{ filename: 'a.mp4', n: 1 }, { filename: 'b.mp4', n: 2 }], { failed: 0 })
   const map = { 'https://v.test/new': 'c.mp4', 'https://v.test/again': 'a_small.mp4', 'https://v.test/other': 'a.mp4' }
   hooks.download = async (url, { outputDir }) => {
     const name = map[url]
@@ -227,7 +228,7 @@ test('import_urls: per-item metadata, dry run, content duplicates and on_duplica
   hooks.fetchPage = async (url) => {
     if (url.includes('multi')) {
       const v = (n) => `<video data-sources="[{&quot;src&quot;:&quot;https://m.test/${n}.mp4&quot;,&quot;type&quot;:&quot;video/mp4&quot;}]"></video>`
-      return { finalUrl: url, html: v(1) + v(2) }
+      return { finalUrl: url, html: '<article data-activity-urn="urn:li:activity:1">' + v(1) + v(2) + '</article>' }
     }
     throw new Error('offline')
   }
@@ -307,7 +308,7 @@ test('import_urls: per-item metadata, dry run, content duplicates and on_duplica
     assert.equal(multi.media_count, 2)
     assert.match(multi.error, /2 videos/)
     assert.notEqual(j.items.find((i) => i.input === 'https://v.test/new').status, 'failed')
-  } finally { hooks.download = origDl; hooks.fetchPage = origPage }
+  } finally { hooks.download = origDl; hooks.fetchPage = origPage; hooks.downloadPost = origPost }
 })
 
 test('/match with a url: a client disconnect cancels the download and the shared import cap applies', async () => {

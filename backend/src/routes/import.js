@@ -7,9 +7,9 @@ import { actorFromReq } from '../services/history.js'
 const router = Router()
 
 router.post('/', (req, res) => {
-  const { url } = req.body || {}
+  const { url, import_all, media } = req.body || {}
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new HttpError(400, 'A valid http/https URL is required')
-  res.status(202).json(startUrlImport({ urls: [url], multi_video: 'import_all' }, null, actorFromReq(req)))
+  res.status(202).json(startUrlImport({ urls: [url], multi_video: import_all === true ? 'import_all' : 'error', media }, null, actorFromReq(req)))
 })
 
 router.get('/jobs/:id', (req, res) => {

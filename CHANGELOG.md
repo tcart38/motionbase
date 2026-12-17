@@ -4,6 +4,12 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+- A LinkedIn link imports only that post's own media. Videos from other posts listed on the page, and anything in comments, are no longer saved under your link, and the same video is not imported twice.
+
+### Changed
+- When a LinkedIn post has several videos, **Add Media** shows each with a thumbnail and duration so you can choose. Tick **Import all videos from this post** to skip that step.
+
 ### Changed
 - Importing from a URL no longer writes the author, link and caption into a video's notes. They appear in the player's **Info** tab as **Source URL**, **Author**, **Posted** and an expandable **Post description**. Notes already on existing videos are left as they are.
 - **Moments from agents are now accepted automatically** and searchable at once, instead of waiting for approval. Turn off **Settings → General → Add agent moments without asking me to approve them** to review them as before. Drafts already waiting stay in the Inbox. Undoing a catalog run still removes its untouched moments.

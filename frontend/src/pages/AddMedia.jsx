@@ -122,23 +122,59 @@ function FileUpload({ onUploaded }) {
 
 const PROGRESS_RE = /^\[download\]\s+[\d.]+%/
 
+function ClipChoice({ choice, setChoice, onImport }) {
+  const toggle = (n) => {
+    const picked = new Set(choice.picked)
+    if (!picked.delete(n)) picked.add(n)
+    setChoice({ ...choice, picked })
+  }
+  return (
+    <section aria-label="Videos in this post" className="space-y-2">
+      <p role="status" className="text-xs font-medium">This post has {choice.media.length} videos. Choose which to import.</p>
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {choice.media.map((m, i) => (
+          <li key={m.n}>
+            <label className="block cursor-pointer space-y-1 text-xs">
+              <span className="flex aspect-video items-center justify-center overflow-hidden rounded-md bg-muted">
+                {m.thumbnail ? <img src={m.thumbnail} alt="" className="size-full object-contain" /> : <RiFilmLine className="text-muted-foreground" />}
+              </span>
+              <span className="flex items-center gap-2">
+                <input type="checkbox" className="size-4 accent-primary" checked={choice.picked.has(m.n)} onChange={() => toggle(m.n)} />
+                Video {i + 1}
+                <span className="text-muted-foreground tabular-nums">{m.duration ? `${m.duration.toFixed(1)}s` : m.kind === 'image' ? 'Animation' : ''}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <Button disabled={!choice.picked.size} onClick={onImport}>Import {choice.picked.size} selected</Button>
+        <Button variant="ghost" onClick={() => setChoice(null)}>Cancel</Button>
+      </div>
+    </section>
+  )
+}
+
 function UrlImport({ onImported }) {
   const [url, setUrl] = useState('')
   const [importing, setImporting] = useState(false)
   const [logs, setLogs] = useState([])
   const [error, setError] = useState(null)
+  const [all, setAll] = useState(false) // per link: cleared whenever the URL changes
+  const [choice, setChoice] = useState(null) // { url, media, picked: Set } when a post has several videos
+  const linkedIn = /^https?:\/\/([\w-]+\.)*(linkedin\.com|lnkd\.in)\//i.test(url.trim())
   const logRef = useRef(null)
 
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }, [logs])
 
-  const handleImport = async (e) => {
+  const handleImport = async (e, media) => {
     e?.preventDefault()
-    const trimmed = url.trim()
+    const trimmed = media ? choice.url : url.trim()
     if (!trimmed || importing) return
-    setImporting(true); setError(null); setLogs([])
+    setImporting(true); setError(null); setLogs([]); setChoice(null)
     try {
       // The server runs the import as a background job; poll it until it finishes.
-      let job = await importUrl(trimmed)
+      let job = await importUrl(trimmed, { import_all: all && linkedIn, media })
       const log = (line) => setLogs((prev) => (prev.at(-1) === line ? prev : [...prev, line]))
       log('Import queued')
       while (!job.done) {
@@ -150,7 +186,9 @@ function UrlImport({ onImported }) {
       const it = job.items[0]
       if (it?.status === 'imported' || it?.status === 'duplicate') {
         if (it.note) log(it.note)
-        setUrl(''); onImported()
+        setUrl(''); setAll(false); onImported()
+      } else if (it?.error_code === 'multi_video_post' && it.media) {
+        setChoice({ url: trimmed, media: it.media, picked: new Set(it.media.map((m) => m.n)) })
       } else setError(it?.error || 'Import failed')
     } catch (err) {
       setError(err.message)
@@ -175,7 +213,7 @@ function UrlImport({ onImported }) {
                 id="import-url"
                 type="url"
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onChange={(e) => { setUrl(e.target.value); setAll(false); setChoice(null) }}
                 placeholder="https://www.youtube.com/watch?v=…"
                 disabled={importing}
                 className="h-8 pl-7"
@@ -186,7 +224,14 @@ function UrlImport({ onImported }) {
             {importing ? <Spinner data-icon="inline-start" /> : <RiDownloadLine data-icon="inline-start" />}
             {importing ? 'Downloading…' : 'Import'}
           </Button>
+          {linkedIn && (
+            <label className="flex basis-full items-center gap-2 text-xs">
+              <input type="checkbox" className="size-4 accent-primary" checked={all} disabled={importing} onChange={(e) => setAll(e.target.checked)} />
+              Import all videos from this post
+            </label>
+          )}
         </form>
+        {choice && <ClipChoice choice={choice} setChoice={setChoice} onImport={() => handleImport(null, [...choice.picked])} />}
         {logs.length > 0 && (
           <div
             ref={logRef}

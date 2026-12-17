@@ -10,6 +10,7 @@ import { runBatch } from '../agentUpdates.js'
 import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from '../fingerprint.js'
 import { isLinkedInUrl, fetchPage, extractLinkedInPost, downloadLinkedInItems } from './linkedinPost.js'
 import { groupImportedFiles, postGroupTitle } from '../groups.js'
+import { probeVideo, generateThumbnail } from '../ffprobe.js'
 import { runScanAndWait } from '../scanner.js'
 import { folderWorker, prepareFolder, placeFile } from './folderImport.js'
 import * as ytdlp from './ytdlp.js'
@@ -284,11 +285,29 @@ async function linkedInPost(url) {
   if (!isLinkedInUrl(url)) return null
   try {
     const { finalUrl, html } = await hooks.fetchPage(url)
-    return { finalUrl, ...extractLinkedInPost(html) }
+    return { finalUrl, ...extractLinkedInPost(html, finalUrl) }
   } catch { return null }
 }
 
 const FILL = ['uploader', 'description', 'source_post_id']
+
+// What the person choosing needs to see of each downloaded clip. Thumbnails only for the web UI (agents get no images).
+async function describeClips(files, dir, thumbnails) {
+  const out = []
+  for (const [i, f] of files.entries()) {
+    const file = path.join(dir, f.filename)
+    const kind = /\.(jpe?g|png|webp|bmp|tiff?|gif)$/i.test(f.filename) ? 'image' : 'video'
+    const duration = kind === 'video' ? (await probeVideo(file).catch(() => ({}))).duration ?? null : null
+    let thumbnail = null
+    if (thumbnails) try {
+      const jpg = path.join(dir, `preview-${i}.jpg`)
+      await generateThumbnail(file, kind, jpg, duration)
+      thumbnail = 'data:image/jpeg;base64,' + (await fs.readFile(jpg)).toString('base64')
+    } catch {}
+    out.push({ n: f.n ?? i + 1, kind, duration, thumbnail })
+  }
+  return out
+}
 
 // Per-item input: strings or { url, uploader, description, source_post_id }. Returns [{ url, meta }] (first win on repeated urls).
 export function normalizeUrlItems({ urls, items }) {
@@ -392,14 +411,11 @@ async function processUrlItem(job, it, { db, by, agent }) {
     }
   }
 
+  // yt-dlp takes the first player on the page, which on a post without media is someone else's video.
+  if (post?.scoped && !mediaCount) { it.status = 'failed'; it.error_code = 'no_media'; it.error = 'This LinkedIn post has no video or animation of its own.'; return }
+
   if (mediaCount > 1 || singleImage) {
     it.media_count = mediaCount
-    if (job.multi_video !== 'import_all') {
-      it.status = 'failed'; it.error_code = 'multi_video_post'
-      it.error = `This LinkedIn post has ${mediaCount} videos/clips. import_urls skips multi-video posts unless multi_video: "import_all" is set (then all clips are imported and grouped as one entry), or import it from the MotionBase web UI (Add > From URL).`
-      return
-    }
-    if (dryRun) { it.status = 'would_import'; it.would = 'import_group'; it.note = `Multi-video post: would import ${mediaCount} clips as one group`; return }
     return downloadPost()
   }
 
@@ -408,8 +424,27 @@ async function processUrlItem(job, it, { db, by, agent }) {
     const dir = await tmpDir()
     let files
     try {
-      files = await hooks.downloadPost({ items: post.items, post: post.post, finalUrl: post.finalUrl, mediaDir: dir, tmpDir: path.join(dir, 'parts'), send: () => {} })
+      // shortcut: a preview downloads the clips and the confirmed import downloads them again; cache them if that gets slow
+      files = await hooks.downloadPost({ items: post.items, post: post.post, finalUrl: post.finalUrl, mediaDir: dir, tmpDir: path.join(dir, 'parts'), only: job.media, send: () => {} })
       if (!files.length) { it.status = 'failed'; it.error = 'No media could be downloaded from this post'; return }
+      // Still images and repeats are only known after downloading, so the real count is settled here.
+      const found = files.length + (files.failed || 0)
+      const ask = found > 1 && !job.media && job.multi_video !== 'import_all'
+      if (ask || dryRun) {
+        it.media = await describeClips(files, dir, !!job.webActor)
+        it.media_count = files.length
+        if (ask) {
+          it.status = 'failed'; it.error_code = 'multi_video_post'
+          it.error = job.webActor
+            ? `This post has ${files.length} videos. Choose which ones to import.`
+            : `This LinkedIn post has ${files.length} videos/clips. import_urls skips multi-video posts unless multi_video: "import_all" is set (then all clips are imported and grouped as one entry), or import it from the MotionBase web UI (Add > From URL).`
+        } else {
+          it.status = 'would_import'; it.would = files.length > 1 ? 'import_group' : 'import'
+          if (files.length > 1) it.note = `Multi-video post: would import ${files.length} clips as one group`
+        }
+        return
+      }
+      it.media_count = files.length
       const claim = { source: 'import', by, detail: { url } }
       await runScanAndWait(async (index) => {
         for (const f of files) {
@@ -491,15 +526,18 @@ async function processUrlItem(job, it, { db, by, agent }) {
  */
 export function startUrlImport(input, agent, webActor) {
   const body = Array.isArray(input) ? { urls: input } : input || {}
-  const { dry_run = false, on_duplicate = 'skip', min_similarity = DEFAULT_MIN_SIMILARITY, multi_video = 'error' } = body
+  const { dry_run = false, on_duplicate = 'skip', min_similarity = DEFAULT_MIN_SIMILARITY, multi_video = 'error', media } = body
   if (!['error', 'import_all'].includes(multi_video)) throw new HttpError(400, 'multi_video must be "error" or "import_all"')
   if (typeof dry_run !== 'boolean') throw new HttpError(400, 'dry_run must be a boolean')
   if (!ON_DUPLICATE.includes(on_duplicate)) throw new HttpError(400, `on_duplicate must be one of ${ON_DUPLICATE.join(', ')}`)
   if (typeof min_similarity !== 'number' || min_similarity < 0.5 || min_similarity > 1) throw new HttpError(400, 'min_similarity must be a number between 0.5 and 1')
   const entries = normalizeUrlItems(body)
+  if (media !== undefined && !(entries.length === 1 && Array.isArray(media) && media.length && media.length <= 100 && media.every((n) => Number.isInteger(n) && n > 0))) {
+    throw new HttpError(400, 'media must list clip numbers from one post, with a single URL')
+  }
   const db = getDb()
   assertCapacity()
-  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video, webActor }, agent)
+  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video, ...(media && { media }), webActor }, agent)
   job.items.forEach((it, i) => { if (Object.keys(entries[i].meta).length) it.meta = entries[i].meta })
 
   for (const it of job.items) {
@@ -571,7 +609,7 @@ export function retryJob(id, { includeFailed = false } = {}) {
   let n = 0
   for (const it of job.items) {
     if (it.status === 'interrupted' || (includeFailed && it.status === 'failed')) {
-      it.status = 'pending'; delete it.error; delete it.error_code
+      it.status = 'pending'; delete it.error; delete it.error_code; delete it.media
       if (job.kind === 'urls' && reconcileUrlItem(db, job, it)) continue
       n++
     }
