@@ -1,3 +1,4 @@
+import PageHeader from '@/components/PageHeader.jsx'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -100,7 +101,7 @@ function FileUpload({ onUploaded }) {
                     <div className="flex items-center gap-2 text-xs">
                       <span className="min-w-0 flex-1 truncate">{it.file.name}</span>
                       {it.status === 'error' && <span className="flex items-center gap-1 text-destructive"><RiErrorWarningLine className="size-3" />{it.message}</span>}
-                      {it.status === 'done' && <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400"><RiCheckLine className="size-3" />Added</span>}
+                      {it.status === 'done' && <span className="flex items-center gap-1 text-success"><RiCheckLine className="size-3" />Added</span>}
                       {(it.status === 'uploading' || it.status === 'pending') && <span className="tabular-nums text-muted-foreground">{it.progress}%</span>}
                     </div>
                   </Progress>
@@ -191,9 +192,9 @@ function UrlImport({ onImported }) {
             ref={logRef}
             role="log"
             aria-label="Import log"
-            className="h-36 space-y-0.5 overflow-y-auto rounded-lg bg-zinc-950 p-3 font-mono text-[0.6875rem] leading-relaxed text-zinc-300"
+            className="h-36 space-y-0.5 overflow-y-auto rounded-lg bg-muted p-3 font-mono text-[0.6875rem] leading-relaxed text-foreground"
           >
-            {logs.map((line, i) => <div key={i} className={PROGRESS_RE.test(line) ? 'text-sky-400' : undefined}>{line}</div>)}
+            {logs.map((line, i) => <div key={i} className={PROGRESS_RE.test(line) ? 'text-primary' : undefined}>{line}</div>)}
           </div>
         )}
         {error && <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive"><RiErrorWarningLine className="size-3.5" />{error}</p>}
@@ -249,9 +250,9 @@ export default function AddMedia() {
   const refresh = useRefreshLibrary()
   const { data: counts } = useFileCounts()
   return (
-    <div className="mx-auto max-w-2xl space-y-4 p-4 md:p-6">
+    <div className="mx-auto max-w-4xl space-y-4 p-4 md:p-6">
       <div>
-        <h1 className="text-lg font-semibold tracking-tight">Add Media</h1>
+        <PageHeader title="Add Media" />
         <p className="text-xs text-muted-foreground">Upload files or import from a URL, then triage them in the Inbox.</p>
       </div>
       <FileUpload onUploaded={refresh} />

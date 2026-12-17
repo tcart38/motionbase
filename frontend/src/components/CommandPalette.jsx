@@ -1,8 +1,10 @@
+import { defaultFilter } from 'cmdk'
+import { useAuth } from '@/context/AuthContext.jsx'
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  RiFilmLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiFolderLine, RiPriceTag3Line,
+  RiDeleteBinLine, RiSparklingLine, RiFilmLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiFolderLine, RiPriceTag3Line,
   RiRefreshLine, RiKeyboardLine, RiContrast2Line, RiHeartLine, RiPlayLine,
 } from '@remixicon/react'
 import {
@@ -16,8 +18,12 @@ import { useTheme } from '@/context/ThemeContext.jsx'
 import { folderPath } from '@/lib/folders.js'
 import { Keys } from './ShortcutsDialog.jsx'
 
+// Server results can match notes and captions absent from the displayed filename.
+const paletteFilter = (value, search, keywords) => value.startsWith('file ') ? 1 : defaultFilter(value, search, keywords)
+
 /** Cmd/Ctrl-K: jump to pages, folders and tags, search files, run actions. */
 export default function CommandPalette({ open, onOpenChange, onScan, onShowShortcuts }) {
+  const { isAdmin } = useAuth()
   const navigate = useNavigate()
   const { setTheme } = useTheme()
   const { data: folderData } = useFolders()
@@ -36,7 +42,7 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
     queryFn: () => getFiles({ search: debounced, limit: 6 }),
     enabled: open && debounced.length >= 2,
   })
-  const fileResults = found?.files ?? []
+  const fileResults = query.trim() === debounced ? found?.files ?? [] : []
 
   const run = (fn) => () => { onOpenChange(false); fn() }
   const go = (to) => run(() => navigate(to))
@@ -44,7 +50,7 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
   const tags = groups.filter((g) => !g.is_system).flatMap((g) => g.tags.map((t) => ({ ...t, category: g.name })))
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Command palette" description="Search pages, folders, tags and files, or run an action">
+    <CommandDialog filter={paletteFilter} open={open} onOpenChange={onOpenChange} title="Command palette" description="Search pages, folders, tags and files, or run an action">
       <CommandInput placeholder="Type a command or search…" value={query} onValueChange={setQuery} />
       <CommandList>
         <CommandEmpty>No results.</CommandEmpty>
@@ -52,6 +58,8 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
           <CommandItem onSelect={go('/library')}><RiFilmLine /> Library <CommandShortcut><Keys keys={['g', 'l']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/inbox')}><RiInboxLine /> Inbox <CommandShortcut><Keys keys={['g', 'i']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/add-media')}><RiAddCircleLine /> Add Media <CommandShortcut><Keys keys={['g', 'a']} /></CommandShortcut></CommandItem>
+          <CommandItem onSelect={go('/trash')}><RiDeleteBinLine /> Trash <CommandShortcut><Keys keys={['g', 't']} /></CommandShortcut></CommandItem>
+          {isAdmin && <CommandItem onSelect={go('/catalog')}><RiSparklingLine /> AI Catalog</CommandItem>}
           <CommandItem onSelect={go('/settings')}><RiSettings3Line /> Settings <CommandShortcut><Keys keys={['g', 's']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/library?favorites=1')}><RiHeartLine /> Favorites</CommandItem>
         </CommandGroup>

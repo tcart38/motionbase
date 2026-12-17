@@ -1,3 +1,4 @@
+import PageHeader from '@/components/PageHeader.jsx'
 import React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -30,13 +31,17 @@ export default function Settings() {
   const pending = enabled && isAdmin ? usersData?.pending_count ?? 0 : 0
   const TABS = ALL_TABS.filter((t) => !t.adminOnly || isAdmin)
   const current = TABS.some((t) => t.value === params.get('tab')) ? params.get('tab') : 'general'
+  const activeTab = React.useRef(null)
+  React.useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [current])
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
-      <h1 className="mb-4 text-lg font-semibold">Settings</h1>
+    <div className="mx-auto max-w-4xl p-4 md:p-6">
+      <PageHeader title="Settings" className="mb-4" />
       <Tabs value={current} onValueChange={(v) => setParams(v === 'general' ? {} : { tab: v }, { replace: true })}>
         <div className="-mx-1 overflow-x-auto px-1">
           <TabsList>
-            {TABS.map((t) => <TabsTrigger key={t.value} value={t.value}>
+            {TABS.map((t) => <TabsTrigger ref={current === t.value ? activeTab : null} key={t.value} value={t.value}>
                 {t.label}
                 {t.value === 'accounts' && pending > 0 && (
                   <Badge className="ml-1.5 h-4 min-w-4 px-1 tabular-nums" aria-label={`${pending} sign-ups waiting for approval`}>{pending}</Badge>

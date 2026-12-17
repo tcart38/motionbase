@@ -26,7 +26,7 @@ function TagToggle({ tag, active, aiSourced, disabled, onToggle, hotkey }) {
       disabled={disabled}
       onClick={() => onToggle(tag.id)}
       className={cn(
-        'inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-xs outline-none transition-colors',
+        'inline-flex min-h-6 max-w-full items-center gap-1 rounded-full border px-2.5 py-1 [overflow-wrap:anywhere] text-xs outline-none transition-colors',
         'focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60',
         active
           ? 'border-primary bg-primary text-primary-foreground hover:bg-primary/90'
@@ -35,7 +35,7 @@ function TagToggle({ tag, active, aiSourced, disabled, onToggle, hotkey }) {
     >
       {aiSourced && active && <RiSparklingLine className="size-3" aria-label="Added by AI" />}
       {tag.name}
-      {hotkey && <kbd className="ml-0.5 font-mono text-[0.625rem] opacity-60">{hotkey}</kbd>}
+      {hotkey && <kbd className="ml-0.5 font-mono text-[0.6875rem]">{hotkey}</kbd>}
     </button>
   )
 }
@@ -209,7 +209,7 @@ function TagPicker({ groups, category, selectedIds, onToggle, onCreate, onNewCat
                     {cat.tags.filter((t) => !selectedIds.has(t.id)).map((t) => (
                       <CommandItem key={t.id} value={String(t.id)} keywords={[cat.name, t.name]}
                         onSelect={() => { onToggle(t.id); changeOpen(false) }}>
-                        <span className="break-all">{t.name}</span>
+                        <span className="[overflow-wrap:anywhere]">{t.name}</span>
                       </CommandItem>
                     ))}
                   </CommandGroup>
@@ -238,7 +238,7 @@ function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
         return (
           <section key={cat.id} aria-label={cat.name}>
             <div className="mb-1 flex min-h-6 items-center justify-between text-muted-foreground">
-              <h3 className="text-xs font-medium">{cat.name}</h3>
+              <h2 className="text-xs font-medium">{cat.name}</h2>
               {cat.is_system
                 ? <RiLockLine className="mx-1.5 size-3" aria-label="Set automatically" />
                 : <TagPicker {...picker} category={cat} />}
@@ -250,7 +250,7 @@ function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
                   cat.is_system ? 'bg-muted pr-2.5' : 'border-primary/20 bg-primary/10 text-primary'
                 )}>
                   {aiIds.has(t.id) && <RiSparklingLine className="size-3 shrink-0" aria-label="Added by AI" />}
-                  <span className="break-all">{t.name}</span>
+                  <span className="[overflow-wrap:anywhere]">{t.name}</span>
                   {!cat.is_system && (
                     <Button size="icon-sm" variant="ghost" className="rounded-full hover:bg-primary/15"
                       aria-label={`Remove ${t.name} from ${cat.name}`} onClick={() => actions.onToggle(t.id)}>
@@ -270,7 +270,7 @@ function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
 
 /**
  * Tag editor for one file. Changes autosave 600 ms after the last toggle.
- * Categories with selection "single" behave like radio groups; system categories are read-only.
+ * Categories with selection "single" allow at most one pressed tag; system categories are read-only.
  * `toggleRef` receives the toggle function so a parent can bind keyboard shortcuts.
  * `hotkeys` (Map tagId -> key label) shows a key hint on a tag; the caller binds the keys (Inbox triage).
  */
@@ -401,21 +401,23 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
                   <TooltipContent>Set automatically</TooltipContent>
                 </Tooltip>
               )}
-              {single && <Badge variant="ghost" className="h-4 text-[0.625rem] text-muted-foreground">pick one</Badge>}
+              {single && <Badge variant="ghost" className="h-4 text-[0.6875rem] text-muted-foreground">pick one</Badge>}
             </div>
             {cat.description && <p className="mb-1.5 text-xs text-muted-foreground">{cat.description}</p>}
-            <div className="flex flex-wrap items-center gap-1.5" role={single ? 'radiogroup' : 'group'} aria-labelledby={`cat-${cat.id}`}>
-              {inline.map((t) => (
-                <TagToggle
-                  key={t.id}
-                  tag={t}
-                  active={selectedIds.has(t.id)}
-                  aiSourced={aiIds.has(t.id)}
-                  disabled={readOnly}
-                  onToggle={toggle}
-                  hotkey={hotkeys?.get(t.id)}
-                />
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex max-w-full flex-wrap items-center gap-1.5 empty:hidden" role="group" aria-description={single ? "Pick one" : undefined} aria-labelledby={`cat-${cat.id}`}>
+                {inline.map((t) => (
+                  <TagToggle
+                    key={t.id}
+                    tag={t}
+                    active={selectedIds.has(t.id)}
+                    aiSourced={aiIds.has(t.id)}
+                    disabled={readOnly}
+                    onToggle={toggle}
+                    hotkey={hotkeys?.get(t.id)}
+                  />
+                ))}
+              </div>
               {hidden.length > 0 && <MoreTags cat={cat} tags={hidden} selectedIds={selectedIds} onToggle={toggle} />}
               {!readOnly && <InlineAdd label="New tag" placeholder="Tag name" onSubmit={(n) => addTag(cat, n)} />}
               {cat.tags.length === 0 && readOnly && <span className="text-xs text-muted-foreground">None</span>}

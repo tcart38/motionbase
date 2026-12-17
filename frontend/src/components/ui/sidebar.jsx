@@ -134,6 +134,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  finalFocus,
   className,
   children,
   dir,
@@ -160,6 +161,7 @@ function Sidebar({
     return (
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
+          finalFocus={finalFocus}
           dir={dir}
           data-sidebar="sidebar"
           data-slot="sidebar"

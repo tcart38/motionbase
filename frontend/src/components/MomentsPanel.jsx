@@ -167,7 +167,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
       )}
       <ul className="grid gap-1.5">
         {sorted.map((m) => (
-          <li key={m.id} className={cn('rounded-lg border p-2', m.stale && 'border-amber-500/60')}>
+          <li key={m.id} className={cn('rounded-lg border p-2', m.stale && 'border-warning/60')}>
             <div className="flex items-start gap-2">
               <img src={momentFrameUrl(m, 160)} alt="" loading="lazy" className="h-10 w-16 shrink-0 rounded bg-muted object-cover" onError={(e) => { e.currentTarget.style.display = 'none' }} />
               <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => onPlay(m)} aria-label={`Play moment ${m.title}`}>
@@ -187,7 +187,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
                 {m.tags.length > 0 && <div className="flex flex-wrap gap-1">{m.tags.map((t) => <Badge key={t.id} variant="secondary">{t.name}</Badge>)}</div>}
                 {m.description && <p className="text-xs text-muted-foreground">{m.description}</p>}
                 {m.sound_cue && <p className="text-xs text-muted-foreground">Sound: {m.sound_cue}</p>}
-                {m.stale && <p className="text-xs text-amber-600">The file changed after this was marked. Check that the range still fits.</p>}
+                {m.stale && <p className="text-xs text-warning">The file changed after this was marked. Check that the range still fits.</p>}
               </div>
             )}
           </li>

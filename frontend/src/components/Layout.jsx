@@ -1,5 +1,5 @@
 import { useAuth } from '@/context/AuthContext.jsx'
-import React, { Suspense, useState } from 'react'
+import React, { Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   RiFilmLine, RiSparklingLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
@@ -7,7 +7,7 @@ import {
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
   SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge, SidebarMenuButton,
-  SidebarMenuItem, SidebarProvider, SidebarTrigger,
+  SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
 } from '@/components/ui/sidebar.jsx'
 import FolderTree from '@/components/FolderTree.jsx'
 import CommandPalette from '@/components/CommandPalette.jsx'
@@ -27,7 +27,25 @@ const navItems = [
   { to: '/settings', icon: RiSettings3Line, label: 'Settings' },
 ]
 
+// Wait for the lazy route to mount so the sheet can return focus to its heading.
+function PageContent({ focusHeading }) {
+  const { key } = useLocation()
+  const { openMobile, setOpenMobile } = useSidebar()
+  const previousKey = useRef(key)
+  useEffect(() => {
+    if (openMobile && key !== previousKey.current) {
+      focusHeading.current = document.querySelector('#main-content h1') ?? document.getElementById('main-content')
+      setOpenMobile(false)
+    } else if (openMobile) {
+      focusHeading.current = null
+    }
+    previousKey.current = key
+  }, [key, openMobile, setOpenMobile, focusHeading])
+  return <Outlet />
+}
+
 export default function Layout() {
+  const focusHeading = useRef(null)
   const { isAdmin } = useAuth()
   const { scanning, scan } = useScan()
   const { data: counts } = useFileCounts()
@@ -57,7 +75,7 @@ export default function Layout() {
         Skip to content
       </a>
 
-      <Sidebar collapsible="icon">
+      <Sidebar collapsible="icon" finalFocus={() => focusHeading.current || true}>
         <SidebarHeader>
           <div className="flex items-center justify-between gap-2 group-data-[collapsible=icon]:justify-center">
             <span className="px-2 py-1.5 text-base font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
@@ -130,11 +148,11 @@ export default function Layout() {
           <SidebarTrigger />
           <span className="text-sm font-semibold">MotionBase</span>
         </header>
-        <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto outline-none">
+        <div id="main-content" tabIndex={-1} className="flex-1 min-h-0 overflow-y-auto outline-none">
           <Suspense fallback={<div className="flex min-h-40 items-center justify-center" aria-busy="true" aria-label="Loading"><Spinner /></div>}>
-            <Outlet />
+            <PageContent focusHeading={focusHeading} />
           </Suspense>
-        </main>
+        </div>
       </SidebarInset>
 
       <CommandPalette

@@ -15,7 +15,7 @@ export default function UserAvatar({ name, className, size = 'md' }) {
       className={cn(
         'inline-flex shrink-0 select-none items-center justify-center rounded-full font-medium',
         'bg-[oklch(0.9_0.05_var(--av))] text-[oklch(0.35_0.1_var(--av))] dark:bg-[oklch(0.35_0.07_var(--av))] dark:text-[oklch(0.92_0.05_var(--av))]',
-        size === 'sm' ? 'size-4 text-[0.5rem]' : size === 'lg' ? 'size-9 text-sm' : 'size-6 text-[0.625rem]',
+        size === 'sm' ? 'size-5 text-[0.6875rem]' : size === 'lg' ? 'size-9 text-sm' : 'size-6 text-[0.6875rem]',
         className
       )}
     >

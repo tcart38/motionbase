@@ -25,6 +25,7 @@ test('selection preview includes filters, exact clips and reproducible pilot opt
   expect(await preview()).toMatchObject({ scope: 'filtered', filters: { search: 'bravo', durationMax: '10' } })
   await expect(page.getByText(/1 selected · 1 matching/)).toBeVisible()
   await page.goBack()
+  await page.getByRole('button', { name: 'View', exact: true }).click()
   await page.getByRole('button', { name: 'Selection mode' }).click()
   await page.getByRole('checkbox', { name: /Select bravo/ }).click()
   await page.getByRole('button', { name: 'Catalog selected videos' }).click()

@@ -63,7 +63,7 @@ export default function MomentResults({ params, libraryQuery }) {
                   className="flex w-full items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-muted">
                   <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 font-mono text-[0.6875rem] tabular-nums"><RiFilmLine className="size-3" />{formatMs(m.start_ms)}–{formatMs(m.end_ms)}</span>
                   <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium">{m.title}{m.stale && <span className="ml-1 text-amber-600">(file changed)</span>}</span>
+                    <span className="block truncate text-xs font-medium">{m.title}{m.stale && <span className="ml-1 text-warning">(file changed)</span>}</span>
                     {why(m) && <span className="block truncate text-[0.6875rem] text-muted-foreground">Matched: {why(m)}</span>}
                   </span>
                 </button>

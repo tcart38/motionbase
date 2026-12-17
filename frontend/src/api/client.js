@@ -48,7 +48,6 @@ export const getNextFile = (id, params = {}) => {
   return request(`/files/${id}/next${qs ? `?${qs}` : ''}`)
 }
 export const patchFile = (id, body) => request(`/files/${id}`, { method: 'PATCH', body })
-export const deleteFile = (id) => request(`/files/${id}`, { method: 'DELETE' })
 
 export const getFileCounts = () => request('/files/counts')
 export const trashFiles = (file_ids, deleted = true, expand_groups) => request('/files/trash', { method: 'POST', body: { file_ids, deleted, ...(expand_groups ? { expand_groups: true } : {}) } })

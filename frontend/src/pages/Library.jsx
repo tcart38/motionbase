@@ -1,3 +1,4 @@
+import PageHeader from '@/components/PageHeader.jsx'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -260,7 +261,8 @@ export default function Library() {
     }
   })
   const clearFilters = () => updateParams((p) => { ['tags', 'favorites', 'untagged', 'source', 'search', 'uploader', 'duration_min', 'duration_max'].forEach((k) => p.delete(k)) })
-  const filtersActive = selectedTags.size > 0 || favorites || untagged || ai || !!search || !!uploader || !!durationMin || !!durationMax
+  const filterCount = selectedTags.size + [favorites, untagged, ai, uploader, durationMin || durationMax].filter(Boolean).length
+  const filtersActive = filterCount > 0 || !!search
 
   const folders = folderData?.folders ?? []
   const folderParts = folder && folder !== 'none' ? folderPath(folders, Number(folder)) : []
@@ -288,7 +290,7 @@ export default function Library() {
                 </BreadcrumbList>
               </Breadcrumb>
             )}
-            <h1 className="text-lg font-semibold leading-tight tracking-tight">{title}</h1>
+            <PageHeader title={title} />
           </div>
           <p className="pb-0.5 text-xs text-muted-foreground" aria-live="polite">
             {query.isLoading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'item' : 'items'}`}
@@ -311,6 +313,21 @@ export default function Library() {
         </div>
 
         <LibraryToolbar
+          filterCount={filterCount}
+          filters={
+            <FilterBar
+              groups={groups}
+              tags={tags}
+              filters={{ tags: selectedTags, favorites, untagged, ai, uploader, durationMin, durationMax }}
+              durationBounds={durationBounds}
+              onSetDuration={(lo, hi) => updateParams((p) => { lo ? p.set('duration_min', lo) : p.delete('duration_min'); hi ? p.set('duration_max', hi) : p.delete('duration_max') })}
+              onToggleTag={toggleTag}
+              onToggleFlag={toggleFlag}
+              onClear={clearFilters}
+              uploaderOptions={uploaderOptions}
+              onSetUploader={loginOn ? (v) => updateParams((p) => (v ? p.set('uploader', v) : p.delete('uploader'))) : undefined}
+            />
+          }
           searchInput={searchInput}
           onSearchInput={setSearchInput}
           sort={sort}
@@ -325,18 +342,6 @@ export default function Library() {
           canRandom={files.length > 0}
         />
 
-        <FilterBar
-          groups={groups}
-          tags={tags}
-          filters={{ tags: selectedTags, favorites, untagged, ai, uploader, durationMin, durationMax }}
-          durationBounds={durationBounds}
-          onSetDuration={(lo, hi) => updateParams((p) => { lo ? p.set('duration_min', lo) : p.delete('duration_min'); hi ? p.set('duration_max', hi) : p.delete('duration_max') })}
-          onToggleTag={toggleTag}
-          onToggleFlag={toggleFlag}
-          onClear={clearFilters}
-          uploaderOptions={uploaderOptions}
-          onSetUploader={loginOn ? (v) => updateParams((p) => (v ? p.set('uploader', v) : p.delete('uploader'))) : undefined}
-        />
         {momentsOn && (
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="What to search">
             <ToggleGroup value={[momentView ? 'moments' : 'files']} onValueChange={(v) => { const pick = v[0]; if (pick) updateParams((p) => (pick === 'moments' ? p.set('mview', 'moments') : p.delete('mview'))) }} variant="outline" size="sm">

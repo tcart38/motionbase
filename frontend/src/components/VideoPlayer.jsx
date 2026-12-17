@@ -298,15 +298,15 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
         )}
       </div>
 
-      <div className="space-y-1.5 bg-zinc-950 px-3 pb-2 pt-2.5">
+      <div className="dark space-y-1.5 bg-black px-3 pb-2 pt-2.5">
         <div className="relative">
           {duration > 0 && moments && (
             <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2" aria-hidden="true">
               {(moments.markers ?? []).map((m, i) => (
-                <div key={i} className="absolute h-full rounded-sm bg-sky-400/50" style={{ left: `${(m.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, ((m.end - m.start) / (duration * 1000)) * 100)}%` }} />
+                <div key={i} className="absolute h-full rounded-sm bg-primary/50" style={{ left: `${(m.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, ((m.end - m.start) / (duration * 1000)) * 100)}%` }} />
               ))}
               {moments.selection?.start != null && (
-                <div className="absolute h-full rounded-sm bg-amber-400/80" style={{ left: `${(moments.selection.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, (((moments.selection.end ?? moments.selection.start) - moments.selection.start) / (duration * 1000)) * 100)}%` }} />
+                <div className="absolute h-full rounded-sm bg-warning/80" style={{ left: `${(moments.selection.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, (((moments.selection.end ?? moments.selection.start) - moments.selection.start) / (duration * 1000)) * 100)}%` }} />
               )}
             </div>
           )}
@@ -357,7 +357,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
                 <Button variant="ghost" size="sm" className="text-white hover:bg-white/15 hover:text-white" onClick={markOut} aria-label="Mark out">Out</Button>
               </Tip>
               {moments.selection?.start != null && (
-                <span className="font-mono text-[0.6875rem] tabular-nums text-amber-300" aria-label="Selection">
+                <span className="font-mono text-[0.6875rem] tabular-nums text-warning" aria-label="Selection">
                   {formatMs(moments.selection.start)}{moments.selection.end != null ? ` – ${formatMs(moments.selection.end)}` : ' – …'}
                 </span>
               )}

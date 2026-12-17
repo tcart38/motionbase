@@ -1,7 +1,9 @@
+import DurationBadge from '@/components/DurationBadge.jsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx'
 import React, { memo, useCallback, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
-  RiPlayFill, RiImageLine, RiFilmLine, RiStarLine, RiStarFill, RiSparklingLine, RiExternalLinkLine,
+  RiCheckboxLine, RiMoreLine, RiPlayFill, RiImageLine, RiFilmLine, RiStarLine, RiStarFill, RiSparklingLine, RiExternalLinkLine,
   RiFolderTransferLine, RiDeleteBinLine, RiCheckDoubleLine, RiStackLine, RiEditLine, RiLayoutGridLine,
 } from '@remixicon/react'
 import { Badge } from '@/components/ui/badge.jsx'
@@ -15,15 +17,6 @@ import { thumbnailUrl, streamUrl } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import UserAvatar from '@/components/UserAvatar.jsx'
 import { uploaderLabel } from '@/lib/people.js'
-
-export function formatDuration(secs) {
-  if (!secs) return null
-  const m = Math.floor(secs / 60)
-  const s = Math.floor(secs % 60)
-  return `${m}:${s.toString().padStart(2, '0')}`
-}
-
-const isNewFile = (file) => file.date_added && (Date.now() - new Date(file.date_added.replace(' ', 'T') + 'Z').getTime()) / 864e5 <= 7
 
 /**
  * One library tile. An <article> whose controls (select, favorite, play) are siblings of the
@@ -43,8 +36,8 @@ function MediaCard({
   const [scrubPct, setScrubPct] = useState(0)
 
   const thumb = thumbnailUrl(file)
-  const duration = formatDuration(file.duration)
   const scrubbable = file.file_type === 'video' && !!file.duration
+  const recent = file.date_added && Date.now() - Date.parse(file.date_added.replace(' ', 'T') + 'Z') <= 7 * 86400000
   const aiTagged = file.tags?.some((t) => t.source === 'agent')
   const visibleTags = (file.tags ?? []).filter((t) => t.category_name !== 'Aspect Ratio')
   const to = `/player/${file.id}${location.search}`
@@ -67,6 +60,33 @@ function MediaCard({
       onSelect(file, { shift: e.shiftKey })
     }
   }
+
+  const actions = (Item, Separator) => (
+    <>
+      <Item onClick={() => onSelect(file, { shift: false })}><RiCheckboxLine /> {selected ? 'Deselect' : 'Select'}</Item>
+      <Item render={<Link to={to} />}><RiExternalLinkLine /> Open</Item>
+      {file.file_type === 'video' && onPlay && (
+        <Item onClick={() => onPlay(file)}><RiPlayFill /> Play here</Item>
+      )}
+      <Item onClick={() => onFavoriteToggle(file)}>
+        {file.is_favorite ? <RiStarLine /> : <RiStarFill />} {file.is_favorite ? 'Remove favorite' : 'Favorite'}
+      </Item>
+      <Separator />
+      {grouped && onRenameGroup && (
+        <Item onClick={() => onRenameGroup(file)}><RiEditLine /> Rename group…</Item>
+      )}
+      {grouped && onUngroup && (
+        <Item onClick={() => onUngroup(file)}><RiLayoutGridLine /> Ungroup</Item>
+      )}
+      {grouped && (onRenameGroup || onUngroup) && <Separator />}
+      <Item onClick={() => onMove(file)}><RiFolderTransferLine /> Move {grouped ? 'group ' : ''}to folder…</Item>
+      {!file.reviewed_at && (
+        <Item onClick={() => onMarkReviewed(file)}><RiCheckDoubleLine /> Mark reviewed</Item>
+      )}
+      <Separator />
+      <Item variant="destructive" onClick={() => onDelete?.(file)}><RiDeleteBinLine /> Move {grouped ? 'group ' : ''}to Trash</Item>
+    </>
+  )
 
   const card = (
     <ContextMenu>
@@ -134,7 +154,7 @@ function MediaCard({
           {/* Overlay controls: siblings of the link, above it */}
           <div className={cn(
             'absolute left-1.5 top-1.5 z-20 flex items-center gap-1',
-            !selectMode && !selected && 'opacity-0 transition-opacity group-hover/card:opacity-100 group-focus-within/card:opacity-100'
+            !selectMode && !selected && 'pointer-coarse:hidden pointer-events-none opacity-0 transition-opacity group-hover/card:pointer-events-auto group-focus-within/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:opacity-100'
           )}>
             <Checkbox
               checked={!!selected}
@@ -144,10 +164,6 @@ function MediaCard({
               className="bg-background/80 backdrop-blur-sm"
             />
           </div>
-          {isNewFile(file) && !selectMode && !selected && (
-            <Badge className="pointer-events-none absolute left-1.5 top-1.5 z-20 group-hover/card:hidden group-focus-within/card:hidden">New</Badge>
-          )}
-
           <Button
             variant="ghost"
             size="icon-sm"
@@ -155,11 +171,11 @@ function MediaCard({
             aria-label={file.is_favorite ? 'Remove from favorites' : 'Add to favorites'}
             aria-pressed={!!file.is_favorite}
             className={cn(
-              'absolute right-1.5 top-1.5 z-20 rounded-full bg-black/45 text-white hover:bg-black/65 hover:text-white',
-              !file.is_favorite && 'opacity-0 transition-opacity group-hover/card:opacity-100 focus-visible:opacity-100'
+              'pointer-coarse:hidden absolute right-1.5 top-1.5 z-20 rounded-full bg-black/45 text-white hover:bg-black/65 hover:text-white',
+              !file.is_favorite && 'pointer-events-none opacity-0 transition-opacity group-hover/card:pointer-events-auto group-hover/card:opacity-100 focus-visible:opacity-100'
             )}
           >
-            {file.is_favorite ? <RiStarFill className="text-amber-400" /> : <RiStarLine />}
+            {file.is_favorite ? <RiStarFill className="text-warning" /> : <RiStarLine />}
           </Button>
 
           {!selectMode && file.file_type === 'video' && onPlay && (
@@ -168,7 +184,7 @@ function MediaCard({
               size="icon-lg"
               onClick={() => onPlay(file)}
               aria-label={`Play ${label} in place`}
-              className="absolute inset-0 z-20 m-auto rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 hover:text-white group-hover/card:opacity-100 focus-visible:opacity-100"
+              className="pointer-coarse:hidden pointer-events-none group-hover/card:pointer-events-auto absolute inset-0 z-20 m-auto rounded-full bg-black/55 text-white opacity-0 transition-opacity hover:bg-black/75 hover:text-white group-hover/card:opacity-100 focus-visible:opacity-100"
             >
               <RiPlayFill />
             </Button>
@@ -180,23 +196,28 @@ function MediaCard({
             </Badge>
           )}
 
-          {duration && (
-            <span className="pointer-events-none absolute bottom-1.5 right-1.5 z-20 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[0.625rem] text-white">
-              {duration}
-            </span>
-          )}
+          <DurationBadge seconds={file.duration} />
 
           {file.is_missing ? (
             <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/60">
-              <span className="text-xs font-medium text-red-300">Missing</span>
+              <span className="text-xs font-medium text-white">Missing</span>
             </div>
           ) : null}
         </div>
 
         <div className="space-y-1.5 p-2.5">
-          <p className="truncate text-xs font-medium" title={grouped ? `${label} (${file.group_size} clips)` : file.filename}>{label}</p>
+          <div className="flex items-center gap-1">
+            {recent && <span className="size-1.5 shrink-0 rounded-full bg-primary" role="img" aria-label="Added in the last week" title="Added in the last week" />}
+            <p className="min-w-0 flex-1 truncate text-xs font-medium" title={grouped ? `${label} (${file.group_size} clips)` : file.filename}>{label}</p>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="icon-lg" className="hidden pointer-coarse:inline-flex" aria-label={`Actions for ${label}`} />}>
+                <RiMoreLine />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">{actions(DropdownMenuItem, DropdownMenuSeparator)}</DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           {(loginOn || file.uploader) && (
-            <p className="flex items-center gap-1 truncate text-[0.625rem] text-muted-foreground" data-testid="uploader"
+            <p className="flex items-center gap-1 truncate text-[0.6875rem] text-muted-foreground" data-testid="uploader"
               title={file.uploader ? `Added by ${file.uploader.display_name}` : uploaderLabel(file) ?? 'Uploader unknown'}>
               {file.uploader ? <UserAvatar name={file.uploader.display_name} size="sm" /> : null}
               <span className="truncate">{uploaderLabel(file) ?? 'Unknown'}</span>
@@ -210,7 +231,9 @@ function MediaCard({
                 </Badge>
               )}
               {visibleTags.slice(0, 3).map((t) => (
-                <Badge key={t.id} variant={t.source === 'agent' ? 'outline' : 'secondary'}>{t.name}</Badge>
+                <Badge key={t.id} className="max-w-full" variant={t.source === 'agent' ? 'outline' : 'secondary'}>
+                  <span className="truncate" title={t.name}>{t.name}</span>
+                </Badge>
               ))}
               {visibleTags.length > 3 && <Badge variant="ghost" className="text-muted-foreground">+{visibleTags.length - 3}</Badge>}
             </div>
@@ -219,27 +242,7 @@ function MediaCard({
       </ContextMenuTrigger>
 
       <ContextMenuContent>
-        <ContextMenuItem render={<Link to={to} />}><RiExternalLinkLine /> Open</ContextMenuItem>
-        {file.file_type === 'video' && onPlay && (
-          <ContextMenuItem onClick={() => onPlay(file)}><RiPlayFill /> Play here</ContextMenuItem>
-        )}
-        <ContextMenuItem onClick={() => onFavoriteToggle(file)}>
-          {file.is_favorite ? <RiStarLine /> : <RiStarFill />} {file.is_favorite ? 'Remove favorite' : 'Favorite'}
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        {grouped && onRenameGroup && (
-          <ContextMenuItem onClick={() => onRenameGroup(file)}><RiEditLine /> Rename group…</ContextMenuItem>
-        )}
-        {grouped && onUngroup && (
-          <ContextMenuItem onClick={() => onUngroup(file)}><RiLayoutGridLine /> Ungroup</ContextMenuItem>
-        )}
-        {grouped && (onRenameGroup || onUngroup) && <ContextMenuSeparator />}
-        <ContextMenuItem onClick={() => onMove(file)}><RiFolderTransferLine /> Move {grouped ? 'group ' : ''}to folder…</ContextMenuItem>
-        {!file.reviewed_at && (
-          <ContextMenuItem onClick={() => onMarkReviewed(file)}><RiCheckDoubleLine /> Mark reviewed</ContextMenuItem>
-        )}
-      <ContextMenuSeparator />
-        <ContextMenuItem variant="destructive" onClick={() => onDelete?.(file)}><RiDeleteBinLine /> Move {grouped ? 'group ' : ''}to Trash</ContextMenuItem>
+        {actions(ContextMenuItem, ContextMenuSeparator)}
       </ContextMenuContent>
     </ContextMenu>
   )

@@ -19,7 +19,7 @@ function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, on
   const unavailable = s.stale && s.run?.catalog_run != null
   const rejected = s.decision === 'rejected'
   return (
-    <li className={cn('rounded-lg border p-2', rejected && 'opacity-70', s.stale && 'border-amber-500/60')}>
+    <li className={cn('rounded-lg border p-2', rejected && 'opacity-70', s.stale && 'border-warning/60')}>
       <div className="flex items-start gap-2">
         {!rejected && <input type="checkbox" className="mt-1 size-4" checked={!unavailable && picked} disabled={unavailable} onChange={onPick} aria-label={`Select suggestion ${m.title}`} />}
         <div className="min-w-0 flex-1">
@@ -67,7 +67,7 @@ function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, on
       {s.unresolved_tags?.length > 0 && <p className="mt-1 text-xs text-muted-foreground">
         Awaiting taxonomy approval · {s.unresolved_tags.join(', ')}. Resolve these names before acceptance to include them.
       </p>}
-      {unavailable ? <p className="mt-1 text-xs text-amber-600">Media changed. This suggestion can only be rejected.</p> : s.stale && <p className="mt-1 text-xs text-amber-600">The file changed after this was suggested. Audition it before accepting.</p>}
+      {unavailable ? <p className="mt-1 text-xs text-warning">Media changed. This suggestion can only be rejected.</p> : s.stale && <p className="mt-1 text-xs text-warning">The file changed after this was suggested. Audition it before accepting.</p>}
     </li>
   )
 }

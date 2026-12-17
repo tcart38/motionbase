@@ -95,7 +95,7 @@ function JobPanel({ jobId, onGone }) {
           <Progress value={pct} aria-label="Export progress" />
           <p className="text-xs text-muted-foreground" data-testid="job-progress">
             {job.files_done} / {job.files_total} files · {fmtBytes(job.bytes_done)} of {fmtBytes(job.bytes_total)}
-            {job.files_skipped > 0 && <> · <span className="text-amber-600 dark:text-amber-400">{job.files_skipped} skipped</span></>}
+            {job.files_skipped > 0 && <> · <span className="text-warning">{job.files_skipped} skipped</span></>}
           </p>
         </>
       )}
@@ -311,7 +311,7 @@ function RestoreCard() {
         {res && (
           <div className="grid gap-3" data-testid="restore-result">
             <div className="flex items-center gap-2 text-sm font-medium">
-              {final ? <><RiCheckLine className="text-emerald-600" /> Restore finished</> : 'Dry run result (nothing was changed)'}
+              {final ? <><RiCheckLine className="text-success" /> Restore finished</> : 'Dry run result (nothing was changed)'}
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <Stat label="files matched" value={`${res.matched} / ${res.total}`} testid="r-matched" />
@@ -338,7 +338,7 @@ function RestoreCard() {
             )}
             {res.errors?.length > 0 && <p role="alert" className="text-xs text-destructive">{res.errors.join('; ')}</p>}
             {dry && (confirming ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/5 p-2.5 text-sm">
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-warning/50 bg-warning/5 p-2.5 text-sm">
                 <span>Apply these changes to your library? It cannot be undone, but running it twice changes nothing more.</span>
                 <Button size="sm" disabled={run.isPending} onClick={() => run.mutate(false)}>{run.isPending ? 'Applying…' : 'Yes, apply restore'}</Button>
                 <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>

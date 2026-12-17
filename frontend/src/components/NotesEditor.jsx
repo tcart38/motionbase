@@ -6,7 +6,7 @@ import { patchFile } from '@/api/client.js'
 
 export function SaveIndicator({ state }) {
   if (state === 'saving') return <span className="text-xs text-muted-foreground" role="status">Saving…</span>
-  if (state === 'saved') return <span className="flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400" role="status"><RiCheckLine className="size-3" /> Saved</span>
+  if (state === 'saved') return <span className="flex items-center gap-1 text-xs text-success" role="status"><RiCheckLine className="size-3" /> Saved</span>
   return null
 }
 
