@@ -157,7 +157,7 @@ export default function UsersCard() {
                             {u.display_name}
                             {self && <Badge variant="outline">you</Badge>}
                             {u.disabled && <Badge variant="secondary">disabled</Badge>}
-                            {u.pending && <Badge variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-400">Pending</Badge>}
+                            {u.pending && <Badge variant="outline" className="border-warning/50 text-warning">Pending</Badge>}
                           </p>
                           <p className="truncate text-muted-foreground">@{u.username}</p>
                         </div>

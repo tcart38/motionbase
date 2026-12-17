@@ -1,3 +1,6 @@
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet.jsx'
+import LoadError from '@/components/LoadError.jsx'
+import PageHeader from '@/components/PageHeader.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -31,8 +34,8 @@ import { useAuth } from '@/context/AuthContext.jsx'
 const PAGE_SIZE = 50
 const FILTERS = [
   { value: 'all', label: 'All', status: undefined },
-  { value: 'ai', label: 'AI to confirm', status: 'needs_review' },
-  { value: 'new', label: 'Untouched', status: 'pending' },
+  { value: 'ai', label: 'AI suggestions', status: 'needs_review' },
+  { value: 'new', label: 'Awaiting AI', status: 'pending' },
 ]
 // Keys the Inbox binds; the video player must leave these alone.
 const RESERVED = ['k', 'm', 'l']
@@ -71,6 +74,8 @@ export default function Inbox() {
   }, [query.data])
   const total = query.data?.pages[0]?.total ?? 0
 
+  const [queueOpen, setQueueOpen] = useState(false)
+
   // ----- Current file
   const [currentId, setCurrentId] = useState(null)
   const lastIndex = useRef(0)
@@ -85,6 +90,12 @@ export default function Inbox() {
     }
   }, [files, currentId])
   useEffect(() => { if (idx >= 0) lastIndex.current = idx }, [idx])
+
+  useEffect(() => {
+    if (idx >= 0 && idx >= files.length - 5 && query.hasNextPage && !query.isFetching && !query.isError) {
+      query.fetchNextPage({ cancelRefetch: false })
+    }
+  }, [idx, files.length, query.hasNextPage, query.isFetching, query.isError, query.fetchNextPage])
 
   const go = useCallback((delta) => {
     if (!files.length) return
@@ -176,10 +187,17 @@ export default function Inbox() {
     </ToggleGroup>
   )
 
+  if (query.isError) return (
+    <div className="space-y-4 p-4">
+      <PageHeader title="Inbox">{filterBar}</PageHeader>
+      <LoadError title="Could not load Inbox" error={query.error} retry={query.isFetchNextPageError ? query.fetchNextPage : query.refetch} />
+    </div>
+  )
+
   if (!query.isLoading && files.length === 0) {
     return (
       <div className="flex h-full flex-col">
-        <div className="flex items-center gap-3 px-4 pt-4"><h1 className="text-lg font-semibold tracking-tight">Inbox</h1>{filterBar}</div>
+        <PageHeader title="Inbox" className="px-4 pt-4">{filterBar}</PageHeader>
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyMedia variant="icon"><RiInboxLine /></EmptyMedia>
@@ -199,32 +217,41 @@ export default function Inbox() {
     )
   }
 
+  const queue = (
+    <QueueList
+      files={files}
+      currentId={currentId}
+      onSelect={(id) => { setCurrentId(id); setQueueOpen(false) }}
+      loading={query.isLoading}
+      hasMore={!!query.hasNextPage}
+      loadingMore={query.isFetchingNextPage}
+      onLoadMore={query.fetchNextPage}
+    />
+  )
   const isVideo = current?.file_type === 'video'
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2.5">
-        <h1 className="text-lg font-semibold tracking-tight">Inbox</h1>
+      <PageHeader title="Inbox" className="border-b px-4 py-2.5">
         <p className="text-xs text-muted-foreground" aria-live="polite">{query.isLoading ? 'Loading…' : `${total} to review`}</p>
         {momentsOn && pendingProposals?.files?.length > 0 && (
           <Badge variant="outline" className="gap-1" title="Clips with moment suggestions from an agent"><RiSparklingLine className="size-3 text-primary" />{pendingProposals.files.length} with suggestions</Badge>
         )}
-        <div className="ml-auto">{filterBar}</div>
-      </header>
+        <Sheet open={queueOpen} onOpenChange={setQueueOpen}>
+          <SheetTrigger render={<Button variant="outline" className="ml-auto lg:hidden" />}>Queue</SheetTrigger>
+          <SheetContent side="left">
+            <SheetHeader><SheetTitle>Review queue</SheetTitle></SheetHeader>
+            <ScrollArea className="min-h-0 flex-1">{queue}</ScrollArea>
+          </SheetContent>
+        </Sheet>
+        <div className="max-w-full overflow-x-auto lg:ml-auto">{filterBar}</div>
+      </PageHeader>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)_21rem]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(23rem,3fr)_minmax(12rem,2fr)] xl:grid-rows-1 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)_21rem]">
         {/* Queue (desktop) */}
         <aside className="hidden min-h-0 border-r lg:block" aria-label="Queue">
           <ScrollArea className="h-full">
-            <QueueList
-              files={files}
-              currentId={currentId}
-              onSelect={setCurrentId}
-              loading={query.isLoading}
-              hasMore={!!query.hasNextPage}
-              loadingMore={query.isFetchingNextPage}
-              onLoadMore={query.fetchNextPage}
-            />
+            {queue}
           </ScrollArea>
         </aside>
 
@@ -263,15 +290,15 @@ export default function Inbox() {
 
               <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2.5">
                 <Button onClick={confirm}>
-                  <RiCheckDoubleLine data-icon="inline-start" /> {current.agent_reviewed_at ? 'Confirm' : 'Mark reviewed'} <Kbd className="ml-1 bg-primary-foreground/20 text-primary-foreground">E</Kbd>
+                  <RiCheckDoubleLine data-icon="inline-start" /> {current.agent_reviewed_at ? 'Confirm' : 'Mark reviewed'} <Kbd className="max-md:hidden ml-1 bg-primary-foreground/10 text-primary-foreground">E</Kbd>
                 </Button>
                 <Button variant="outline" onClick={() => go(1)} disabled={idx >= files.length - 1}>
-                  <RiSkipForwardLine data-icon="inline-start" /> Skip <Kbd className="ml-1">S</Kbd>
+                  <RiSkipForwardLine data-icon="inline-start" /> Skip <Kbd className="max-md:hidden ml-1">S</Kbd>
                 </Button>
                 <Button variant="outline" onClick={() => setMoving(true)}>
-                  <RiFolderTransferLine data-icon="inline-start" /> Move <Kbd className="ml-1">M</Kbd>
+                  <RiFolderTransferLine data-icon="inline-start" /> Move <Kbd className="max-md:hidden ml-1">M</Kbd>
                 </Button>
-                <Button variant="ghost" onClick={undo}><RiArrowGoBackLine data-icon="inline-start" /> Undo <Kbd className="ml-1">Z</Kbd></Button>
+                <Button variant="ghost" onClick={undo}><RiArrowGoBackLine data-icon="inline-start" /> Undo <Kbd className="max-md:hidden ml-1">Z</Kbd></Button>
                 <span className="ml-auto flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                   <RiFolderLine className="size-3.5 shrink-0" /><span className="truncate">{folderLabel}</span>
                 </span>

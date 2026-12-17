@@ -18,7 +18,7 @@ export default function VideoInsights({ file }) {
     <section className="mb-4 space-y-3 border-b pb-4 text-xs">
       {file.ai_description && (
         <div>
-          <h3 className="mb-1 font-semibold">AI description</h3>
+          <h2 className="mb-1 font-semibold">AI description</h2>
           <p className="leading-relaxed [overflow-wrap:anywhere]">{file.ai_description}</p>
         </div>
       )}
@@ -35,7 +35,7 @@ export default function VideoInsights({ file }) {
           ))}
         </details>
       )}
-      <h3 className="font-semibold">Similar videos</h3>
+      <h2 className="font-semibold">Similar videos</h2>
       <div className="flex flex-wrap gap-1">
         {['look', 'motion'].map((m) => (
           <Button

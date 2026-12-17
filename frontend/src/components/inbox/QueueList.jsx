@@ -5,7 +5,7 @@ import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { Spinner } from '@/components/ui/spinner.jsx'
 import { cn } from '@/lib/utils.js'
 import { thumbnailUrl } from '@/api/client.js'
-import { formatDuration } from '@/components/MediaCard.jsx'
+import DurationBadge from '@/components/DurationBadge.jsx'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { uploaderLabel } from '@/lib/people.js'
 
@@ -55,11 +55,7 @@ export default function QueueList({ files, currentId, onSelect, loading, hasMore
                     {f.file_type === 'video' ? <RiFilmLine className="size-4" /> : <RiImageLine className="size-4" />}
                   </span>
                 )}
-                {f.duration ? (
-                  <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 font-mono text-[0.5625rem] text-white">
-                    {formatDuration(f.duration)}
-                  </span>
-                ) : null}
+                <DurationBadge seconds={f.duration} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium">{f.filename}</span>
@@ -67,12 +63,12 @@ export default function QueueList({ files, currentId, onSelect, loading, hasMore
                   {ai ? (
                     <Badge variant="secondary" className="text-primary"><RiSparklingLine /> Needs confirmation</Badge>
                   ) : (
-                    <span className="text-[0.625rem] text-muted-foreground">
-                      {f.tags?.some((t) => t.category_name !== 'Aspect Ratio') ? 'Tagged' : 'Untouched'}
+                    <span className="text-[0.6875rem] text-muted-foreground">
+                      {f.tags?.some((t) => t.category_name !== 'Aspect Ratio') ? 'Tagged' : 'No tags yet'}
                     </span>
                   )}
                   {(loginOn || f.uploader) && uploaderLabel(f) && (
-                    <span className="truncate text-[0.625rem] text-muted-foreground">· {uploaderLabel(f)}</span>
+                    <span className="truncate text-[0.6875rem] text-muted-foreground">· {uploaderLabel(f)}</span>
                   )}
                 </span>
               </span>

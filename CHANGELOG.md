@@ -33,6 +33,8 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - The startup scan runs, `SCAN_INTERVAL` seeds the setting on a fresh database, and scans probe three files at a time, batch their updates and finish rows left half-probed by a crash.
 
 ### Changed
+- The dark theme's primary and destructive colours are lighter for better contrast, so dark-mode buttons, chips and sliders look paler.
+- Improved phone navigation, filtering, playback and review, made load failures retryable, and made every file in Trash accessible to restore or permanently delete.
 - MotionBase now requires Node.js 22 or later. CI and the Docker image use Node.js 22 LTS.
 
 ## [0.12.0]

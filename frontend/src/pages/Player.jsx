@@ -1,14 +1,16 @@
+import PageHeader from '@/components/PageHeader.jsx'
 import VideoInsights from '@/components/VideoInsights.jsx'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiCloseLine, RiDownloadLine, RiImageLine, RiPencilLine,
-  RiStarFill, RiStarLine, RiCheckDoubleLine, RiFolderLine, RiFolderOpenLine, RiDeleteBinLine, RiSparklingLine,
-  RiStackLine, RiLayoutGridLine, RiArrowLeftSLine, RiArrowRightSLine,
+  RiStarFill, RiStarLine, RiCheckDoubleLine, RiFolderLine, RiFolderTransferLine, RiDeleteBinLine, RiSparklingLine,
+  RiMoreLine, RiStackLine, RiLayoutGridLine, RiArrowLeftSLine, RiArrowRightSLine,
 } from '@remixicon/react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button.jsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx'
 import { Kbd } from '@/components/ui/kbd.jsx'
 import { Input } from '@/components/ui/input.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
@@ -139,7 +141,7 @@ function GroupStrip({ group, currentId, onOpen }) {
               )}
             >
               {thumbnailUrl(m) ? <img src={thumbnailUrl(m)} alt="" loading="lazy" draggable={false} className="size-full object-cover" /> : null}
-              <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 font-mono text-[0.625rem] text-white">{i + 1}</span>
+              <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 font-mono text-[0.6875rem] text-white">{i + 1}</span>
             </button>
           </li>
         ))}
@@ -366,64 +368,65 @@ export default function Player() {
   const aiTagged = file.tags?.some((t) => t.source === 'agent')
 
   const header = (
-    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-      <Button variant="ghost" onClick={() => navigate(`/library?${navParams.toString()}`)} aria-label="Back to library">
-        <RiArrowLeftLine data-icon="inline-start" /> Back
-      </Button>
+    <PageHeader
+      title={file.filename}
+      className={cn('border-b px-3 py-2 [&>h1]:flex-1 max-md:[&>h1]:order-last max-md:[&>h1]:basis-full', editingName && '[&>h1]:sr-only')}
+      leading={
+        <Button variant="ghost" onClick={() => navigate(`/library?${navParams.toString()}`)} aria-label="Back to library">
+          <RiArrowLeftLine data-icon="inline-start" /> Back
+        </Button>
+      }
+    >
 
-      <div className="min-w-0 flex-1">
-        {editingName ? (
-          <div className="flex max-w-lg items-center gap-1.5">
-            <Input
-              autoFocus
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') saveEditName(); if (e.key === 'Escape') cancelEditName() }}
-              disabled={nameSaving}
-              aria-label="File name"
-              aria-invalid={!!nameError}
-              className="h-7 flex-1"
-            />
-            {ext && <span className="text-xs text-muted-foreground">{ext}</span>}
-            <Button size="icon-sm" variant="ghost" onClick={saveEditName} disabled={nameSaving} aria-label="Save name"><RiCheckLine /></Button>
-            <Button size="icon-sm" variant="ghost" onClick={cancelEditName} aria-label="Cancel rename"><RiCloseLine /></Button>
-          </div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-1">
-            <h1 className="truncate text-sm font-medium" title={file.filename}>{file.filename}</h1>
-            <Button size="icon-sm" variant="ghost" onClick={startEditName} aria-label="Rename file"><RiPencilLine /></Button>
-            {aiTagged && <Badge variant="secondary" className="text-primary"><RiSparklingLine /> AI</Badge>}
-          </div>
-        )}
-        {nameError && <p role="alert" className="text-xs text-destructive">{nameError}</p>}
-      </div>
+      {editingName ? (
+        <div className="flex min-w-0 max-w-lg flex-1 items-center gap-1.5 max-md:order-last max-md:basis-full">
+          <Input
+            autoFocus
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') saveEditName(); if (e.key === 'Escape') cancelEditName() }}
+            disabled={nameSaving}
+            aria-label="File name"
+            aria-invalid={!!nameError}
+            className="h-7 flex-1"
+          />
+          {ext && <span className="text-xs text-muted-foreground">{ext}</span>}
+          <Button size="icon-sm" variant="ghost" onClick={saveEditName} disabled={nameSaving} aria-label="Save name"><RiCheckLine /></Button>
+          <Button size="icon-sm" variant="ghost" onClick={cancelEditName} aria-label="Cancel rename"><RiCloseLine /></Button>
+        </div>
+      ) : (
+        <div className="flex min-w-0 items-center gap-1">
+          <Button size="icon-sm" variant="ghost" onClick={startEditName} aria-label="Rename file"><RiPencilLine /></Button>
+          {aiTagged && <Badge variant="secondary" className="text-primary"><RiSparklingLine /> AI</Badge>}
+        </div>
+      )}
+      {nameError && <p role="alert" className="text-xs text-destructive">{nameError}</p>}
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="ml-auto flex items-center gap-1.5">
         {isAdmin && file.file_type === 'video' && (
           <Button variant="outline" aria-label="Catalog this clip" onClick={() => navigate('/catalog', { state: { selection: { scope: 'ids', file_ids: [file.id] } } })}>
             <RiSparklingLine data-icon="inline-start" /> <span className="max-sm:sr-only">Catalog</span>
           </Button>
         )}
         <Button variant="outline" onClick={toggleFavorite} aria-pressed={!!file.is_favorite}>
-          {file.is_favorite ? <RiStarFill data-icon="inline-start" className="text-amber-500" /> : <RiStarLine data-icon="inline-start" />}
+          {file.is_favorite ? <RiStarFill data-icon="inline-start" className="text-warning" /> : <RiStarLine data-icon="inline-start" />}
           <span className="max-sm:sr-only">{file.is_favorite ? 'Favorited' : 'Favorite'}</span>
         </Button>
-        {!file.reviewed_at && (
-          <Button variant="outline" onClick={() => bulk.markReviewed([file])}>
-            <RiCheckDoubleLine data-icon="inline-start" /> <span className="max-sm:sr-only">Mark reviewed</span>
-          </Button>
-        )}
-        <Button variant="outline" render={<a href={downloadUrl(file.id)} download={file.filename} />}>
-          <RiDownloadLine data-icon="inline-start" /> <span className="max-sm:sr-only">Download</span>
-        </Button>
-        <Button variant="outline" onClick={deleteCurrent} aria-label="Move to Trash">
-          <RiDeleteBinLine data-icon="inline-start" /> <span className="max-sm:sr-only">Delete</span>
-        </Button>
-        <Button onClick={goNext} disabled={nextLoading}>
-          Next <RiArrowRightLine data-icon="inline-end" />
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="File actions" />}>
+            <RiMoreLine />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem render={<a href={downloadUrl(file.id)} download={file.filename} />}>
+              <RiDownloadLine /> Download
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={deleteCurrent}>
+              <RiDeleteBinLine /> Move to Trash
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-    </header>
+    </PageHeader>
   )
 
   const media = file.file_type === 'video' ? (
@@ -445,6 +448,30 @@ export default function Player() {
     </div>
   ) : media
 
+  const actions = (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2.5">
+      {!file.reviewed_at && (
+        <Button onClick={() => bulk.markReviewed([file])}>
+          <RiCheckDoubleLine data-icon="inline-start" /> Mark reviewed
+        </Button>
+      )}
+      <Button variant="outline" onClick={goNext} disabled={nextLoading}>
+        Next <RiArrowRightLine data-icon="inline-end" />
+      </Button>
+      <Button variant="outline" className="min-w-0" onClick={() => setMoving(true)} aria-label={`Folder: ${folderLabel}. Change folder`}>
+        <RiFolderTransferLine data-icon="inline-start" />
+        Move
+        <Kbd className="max-md:hidden">Shift+M</Kbd>
+      </Button>
+      <span className="ml-auto truncate text-xs text-muted-foreground">{folderLabel}</span>
+      {file.folder_id != null && (
+        <Button variant="ghost" size="icon-sm" aria-label="Remove from folder" title="Remove from folder (move to Unfiled)" onClick={() => bulk.moveToFolder([file], null, 'Unfiled')}>
+          <RiCloseLine />
+        </Button>
+      )}
+    </div>
+  )
+
   const sidePanel = (
     <Tabs value={tab} onValueChange={setTab} className="h-full min-h-0 gap-0">
       <div className="flex items-center justify-between border-b px-3 py-2">
@@ -456,18 +483,6 @@ export default function Player() {
           <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
         {tab === 'tags' && <SaveIndicator state={saveState} />}
-      </div>
-      <div className="flex items-center gap-2 border-b px-3 py-2">
-        <Button variant="outline" size="sm" className="min-w-0 flex-1 justify-start" onClick={() => setMoving(true)} aria-label={`Folder: ${folderLabel}. Change folder`}>
-          <RiFolderOpenLine data-icon="inline-start" />
-          <span className="truncate">{folderLabel}</span>
-          <Kbd className="ml-auto">Shift+M</Kbd>
-        </Button>
-        {file.folder_id != null && (
-          <Button variant="ghost" size="icon-sm" aria-label="Remove from folder" title="Remove from folder (move to Unfiled)" onClick={() => bulk.moveToFolder([file], null, 'Unfiled')}>
-            <RiCloseLine />
-          </Button>
-        )}
       </div>
       <TabsContent value="tags" className="min-h-0 flex-1">
         <ScrollArea className="h-full">
@@ -499,6 +514,7 @@ export default function Player() {
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="aspect-video w-full p-2">{media}</div>
           {file.group_id != null && clipsOf(group).length > 1 && <div className="px-2"><GroupStrip group={group} currentId={file.id} onOpen={openItem} /></div>}
+          {actions}
           <div className="h-[28rem]">{sidePanel}</div>
         </div>
       ) : (
@@ -509,9 +525,14 @@ export default function Player() {
           onLayoutChanged={layout.onLayoutChanged}
           className="min-h-0 flex-1"
         >
-          <ResizablePanel id="side" defaultSize="28%" minSize="20%" maxSize="50%">{sidePanel}</ResizablePanel>
+          <ResizablePanel id="main" minSize="40%">
+            <div className="flex h-full flex-col">
+              <div className="min-h-0 flex-1 p-3">{mediaWithStrip}</div>
+              {actions}
+            </div>
+          </ResizablePanel>
           <ResizableHandle withHandle />
-          <ResizablePanel id="main" minSize="40%"><div className="size-full p-3">{mediaWithStrip}</div></ResizablePanel>
+          <ResizablePanel id="side" defaultSize="28%" minSize="20%" maxSize="50%">{sidePanel}</ResizablePanel>
         </ResizablePanelGroup>
       )}
 

@@ -1,3 +1,7 @@
+import { Skeleton } from '@/components/ui/skeleton.jsx'
+import { Empty, EmptyTitle } from '@/components/ui/empty.jsx'
+import LoadError from '@/components/LoadError.jsx'
+import PageHeader from '@/components/PageHeader.jsx'
 import React, { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -121,7 +125,7 @@ function Results({ run, send, busy, momentsEnabled }) {
   const [filter, setFilter] = useState('')
   const [pages, setPages] = useState([0])
   const after = pages.at(-1)
-  const { data, error } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['catalog', run.id, filter, after],
     queryFn: () => catalog('/' + run.id + '/items?state=' + filter + '&after=' + after),
     refetchInterval: 5000,
@@ -148,8 +152,8 @@ function Results({ run, send, busy, momentsEnabled }) {
           ))}
         </select>
       </div>
-      {error && <p role="alert">{error.message}</p>}
-      {data?.items.length === 0 && <p className="py-5 text-muted-foreground">No matching videos.</p>}
+      {error && <LoadError title="Could not load results" error={error} retry={refetch} />}
+      {!error && data?.items.length === 0 && <p className="py-5 text-muted-foreground">No matching videos.</p>}
       {audition && <MomentReview item={audition} run={run} close={() => setAudition(null)} />}
       <ul className="divide-y">
         {data?.items.map((item) => {
@@ -287,7 +291,7 @@ export default function Catalog() {
     navigate('/catalog', { replace: true, state: { runId } })
   }
   const [confirm, setConfirm] = useState(null)
-  const { data, error } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ['catalog'],
     queryFn: () => catalog(),
     enabled: isAdmin,
@@ -309,8 +313,14 @@ export default function Catalog() {
       if (e.status === 409) qc.invalidateQueries({ queryKey: ['catalog'] })
     },
   })
-  if (!isAdmin || !data)
-    return <p className="p-6">{!isAdmin ? 'Administrator access required' : error?.message || 'Loading runs…'}</p>
+  if (!isAdmin || !data) return (
+    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
+      <PageHeader title="AI Catalog" />
+      {!isAdmin ? <Empty><EmptyTitle>Administrator access required</EmptyTitle></Empty>
+        : error ? <LoadError title="Could not load catalog runs" error={error} retry={refetch} />
+        : <Skeleton className="h-40" aria-label="Loading runs" />}
+    </div>
+  )
   const send = (path, body = {}, onSuccess) => mutation.mutate({ path, body }, { onSuccess })
   const run = data.runs.find((r) => r.id === id) || data.runs[0]
   const busy = mutation.isPending || !!error
@@ -322,17 +332,16 @@ export default function Catalog() {
   const action = (name) => send('/' + run.id + '/' + name)
   const processed = run && run.total - run.counts.pending - run.counts.watching
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 text-xs md:p-8">
-      {error && <p role="alert">Live updates unavailable · {error.message}</p>}
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold tracking-tight">AI Catalog</h1>
+    <div className="mx-auto max-w-4xl space-y-6 p-4 text-xs md:p-6">
+      {error && <LoadError title="Live updates unavailable" error={error} retry={refetch} />}
+      <PageHeader title="AI Catalog" className="justify-between">
         {!creating && (
           <Button onClick={() => setCreating(true)}>
             <RiAddLine />
             New run
           </Button>
         )}
-      </header>
+      </PageHeader>
       {creating && (
         <NewRun initial={state?.selection} data={data} send={send} busy={busy} close={() => closeForm(id)} />
       )}

@@ -22,7 +22,7 @@ export default function UserMenu() {
           <UserAvatar name={user.display_name} />
           <span className="grid min-w-0 flex-1 text-left leading-tight">
             <span className="truncate text-xs font-medium">{user.display_name}</span>
-            <span className="truncate text-[0.625rem] text-muted-foreground">{user.role === 'admin' ? 'Administrator' : 'User'}</span>
+            <span className="truncate text-[0.6875rem] text-muted-foreground">{user.role === 'admin' ? 'Administrator' : 'User'}</span>
           </span>
           <RiExpandUpDownLine className="ml-auto size-3.5 text-muted-foreground" />
         </DropdownMenuTrigger>

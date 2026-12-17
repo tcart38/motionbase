@@ -45,7 +45,7 @@ function TagChips({ tags, tone }) {
 function NoteBlock({ label, text }) {
   return (
     <div>
-      <p className="text-[0.625rem] uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-[0.6875rem] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="whitespace-pre-wrap break-words rounded-md bg-muted/60 px-2 py-1 text-xs">{text || <span className="text-muted-foreground">(empty)</span>}</p>
     </div>
   )

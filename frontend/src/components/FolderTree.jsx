@@ -102,7 +102,8 @@ export default function FolderTree() {
                 title={node.name}
               >
                 {open && hasChildren ? <RiFolderOpenLine /> : <RiFolderLine />}
-                <span>{node.name}</span>
+                <span className="truncate">{node.name}</span>
+                <span className="ml-auto shrink-0 tabular-nums group-data-[collapsible=icon]:hidden">{node.total_count}</span>
               </SidebarMenuButton>
               {hasChildren && (
                 <button
@@ -116,9 +117,6 @@ export default function FolderTree() {
                   <RiArrowRightSLine className={`size-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
                 </button>
               )}
-              <SidebarMenuBadge className="transition-opacity group-hover/menu-item:opacity-0 group-focus-within/menu-item:opacity-0">
-                {node.total_count}
-              </SidebarMenuBadge>
               <DropdownMenu>
                 <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={`Actions for ${node.name}`} />}>
                   <RiMoreLine />

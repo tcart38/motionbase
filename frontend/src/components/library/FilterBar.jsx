@@ -45,7 +45,7 @@ function UploaderFilter({ value, options, onChange }) {
             ))}
           </ul>
         </ScrollArea>
-        <p className="px-1.5 pt-1 text-[0.625rem] text-muted-foreground">Unknown: added before accounts, by the library scan, or with login off.</p>
+        <p className="px-1.5 pt-1 text-[0.6875rem] text-muted-foreground">Unknown: added before accounts, by the library scan, or with login off.</p>
       </PopoverContent>
     </Popover>
   )
@@ -173,7 +173,7 @@ export default function FilterBar({ groups, tags, filters, onToggleTag, onToggle
         {onSetDuration && <DurationFilter min={durationMin} max={durationMax} bounds={durationBounds} onChange={onSetDuration} />}
         {showUploader && <UploaderFilter value={uploader} options={uploaderOptions ?? []} onChange={onSetUploader} />}
         <Toggle variant="outline" size="lg" pressed={favorites} onPressedChange={() => onToggleFlag('favorites')} aria-label="Favorites only">
-          {favorites ? <RiStarFill className="text-amber-500" /> : <RiStarLine />} Favorites
+          {favorites ? <RiStarFill className="text-warning" /> : <RiStarLine />} Favorites
         </Toggle>
         <Toggle variant="outline" size="lg" pressed={untagged} onPressedChange={() => onToggleFlag('untagged')} aria-label="Only files with no tags (aspect ratio does not count)">
           <RiPriceTag3Line /> No tags
@@ -203,8 +203,8 @@ export default function FilterBar({ groups, tags, filters, onToggleTag, onToggle
 
 function Chip({ children, onRemove }) {
   return (
-    <Badge variant="secondary" className="h-6 gap-1 pr-1 text-xs">
-      {children}
+    <Badge variant="secondary" className="h-6 max-w-full gap-1 pr-1 text-xs">
+      <span className="truncate">{children}</span>
       <button
         type="button"
         onClick={onRemove}

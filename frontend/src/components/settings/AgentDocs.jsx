@@ -161,7 +161,7 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
       </CardHeader>
       <CardContent>
         <Tabs value={tab} onValueChange={setTab} className="gap-3">
-          <TabsList className="flex-wrap">
+          <TabsList className="h-auto! max-w-full flex-wrap [&>button]:h-7">
             <TabsTrigger value="overview">What it can do</TabsTrigger>
             <TabsTrigger value="connect">Connect an AI (MCP)</TabsTrigger>
             <TabsTrigger value="start">Quick start (curl)</TabsTrigger>
