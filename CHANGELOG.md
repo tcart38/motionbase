@@ -5,6 +5,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 ### Fixed
+- An agent asked to run cataloging starts a waiting draft instead of telling you to approve it first.
 - A LinkedIn link imports only that post's own media. Videos from other posts listed on the page, and anything in comments, are no longer saved under your link, and the same video is not imported twice.
 
 ### Changed

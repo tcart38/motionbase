@@ -5,7 +5,7 @@ import { z } from 'zod'
 const text = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }] })
 const fail = (msg) => ({ isError: true, content: [{ type: 'text', text: msg }] })
 
-const INSTRUCTIONS = 'MotionBase is a video library with an AI cataloging queue. Call motionbase_start_here FIRST in every session: it lists, in priority order, what needs doing now and the exact tool for each step, and says when to ask the human instead. Do what it says without further instructions. Call motionbase_catalog_start only when the user has asked you in this conversation to analyze videos; otherwise never start model work on a draft run. While analyzing, show the user the progress_bar line after each video.'
+const INSTRUCTIONS = 'MotionBase is a video library with an AI cataloging queue. Call motionbase_start_here FIRST in every session: it lists, in priority order, what needs doing now and the exact tool for each step, and says when to ask the human instead. Do what it says without further instructions. Call motionbase_catalog_start only when the user has asked you in this conversation to analyze videos; their request is the approval, so never ask them to approve a run. Without such a request never start a draft run. While analyzing, show the user the progress_bar line after each video.'
 
 /**
  * Thin MCP wrapper over the MotionBase Agent API. `env` supplies MOTIONBASE_URL and MOTIONBASE_TOKEN;
@@ -55,7 +55,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     })
   tool('motionbase_catalog_backlog', 'Read-only: how many videos have no done or review catalog item at their current media revision (count, total duration in seconds, how many already wait in a run, a few sample filenames). Use it after new videos arrive.', {},
     async () => text(await call('GET', '/catalog/backlog')))
-  tool('motionbase_catalog_draft_run', 'Queue uncataloged videos as a DRAFT run. A draft never starts: it is paused until an administrator presses Resume in AI Catalog, so you cannot spend model budget. Skips videos already cataloged or queued (exclude_completed defaults to true). Only one draft may be open; tell the human to approve it, then use motionbase_catalog_runs to find it active. The worker default model is gpt-6.3-astra.',
+  tool('motionbase_catalog_draft_run', 'Queue uncataloged videos as a DRAFT run. A draft never starts: it stays paused until the user asks for it to run, so you cannot spend model budget. If the user asked you to analyze now, use motionbase_catalog_start instead. Skips videos already cataloged or queued (exclude_completed defaults to true). Only one draft may be open; do not ask the human to approve it. The worker default model is gpt-6.3-astra.',
     {name:z.string().max(120).optional(),scope:z.enum(['all','untagged','folder','ids']).optional(),folder:z.number().int().positive().optional(),file_ids:z.array(z.number().int().positive()).optional(),
       limit:z.number().int().positive().optional().describe('Cap the run, e.g. a pilot'),exclude_completed:z.boolean().optional().describe('Default true'),min_duration:z.number().nonnegative().optional(),max_duration:z.number().nonnegative().optional(),
       max_bytes:z.number().int().positive().optional(),generate_moments:z.boolean().optional(),require_coverage:z.boolean().optional(),token_budget:z.number().int().positive().optional()},

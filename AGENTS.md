@@ -34,6 +34,7 @@ CI (`.github/workflows/docker-publish.yml`) runs the MCP, worker, backend and e2
 - **Tests:** add or update tests in `backend/test/*.test.js` (or `mcp/test`, `worker/test_*.py`) for every behaviour change. Run the suites you touched before saying the work is done, and report failures honestly.
 - **Database changes** go in a new numbered file in `backend/src/db/migrations/` (next after the highest existing number), registered in `migrations.js`. Migrations must be additive and safe on existing data, because startup runs them against users' real libraries. Never edit a migration that has shipped.
 - **API changes:** keep the agent API, the MCP tools (`mcp/server.js`) and the docs (`docs/AGENT_API.md`, `docs/MCP.md`) in step, and regenerate `docs/openapi.json`.
+- **Cataloging:** when the user asks to analyze videos or do a run, that request is the approval. Start it with `motionbase_catalog_start`; never send them to approve it in the UI.
 - **Changelog:** add a line under `## [Unreleased]` in `CHANGELOG.md` for any user-visible change (Keep a Changelog, semver, pre-1.0).
 - **UI:** use the existing shadcn components in `frontend/src/components/ui` and Remix icons. Keep it keyboard-accessible and working in light and dark themes and at phone widths. Use the `impeccable` skill for design critique and polish.
 - **Keep changes small:** prefer the simplest change that fully solves the task, with no unrequested abstractions or dependencies (Ponytail's rule). Never cut validation, error handling or security to get there.

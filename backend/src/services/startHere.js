@@ -37,18 +37,19 @@ export function startHere(db, agent) {
     )
   for (const r of drafts)
     add(
-      'human',
-      `Draft run #${r.id} "${r.name}" (${plural(r.remaining, 'video')}) awaits approval. Ask the human. If they say to run it, call motionbase_catalog_start with run_id ${r.id}, or they can press Resume in AI Catalog. Nothing runs until then.`,
+      'agent',
+      `Draft run #${r.id} "${r.name}" (${plural(r.remaining, 'video')}) is ready. If the user asked you to analyze or to run it, call motionbase_catalog_start with run_id ${r.id} now: their request is the approval, so do not ask them to approve it. Otherwise leave it.`,
+      'motionbase_catalog_start',
     )
   for (const r of runs.filter((r) => r.state === 'paused' && !r.draft))
     add('human', `Run #${r.id} "${r.name}" is paused${r.pause_reason ? ': ' + r.pause_reason : ''}. Ask the human to check it in AI Catalog and Resume.`, 'motionbase_catalog_report')
   if (b.unqueued && drafts.length)
-    add('human', `${plural(b.unqueued, 'more video')} arrived since the draft. Ask the human to approve or undo the draft first, then queue the rest.`)
+    add('agent', `${plural(b.unqueued, 'more video')} arrived since the draft. If the user asked you to analyze everything, start the draft, then call motionbase_catalog_start again for these. Otherwise leave them.`, 'motionbase_catalog_start')
   else if (b.unqueued) {
     const names = b.sample.map((f) => f.filename).join(', ')
     add(
       'agent',
-      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. If the user asked you to analyze them, call motionbase_catalog_start; otherwise queue a draft for them to approve.`,
+      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. If the user asked you to analyze them, call motionbase_catalog_start; otherwise queue a draft for later.`,
       'motionbase_catalog_draft_run',
     )
   }

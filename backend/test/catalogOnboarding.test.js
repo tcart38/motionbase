@@ -161,7 +161,7 @@ test('start-here lists prioritised steps the token can perform', async (t) => {
 
   const draft = (await ctx.post(A + '/catalog/draft', { limit: 2 }, only)).data
   r = (await ctx.get(A + '/start-here', only)).data
-  assert.ok(r.steps.some((s) => s.who === 'human' && s.say.includes('Draft run #' + draft.id) && /Resume/.test(s.say)))
+  assert.ok(r.steps.some((s) => s.who === 'agent' && s.say.includes('Draft run #' + draft.id) && /do not ask them to approve/.test(s.say)))
   assert.ok(!r.steps.some((s) => s.tool === 'motionbase_catalog_draft_run'))
 
   control(db, draft.id, 'resume', { label: 'admin' })
@@ -204,7 +204,7 @@ test('start-here: draft plus new arrivals, unknown length, run id guidance', asy
   const draft = (await ctx.post(A + '/catalog/draft', {}, only)).data
   addFile(ctx, 'b.mp4')
   r = (await ctx.get(A + '/start-here', only)).data
-  assert.ok(r.steps.some((s) => s.who === 'human' && /1 more video arrived since the draft.*approve or undo/.test(s.say)))
+  assert.ok(r.steps.some((s) => s.who === 'agent' && /1 more video arrived since the draft.*start the draft/.test(s.say)))
   control(ctx.db, draft.id, 'resume', { label: 'admin' })
   const active = (await ctx.get(A + '/start-here', only)).data.steps.find((s) => s.tool === 'motionbase_catalog_next')
   assert.match(active.say, new RegExp(`catalog_worker.py ${draft.id}\\).*motionbase_catalog_next run_id ${draft.id}`))
