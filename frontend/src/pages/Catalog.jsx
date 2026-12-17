@@ -5,6 +5,10 @@ import PageHeader from '@/components/PageHeader.jsx'
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { RiAddLine } from '@remixicon/react'
+import { useQuery } from '@tanstack/react-query'
+import { Badge } from '@/components/ui/badge.jsx'
+import { catalogBacklog } from '@/api/client.js'
+import { isDraft, draftCreator } from '@/lib/catalogDraft.js'
 import { Button } from '@/components/ui/button.jsx'
 import NewRun from '@/components/catalog/NewRun.jsx'
 import { CompletionReport, Estimates, select } from '@/components/catalog/Report.jsx'
@@ -12,6 +16,8 @@ import Results, { labels } from '@/components/catalog/Results.jsx'
 import { RunDecision, BulkReview } from '@/components/catalog/Review.jsx'
 import { useCatalogRuns } from '@/hooks/useCatalogRuns.js'
 import { useAuth } from '@/context/AuthContext.jsx'
+
+const hours = (s) => (s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min' : Math.round(s / 360) / 10 + ' h')
 
 export default function Catalog() {
   const { isAdmin } = useAuth()
@@ -30,6 +36,12 @@ export default function Catalog() {
     onCreated: (runId) => { setId(runId); closeForm(runId) },
     onDone: () => setConfirm(null),
   })
+  const { data: backlog } = useQuery({
+    queryKey: ['catalog', 'backlog'],
+    queryFn: catalogBacklog,
+    enabled: isAdmin,
+    refetchInterval: creating ? false : 30_000,
+  })
   if (!isAdmin || !data) return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
       <PageHeader title="AI Catalog" />
@@ -47,6 +59,7 @@ export default function Catalog() {
     setConfirm(mode)
   }
   const action = (name) => send('/' + run.id + '/' + name)
+  const draft = isDraft(run)
   const processed = run && run.total - run.counts.pending - run.counts.watching
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4 text-xs md:p-6">
@@ -59,6 +72,17 @@ export default function Catalog() {
           </Button>
         )}
       </PageHeader>
+      {!creating && backlog?.videos > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-2" role="status">
+          <span>
+            {backlog.videos} {backlog.videos === 1 ? 'video' : 'videos'} not yet cataloged
+            {backlog.total_duration > 0 && ` (about ${hours(backlog.total_duration)})`}
+          </span>
+          <Button variant="outline" onClick={() => setCreating(true)}>
+            Catalog them
+          </Button>
+        </div>
+      )}
       {creating && (
         <NewRun initial={state?.selection} data={data} send={send} busy={busy} close={() => closeForm(id)} />
       )}
@@ -77,7 +101,7 @@ export default function Catalog() {
             <select aria-label="Run" value={run.id} className={select} onChange={(e) => setId(Number(e.target.value))}>
               {data.runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  #{r.id} · {r.name} · {r.state}
+                  #{r.id} · {r.name} · {isDraft(r) ? 'draft' : r.state}
                 </option>
               ))}
             </select>
@@ -86,10 +110,10 @@ export default function Catalog() {
                 {['paused', 'active'].includes(run.state) && (
                   <Button
                     disabled={busy}
-                    variant="outline"
+                    variant={draft ? 'default' : 'outline'}
                     onClick={() => (run.state === 'paused' ? openDecision('resume') : action('pause'))}
                   >
-                    {run.state === 'paused' ? 'Resume' : 'Pause'}
+                    {draft ? 'Approve and start' : run.state === 'paused' ? 'Resume' : 'Pause'}
                   </Button>
                 )}
                 {!!run.retryable_failures && (
@@ -98,11 +122,17 @@ export default function Catalog() {
                   </Button>
                 )}
                 <Button variant="ghost" disabled={busy} onClick={() => openDecision('undo')}>
-                  Undo run
+                  {draft ? 'Discard draft' : 'Undo run'}
                 </Button>
               </div>
             )}
           </div>
+          {draft && (
+            <p className="flex flex-wrap items-center gap-2 rounded-md border p-2">
+              <Badge>Draft</Badge>
+              Drafted by {draftCreator(run)}. Nothing runs until you approve it.
+            </p>
+          )}
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="text-sm font-medium">
               {processed} of {run.total} processed

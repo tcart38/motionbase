@@ -240,7 +240,7 @@ export default function Library() {
           />
         ) : (
           <div>
-            <div className={`grid ${gridCols} gap-3 pb-4`}>
+            <div className={`grid ${gridCols} gap-3 pb-4`} style={{ '--card-h': GRID_SIZES[gridSize].card }}>
               {files.map((file) => (
                 <MediaCard
                   key={file.id}

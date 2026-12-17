@@ -247,10 +247,12 @@ function MediaCard({
     </ContextMenu>
   )
 
-  if (!grouped) return card
+  // Off-screen cards skip layout and paint but stay in the DOM (selection, drag and keys are unaffected). The padding keeps rings from being clipped.
+  const lazy = '-m-1 p-1 [content-visibility:auto] [contain-intrinsic-block-size:auto_var(--card-h,14rem)]'
+  if (!grouped) return <div className={lazy}>{card}</div>
   // Stacked-card look: two offset layers peek out below and beside the card.
   return (
-    <div className="relative pb-3" data-group={file.group_id}>
+    <div className={`relative pb-3 ${lazy}`} data-group={file.group_id}>
       <div aria-hidden className="absolute inset-x-4 bottom-0 top-4 rounded-xl bg-muted ring-1 ring-foreground/15" />
       <div aria-hidden className="absolute inset-x-2 bottom-1.5 top-2 rounded-xl bg-card ring-1 ring-foreground/20" />
       <div className="relative">{card}</div>

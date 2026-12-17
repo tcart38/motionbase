@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button.jsx'
 import { catalog } from '@/api/client.js'
 import { formatSecs } from '@/components/library/FilterBar.jsx'
 import { formatMs } from '@/lib/moments.js'
+import { isDraft } from '@/lib/catalogDraft.js'
 
 export const select = 'h-7 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs'
 const number = (v) => (v == null ? 'Unknown' : v.toLocaleString())
@@ -93,7 +94,7 @@ export function Estimates({ run }) {
   return (
     <div className="space-y-2">
       {run.state === 'undone' && <p>This run was undone. Results below show its history.</p>}
-      {run.state !== 'undone' && run.pause_reason && (
+      {run.state !== 'undone' && run.pause_reason && !isDraft(run) && (
         <p role="alert" className="rounded-md bg-muted p-2 font-medium">
           Paused · {run.pause_reason}. Check results before resuming.
         </p>
