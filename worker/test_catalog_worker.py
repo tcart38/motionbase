@@ -66,7 +66,8 @@ class Recovery(unittest.TestCase):
 
 
 def event(tool, args, content, structured=None):
-    return dict(type="item.completed", item=dict(type="mcp_tool_call", server="video", tool=tool,
+    return dict(type="item.completed", item=dict(type="mcp_tool_call", server="codex_apps",
+                tool="video_understanding." + tool,
                 arguments=args, status="completed", result=dict(content=content, structured_content=structured)))
 
 
@@ -162,6 +163,20 @@ class Coverage(unittest.TestCase):
         c = t.coverage(report())
         self.assertEqual(c["status"], "incomplete")
         self.assertIn("video_view failed", c["failures"])
+
+    def test_mcp_prefixed_tool_name(self):
+        t = meta()
+        e = page()
+        e["item"]["tool"] = "mcp__video__video_view"
+        t.event(e)
+        self.assertEqual(t.coverage(report())["status"], "complete")
+
+    def test_model_window_without_pages_is_incomplete_and_not_submitted(self):
+        declared = report()
+        declared["windows"].append(dict(declared["windows"][0], pages=0))
+        c = meta().coverage(declared)
+        self.assertEqual((c["status"], c["source"]), ("incomplete", "model"))
+        self.assertEqual([w["pages"] for w in c["windows"]], [1])
 
     def test_cli_usage_and_pricing(self):
         usage = token_usage(dict(input_tokens=1000, cached_input_tokens=400, output_tokens=200,

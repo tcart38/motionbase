@@ -156,7 +156,8 @@ class Telemetry:
         if kind != "item.completed":
             return
         item = event.get("item") or {}
-        tool = str(item.get("tool", "")).split("__")[-1]
+        # "video_understanding.video_view" from Codex apps; "mcp__server__video_view" elsewhere.
+        tool = str(item.get("tool", "")).split("__")[-1].split(".")[-1]
         if item.get("type") != "mcp_tool_call" or tool not in ("get_metadata", "video_view"):
             return
         result = item.get("result") or {}
@@ -274,7 +275,11 @@ class Telemetry:
             invalid |= required and bool(gaps(duration, self.windows, "audio"))
         measured = bool(self.windows and not self.opaque and self.tool_duration and self.has_audio is not None)
         use_cli = measured or not reported or bool(self.cursors)
-        windows = self.windows if use_cli else reported
+        # A model can declare a window it never received (0 pages). It already marks the
+        # record incomplete above; drop it so the server still accepts the failed result.
+        windows = self.windows if use_cli else [
+            w for w in reported
+            if 0 <= w["start_ms"] < w["end_ms"] <= duration and w["pages"] > 0 and w["fps"] > 0]
         missing = gaps(duration, windows, "frames")
         audio_missing = gaps(duration, windows, "audio") if has_audio else []
         if required and self.audio_samples:
