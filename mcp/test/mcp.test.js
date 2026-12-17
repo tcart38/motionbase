@@ -33,7 +33,7 @@ before(async () => {
   client = new Client({ name: 'test', version: '0' })
   await client.connect(new StdioClientTransport({
     command: process.execPath,
-    args: [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.js')],
+    args: [path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'stdio.js')],
     env: { ...process.env, MOTIONBASE_URL: `http://127.0.0.1:${port}`, MOTIONBASE_TOKEN: 'mb_test' },
   }))
 })

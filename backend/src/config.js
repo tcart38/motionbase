@@ -1,4 +1,3 @@
-import 'dotenv/config'
 import path from 'path'
 
 // Values are read lazily (on every access) so tests and embedders can change

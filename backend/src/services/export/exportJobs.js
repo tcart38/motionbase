@@ -5,9 +5,9 @@
 import { promises as fs, createWriteStream, existsSync } from 'fs'
 import path from 'path'
 import { randomBytes } from 'crypto'
-import { config } from '../config.js'
-import { getDb } from '../db/index.js'
-import { HttpError } from './errors.js'
+import { config } from '../../config.js'
+import { getDb } from '../../db/index.js'
+import { HttpError } from '../errors.js'
 import { fileTotals, runExport } from './exporter.js'
 import { ZipSink, FolderSink, ZIP64_THRESHOLD } from './exportSinks.js'
 
@@ -207,11 +207,6 @@ export async function deleteJob(id) {
   if (job.path && insideDir(job.path, config.exportDir)) await cleanupOutput(job)
   await fs.rm(path.join(jobsDir(), `${id}.json`), { force: true })
   jobs.delete(id)
-}
-
-// Resolves when nothing is running or queued (tests, graceful shutdown).
-export async function idle() {
-  while (running || queue.length) await (running || new Promise((r) => setTimeout(r, 10))).catch(() => {})
 }
 
 // Tests only: forget in-memory state so the next call reloads from disk.

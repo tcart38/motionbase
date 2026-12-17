@@ -4,7 +4,7 @@
 
 1. Scan the Library and fix missing originals. Check [account access](ACCOUNTS.md), seed tags and descriptions in Settings → Taxonomy and set category rules in AI Catalog. Set the style guide with a full-access token before switching to a **Video cataloging only** token. Enable Moments in Settings if wanted.
 2. Prepare the [worker host](#worker-setup) and authorize sharing the selected originals and spending for this run. In **AI Catalog → New run**, preview one short clip with audio by ID, check the warnings and create the run with coverage required.
-3. Set `RUN_ID` to that run’s number. Run `python3 scripts/catalog_worker.py "$RUN_ID" --owner studio-check --max-videos 1 --retries 0`. The default model is **GPT-6.3-Astra** (`gpt-6.3-astra`). Check video and audio coverage, usage and search results after approving the description.
+3. Set `RUN_ID` to that run’s number. Run `python3 worker/catalog_worker.py "$RUN_ID" --owner studio-check --max-videos 1 --retries 0`. The default model is **GPT-6.3-Astra** (`gpt-6.3-astra`). Check video and audio coverage, usage and search results after approving the description.
 4. Try the [20-clip pilot](#recommended-sequence) with a checkpoint every five clips. For a Codex subscription, **use a token budget and leave USD blank**. Subscription events may omit cost. Review the results before clearing Limit and creating the full run. Keep **Skip previously analyzed media revisions** checked. Launch with the new ID and a unique, stable owner.
 5. Watch clips left and estimated hours for one worker. Inspect pauses before resuming. Preview bulk approval, review remaining clips and Moments individually, then check the completion report for failures and changed files.
 
@@ -19,7 +19,7 @@
 - **Backlog.** `motionbase_catalog_backlog` (`GET /catalog/backlog`) shows how many videos have no done or review item at their current revision, and how many of those already wait in a run.
 - **Draft a run.** An agent calls `motionbase_catalog_draft_run`. It skips already analyzed and already queued clips and creates a **draft**: a paused run that never starts by itself. An administrator reviews it in **AI Catalog** and presses **Resume** to approve it. Only one draft may be open.
 - **Auto draft (off by default).** Set `CATALOG_AUTO_DRAFT_MIN=N` in the server environment. After each scan or import, if at least N videos are uncataloged and unqueued and no run or draft has unfinished work, MotionBase creates a draft named "Uncataloged videos <date>". It never starts it. Leave it unset or `0` to turn it off.
-- **Follow mode.** `python3 scripts/catalog_worker.py --follow --owner studio` takes no run ID. It works the oldest approved (active) run. When the queue drains it polls every `--follow-interval` seconds (default 60) for the next run an administrator approves, and Ctrl+C or SIGTERM stops it cleanly. Codex usage-limit waits, leases, recovery and budgets behave exactly as in a single run. A stop that needs an operator (`--max-videos`, a checkpoint, a budget, repeated provider failures, a session timeout) ends follow mode too, so restart it after checking. A paused or undone run is skipped. One follower per owner and server (a lock enforces it). `--max-runtime` bounds the whole session. Limit `--max-videos` and `--checkpoint` count per run.
+- **Follow mode.** `python3 worker/catalog_worker.py --follow --owner studio` takes no run ID. It works the oldest approved (active) run. When the queue drains it polls every `--follow-interval` seconds (default 60) for the next run an administrator approves, and Ctrl+C or SIGTERM stops it cleanly. Codex usage-limit waits, leases, recovery and budgets behave exactly as in a single run. A stop that needs an operator (`--max-videos`, a checkpoint, a budget, repeated provider failures, a session timeout) ends follow mode too, so restart it after checking. A paused or undone run is skipped. One follower per owner and server (a lock enforces it). `--max-runtime` bounds the whole session. Limit `--max-videos` and `--checkpoint` count per run.
 
 ## Worker setup
 
@@ -32,7 +32,7 @@ Use a Codex CLI supporting [noninteractive JSONL, ephemeral sessions and structu
 1. Queue one short, known video with audio. Enable Moment proposals and coverage records for that run. Choose an original whose upload is permitted. Set `RUN_ID` to that exact run's numeric ID. After authorization, run the following technical check.
 
    ```bash
-   python3 scripts/catalog_worker.py "$RUN_ID" --owner studio-check \
+   python3 worker/catalog_worker.py "$RUN_ID" --owner studio-check \
      --model gpt-6.3-astra --reasoning-effort high --max-videos 1 --retries 0
    ```
 
@@ -40,7 +40,7 @@ Use a Codex CLI supporting [noninteractive JSONL, ephemeral sessions and structu
 3. Create a separate seeded, stratified 20-video run, excluding completed revisions. Enable Moment proposals, coverage and approval for new names. Set the run checkpoint to five reviews. Choose a token checkpoint using the technical check. Set `RUN_ID` to the **new** ID. Use the following starting configuration.
 
    ```bash
-   python3 scripts/catalog_worker.py "$RUN_ID" --owner studio-pilot \
+   python3 worker/catalog_worker.py "$RUN_ID" --owner studio-pilot \
      --model gpt-6.3-astra --reasoning-effort high --video-timeout 10800 \
      --download-timeout 1800 --max-videos 20 --max-runtime 28800 \
      --retries 1 --systemic-limit 2

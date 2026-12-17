@@ -8,7 +8,7 @@ const A = '/api/agent/v1'
 before(async () => {
   ctx = await startTestServer()
   H = { Authorization: `Bearer ${(await ctx.post('/api/tokens', { name: 'importer' })).data.token}` }
-  jobs = await import('../src/services/importJobs.js')
+  jobs = await import('../src/services/import/importJobs.js')
 })
 after(() => ctx.close())
 

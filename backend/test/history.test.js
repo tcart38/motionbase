@@ -99,7 +99,7 @@ test('only the browser job owner can poll it, and even their own agent jobs are 
   const token = (await t.post('/api/tokens', { name: 'Importer' }, B)).data.token
   const agent = await t.post('/api/agent/v1/import/urls', { urls: [url] }, { Authorization: `Bearer ${token}` })
   assert.equal(agent.status, 202)
-  const { reloadJobs } = await import('../src/services/importJobs.js')
+  const { reloadJobs } = await import('../src/services/import/importJobs.js')
   reloadJobs()
   const poll = (id, headers) => t.get(`/api/import/jobs/${id}`, headers)
   assert.equal((await poll(web.data.id, B)).status, 200)

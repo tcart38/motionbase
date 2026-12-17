@@ -1,6 +1,6 @@
 import { digest } from './catalogSelection.js'
 import { undoCatalogMoments } from './catalogMoments.js'
-import { HttpError } from './errors.js'
+import { HttpError } from '../errors.js'
 
 // Execute exactly the same plan for preview and commit. A rollback-only savepoint
 // lets SQLite account for dependencies after withdrawing untouched drafts.

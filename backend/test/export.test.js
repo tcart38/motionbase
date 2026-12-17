@@ -64,7 +64,7 @@ before(async () => {
 after(() => t.close())
 
 test('csvCell: RFC4180 quoting and formula-injection guard', async () => {
-  const { csvCell, csvRow } = await import('../src/services/exporter.js')
+  const { csvCell, csvRow } = await import('../src/services/export/exporter.js')
   assert.equal(csvCell('plain'), 'plain')
   assert.equal(csvCell('a,b'), '"a,b"')
   assert.equal(csvCell('say "hi"'), '"say ""hi"""')
@@ -78,7 +78,7 @@ test('csvCell: RFC4180 quoting and formula-injection guard', async () => {
 })
 
 test('parseNotes reads Author/Source lines written by URL import', async () => {
-  const { parseNotes } = await import('../src/services/exporter.js')
+  const { parseNotes } = await import('../src/services/export/exporter.js')
   assert.deepEqual(parseNotes('Author: Jane (https://x.y/z)\nSource: https://a.b/c\n\ncaption'), { source_url: 'https://a.b/c', author: 'Jane' })
   assert.deepEqual(parseNotes('just notes'), { source_url: null, author: null })
 })
@@ -178,7 +178,7 @@ test('download.zip lists missing files in the README and keeps going', async () 
 })
 
 test('ZIP64 archives are readable (forced)', async () => {
-  const { ZipSink } = await import('../src/services/exportSinks.js')
+  const { ZipSink } = await import('../src/services/export/exportSinks.js')
   const { PassThrough } = await import('stream')
   const { Readable } = await import('stream')
   const dest = new PassThrough(); const chunks = []; dest.on('data', (c) => chunks.push(c))
@@ -295,7 +295,7 @@ test('restore accepts bodies over the 2mb default limit', async () => {
 })
 
 test('client abort stops a streaming download', async () => {
-  const { hooks } = await import('../src/services/exporter.js')
+  const { hooks } = await import('../src/services/export/exporter.js')
   for (let i = 0; i < 40; i++) addFile(t, `abort${i}.mp4`, { file_size: 1 })
   let calls = 0
   hooks.beforeFile = async () => { calls++; await new Promise((r) => setTimeout(r, 25)) }

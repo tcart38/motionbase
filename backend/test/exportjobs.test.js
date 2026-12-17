@@ -10,8 +10,8 @@ let t, exportDir, jobs, exporter
 before(async () => {
   exportDir = path.join(os.tmpdir(), `motionbase-exports-${process.pid}-${Date.now()}`)
   t = await startTestServer({ EXPORT_DIR: exportDir })
-  jobs = await import('../src/services/exportJobs.js')
-  exporter = await import('../src/services/exporter.js')
+  jobs = await import('../src/services/export/exportJobs.js')
+  exporter = await import('../src/services/export/exporter.js')
   mkdirSync(path.join(t.mediaDir, 'dir'))
   t.db.prepare("INSERT INTO folders (name) VALUES ('F')").run()
   const f = t.db.prepare("SELECT id FROM folders WHERE name='F'").get().id

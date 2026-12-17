@@ -13,7 +13,7 @@ import { Journal } from './journal.js'
 import { logActivity } from './activity.js'
 import { recordEvent, truncate } from './history.js'
 import { getFile, checkRange, checkTags, int, text, getMoment, serializeMoment, MAX_TITLE, MAX_TEXT, MAX_TAGS } from './moments.js'
-import { resolveName } from './catalogQuality.js'
+import { resolveName } from './catalog/catalogQuality.js'
 
 export const MAX_ITEMS = 50
 export const FIELDS = ['description'] // file fields an agent may suggest a value for

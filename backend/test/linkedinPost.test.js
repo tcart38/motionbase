@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { isLinkedInUrl, extractLinkedInPost, downloadLinkedInItems, buildItemNotes } from '../src/services/linkedinPost.js'
+import { isLinkedInUrl, extractLinkedInPost, downloadLinkedInItems, buildItemNotes } from '../src/services/import/linkedinPost.js'
 
 const ld = {
   '@type': 'SocialMediaPosting', '@id': 'https://www.linkedin.com/posts/jane-example_demo-activity-7530619949187248128-AbCd',

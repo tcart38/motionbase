@@ -1,4 +1,4 @@
-import { deliver } from '../services/catalog.js'
+import { deliver } from '../services/catalog/catalog.js'
 import { Router } from 'express'
 import { getDb } from '../db/index.js'
 import { verifyDownload, mimeFor } from '../services/downloadLinks.js'

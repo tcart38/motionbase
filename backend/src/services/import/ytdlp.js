@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { config } from '../config.js'
+import { config } from '../../config.js'
 import { blockedNetworks, importUrl } from './importNetwork.js'
 
 const guard = fileURLToPath(new URL('./ytdlp_guard.py', import.meta.url))

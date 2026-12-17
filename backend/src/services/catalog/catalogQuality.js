@@ -1,5 +1,5 @@
 import { budgetStop } from './catalogUsage.js'
-import { HttpError } from './errors.js'
+import { HttpError } from '../errors.js'
 
 export function settings(options) {
   const { failure_limit = 3, tag_limit = 20, min_confidence = 0.8, unit_cost = null } = options

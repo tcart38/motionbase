@@ -2,8 +2,8 @@ import { BlockList, isIP } from 'node:net'
 import dns from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
-import { config } from '../config.js'
-import { HttpError } from './errors.js'
+import { config } from '../../config.js'
+import { HttpError } from '../errors.js'
 
 // Also passed to the Python downloader. Includes carrier NAT, cloud service
 // addresses, IPv6 transition ranges and multicast in addition to LAN ranges.

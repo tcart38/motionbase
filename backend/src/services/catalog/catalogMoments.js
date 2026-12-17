@@ -1,7 +1,7 @@
-import { HttpError } from './errors.js'
-import { actorFromAgent } from './history.js'
-import { checkTags, requireMoments } from './moments.js'
-import { addProposedTag, resolveTag, submitProposals } from './proposals.js'
+import { HttpError } from '../errors.js'
+import { actorFromAgent } from '../history.js'
+import { checkTags, requireMoments } from '../moments.js'
+import { addProposedTag, resolveTag, submitProposals } from '../proposals.js'
 
 // Called only from the lease-bound catalog submission transaction, including its
 // rollback-only preview. Never forward arbitrary fields or measurements to the proposal API.

@@ -26,7 +26,7 @@ async function waitJob(id) {
 }
 
 test('filename helpers are byte-safe', async () => {
-  const { safeFilenameStem, libraryFilename } = await import('../src/services/importJobs.js')
+  const { safeFilenameStem, libraryFilename } = await import('../src/services/import/importJobs.js')
   assert.ok(LONG_TITLE.length > 600)
   const n = libraryFilename(ID, LONG_TITLE, '.mp4')
   assert.ok(bytes(n) <= 125, String(bytes(n)))
@@ -44,7 +44,7 @@ test('filename helpers are byte-safe', async () => {
 })
 
 test('yt-dlp writes short names and keeps metadata next to the download', async () => {
-  const { buildYtdlpArgs } = await import('../src/services/ytdlp.js')
+  const { buildYtdlpArgs } = await import('../src/services/import/ytdlp.js')
   const a = buildYtdlpArgs('https://x.test/v', { outputDir: '/tmp/o' })
   assert.ok(a.includes('/tmp/o/%(id).100B.%(ext)s') && !a.join(' ').includes('%(title)'))
   assert.ok(a.includes('infojson:/tmp/o/%(id).100B') && a.includes('--trim-filenames'))
@@ -52,7 +52,7 @@ test('yt-dlp writes short names and keeps metadata next to the download', async 
 })
 
 test('long titles import with a short, valid file name and metadata from yt-dlp', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const orig = { ...hooks }
   hooks.enrichLinkedIn = async (info) => info
   const URL1 = `https://www.linkedin.com/feed/update/urn:li:activity:${ID}/`
