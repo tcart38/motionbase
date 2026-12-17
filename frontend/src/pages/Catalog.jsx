@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button.jsx'
 import { Textarea } from '@/components/ui/textarea.jsx'
 import NewRun from '@/components/catalog/NewRun.jsx'
 import { CompletionReport, Estimates, Coverage, select } from '@/components/catalog/Report.jsx'
-import { RunDecision, MomentReview } from '@/components/catalog/Review.jsx'
+import { RunDecision, MomentReview, BulkReview } from '@/components/catalog/Review.jsx'
 import { catalog } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 
@@ -178,7 +178,13 @@ function Results({ run, send, busy, momentsEnabled }) {
                   Original media changed or unavailable. Results refer to the earlier revision.
                 </p>
               )}
-              {item.failure_code && <p className="text-destructive">Failure · {item.failure_code}</p>}
+              {item.failure_code && (
+                <p className="text-destructive">
+                  {item.failure_code === 'media_changed'
+                    ? 'Media changed · include in next run'
+                    : 'Failure · ' + item.failure_code}
+                </p>
+              )}
               {item.status === 'watching' && (
                 <p>
                   Leased by {item.owner} until {new Date(item.expires).toLocaleString()}
@@ -360,7 +366,7 @@ export default function Catalog() {
                     {run.state === 'paused' ? 'Resume' : 'Pause'}
                   </Button>
                 )}
-                {!!run.counts.failed && (
+                {!!run.retryable_failures && (
                   <Button disabled={busy} variant="outline" onClick={() => action('retry')}>
                     Retry failures
                   </Button>
@@ -398,10 +404,13 @@ export default function Catalog() {
             <p role="alert">Enable Moments in Settings before continuing this run or reviewing its proposals.</p>
           )}
           <CompletionReport key={run.id} run={run} />
+          {run.state !== 'undone' && run.counts.review > 0 && (
+            <BulkReview key={'review-' + run.id} run={run} send={send} busy={busy} />
+          )}
           {run.state === 'active' && (
             <p className="leading-relaxed text-muted-foreground">
-              Connect Codex with a catalog-only token from Settings → Agent API. Ask it to use the MotionBase catalog
-              skill for run <strong>#{run.id}</strong>.
+              Authorize sharing these originals before launching the Codex worker for run <strong>#{run.id}</strong>.
+              Use a catalog-only token from Settings → Agent API.
             </p>
           )}
         </section>

@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from unittest.mock import Mock
 from pathlib import Path
 import os
@@ -11,7 +12,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from catalog_worker import (supervise, Lease, Stop, ToolError, inspect_preview, parse_args,
-                            review, failure)
+                            review, failure, mcp, Rejected, limit_time, prompt)
 from catalog_telemetry import Telemetry, price, token_usage
 
 
@@ -204,11 +205,98 @@ class Supervisor(unittest.TestCase):
             supervise(3, "worker", "test", call, self.worker, self.sleep.append, options)
         return out.getvalue()
 
-    def test_repeated_outages_and_rate_limits(self):
-        self.exercise([failure("429", "rate_limit")] * 4)
-        self.assertEqual(self.sleep, [30, 30])
-        self.assertEqual(len(self.results), 2)
-        self.assertEqual(self.results[0]["usage"]["unknown_attempts"], 2)
+    def test_limit_waits_keep_lease_and_retry_same_clip(self):
+        limit = failure("429", "rate_limit")
+        with patch("catalog_worker.time.time", return_value=100):
+            self.exercise([limit, dict(limit, reset_at=400, usage={"total_tokens": 5}),
+                           dict(outcome="review", tags=[], tokens=10)],
+                          "--retries", "0", "--systemic-limit", "1", "--max-videos", "1", "--token-budget", "100")
+        self.assertEqual(self.sleep, [900, 300])
+        self.assertEqual(len(self.results), 1)
+        self.assertEqual(self.results[0]["outcome"], "review")
+        self.assertEqual(self.results[0]["tokens"], 15)
+        self.assertEqual(self.results[0]["usage"]["unknown_attempts"], 0)
+
+    def test_limit_without_reset_time_fails_the_clip_after_three_waits(self):
+        limit = failure("429", "rate_limit")
+        self.exercise([limit] * 4, "--retries", "0", "--systemic-limit", "1", "--max-videos", "1")
+        self.assertEqual(self.sleep, [900, 900, 900])
+        self.assertEqual(self.results[0]["outcome"], "failed")
+
+    def test_codex_limit_output_and_scoped_session_log(self):
+        original = subprocess.Popen
+        def stub(cmd, **kw):
+            code = """import sys
+print('{"type":"turn.failed","error":{"message":"usage_limit_reached"}}')
+print("You've hit your usage limit. Try again in 25 minutes", file=sys.stderr)
+sys.exit(1)"""
+            return original([sys.executable, "-c", code], **kw)
+        with patch("catalog_worker.download"), patch("catalog_worker.subprocess.Popen", side_effect=stub), \
+                patch("catalog_worker.time.time", return_value=100):
+            result = review(dict(filename="x.mp4"), {}, "test", parse_args(["1"]), lambda: None, lambda: 10)
+        self.assertEqual(result["failure_code"], "rate_limit")
+        self.assertEqual(result["reset_at"], 1600)
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, CODEX_HOME=root):
+            folder = Path(root) / "sessions/2026/12/16"
+            folder.mkdir(parents=True)
+            for name, reset in [("mine", 500), ("other", 900)]:
+                (folder / f"rollout-{name}.jsonl").write_text(json.dumps(dict(payload=dict(
+                    rate_limits=dict(primary=dict(used_percent=100, resets_at=reset))))))
+            t = meta()
+            t.event(dict(type="thread.started", thread_id="mine"))
+            self.assertEqual(limit_time(t), 500)
+
+    def test_codex_reset_formats(self):
+        now = datetime(2026, 12, 16, 20, 0)
+        with patch("catalog_telemetry.time.time", return_value=now.timestamp()):
+            for message, expected in [
+                ("Usage limit reached. Try again at 1:15 AM", datetime(2026, 12, 17, 1, 15).timestamp()),
+                ("429 try again on December 21, 2026 at 2:10 PM", datetime(2026, 12, 21, 14, 10).timestamp()),
+                ("rate_limit_exceeded resets_at: 1800000000", 1800000000),
+                ("2026-12-16T10:12:00Z Rate limit. Retry-After: 45", now.timestamp() + 45),
+                ("Usage limit. Resets at 2027-01-01T00:00:00Z", 1798761600),
+            ]:
+                t = meta()
+                t.event(dict(type="error", message=message))
+                self.assertEqual(t.reset_at, expected, message)
+
+    def test_blank_replay_and_rejected_answer_preserve_usage(self):
+        with tempfile.TemporaryDirectory() as root:
+            flags = ["--state-dir", root, "--max-videos", "1"]
+            self.exercise([dict(outcome="review", tags=[], tokens=20)], *flags,
+                          preview_fn=Mock(side_effect=ToolError("lost")))
+            path = next(Path(root).rglob("1-2-0.json"))
+            saved = json.loads(path.read_text())
+            saved["decision"]["ai_description"] = "   "
+            path.write_text(json.dumps(saved))
+            with patch("catalog_worker.download"):
+                self.exercise([], *flags)
+            self.assertNotIn("ai_description", self.results[0])
+            bad = dict(outcome="review", tags=[], tokens=20, cost_usd=.1)
+            out = self.exercise([bad], *flags, preview_fn=Mock(side_effect=[
+                Rejected("moments[0].title too long"), preview(1, "failed")]))
+            self.assertIn("moments[0].title", out)
+            self.assertEqual(self.results[0]["failure_code"], "schema")
+            self.assertEqual(self.results[0]["tokens"], 20)
+            self.assertEqual(self.results[0]["cost_usd"], .1)
+            self.exercise([bad], *flags, preview_fn=Mock(side_effect=ToolError("lost")))
+            self.exercise([], *flags, "--fail-saved", "1")
+            self.assertEqual(self.results[0]["tokens"], 20)
+            self.assertEqual(self.results[0]["outcome"], "failed")
+            self.worker.assert_not_called()
+
+    def test_mcp_field_error_and_search_prompt(self):
+        with patch.dict(os.environ, MOTIONBASE_TOKEN="secret", MOTIONBASE_URL="https://unused.invalid"), \
+                patch("catalog_worker.urlopen") as network:
+            network.return_value.__enter__.return_value.read.return_value = json.dumps(dict(result=dict(
+                isError=True, content=[dict(text="MotionBase returned 400: tags[1].name secret private")]))).encode()
+            with self.assertRaisesRegex(Rejected, "tags") as error:
+                mcp("catalog_submit", lease="private")
+            self.assertNotIn("secret", str(error.exception))
+            self.assertNotIn("private", str(error.exception))
+        self.assertEqual(parse_args(["1"]).model, "gpt-6.3-astra")
+        for word in ("plain-English ai_description", "search", "palette", "mood", "timing", "source caption"):
+            self.assertIn(word, prompt("clip", {}, {}))
 
     def test_systemic_video_failures(self):
         self.exercise([failure("no video tool")] * 2)

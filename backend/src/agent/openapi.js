@@ -69,7 +69,7 @@ export function buildOpenApi(version) {
             q('folder', { type: 'string' }, 'Folder id, folder path ("A/B") or "none" for unfiled.'),
             q('subfolders', { type: 'string', enum: ['0', '1'], default: '1' }),
             q('tags', { type: 'string' }, 'Comma-separated tag ids (AND across categories, OR within).'),
-            q('search', { type: 'string' }), q('favorites', { type: 'string', enum: ['1'] }),
+            q('search', { type: 'string' }, 'Matches filename, notes, uploader, source caption, published AI description and accepted Moments when enabled'), q('favorites', { type: 'string', enum: ['1'] }),
             q('uploader', { type: 'string' }, 'User id of the account that added it, "none" when nobody is known, or text matching the uploader name (original author or account name, contains, case-insensitive).'),
             q('has_source', { type: 'boolean' }, 'true: has a source_url or source_post_id; false: has neither.'),
             q('source_post_id', { type: 'string' }),
@@ -115,7 +115,7 @@ export function buildOpenApi(version) {
       '/catalog/{id}/report': { parameters:[idParam],get:{summary:'Read run audit and file coverage without claiming work',
         parameters:[q('after',{type:'integer'}),q('limit',{type:'integer',minimum:1,maximum:100}),q('state',{type:'string'})],
         responses:{200:{description:'Run, audit, items, more and next_after'},401:errs[401]} } },
-      '/catalog/next': catalogOp('Claim one full video',['run_id'],{run_id:{type:'integer'},owner:{type:'string'},recover:{type:'boolean'}}),
+      '/catalog/next': catalogOp('Claim one full video',['run_id'],{run_id:{type:'integer'},owner:{type:'string'},recover:{type:'boolean'},recover_file_id:{type:'integer',minimum:1,description:'Recover only this pending decision for the same owner and token with recover=true'}}),
       '/catalog/renew': catalogOp('Extend lease by an hour',['lease'],{lease}),
       '/catalog/sequence': catalogOp('Sample a short motion sequence',['lease','start','end'],{lease,start:{type:'number'},end:{type:'number'},count:{type:'integer',minimum:2,maximum:12}}),
       '/catalog/submit': catalogOp('Submit full-video review',['lease','model','outcome','evidence','dry_run','watched_full_video'],{
@@ -126,8 +126,8 @@ export function buildOpenApi(version) {
         moments:{type:'array',maxItems:50,items:{type:'object',required:['start_ms','end_ms','title','description','confidence','evidence'],
           properties:{start_ms:{type:'integer'},end_ms:{type:'integer'},title:{type:'string'},description:{type:'string'},sound_cue:{type:'string'},
             tags:{type:'array',items:{type:'string'}},confidence:{type:'number'},evidence:{type:'string'}}}},
-        ai_description:{type:'string',maxLength:2000},tokens:{type:'integer',minimum:0},cost_usd:{type:'number',minimum:0},
-        tags:{type:'array',items:{type:'object',required:['category_id','name','confidence'],properties:{category_id:{type:'integer'},name:{type:'string'},evidence:{type:'string'},confidence:{type:'number',minimum:0,maximum:1}}}}
+        ai_description:{type:'string',maxLength:2000,description:'Plain English for search, separate from the source caption. Blank means omitted.'},tokens:{type:'integer',minimum:0},cost_usd:{type:'number',minimum:0},
+        tags:{type:'array',maxItems:60,items:{type:'object',required:['category_id','name','confidence'],properties:{category_id:{type:'integer'},name:{type:'string',minLength:1,maxLength:100},evidence:{type:'string',maxLength:1000},confidence:{type:'number',minimum:0,maximum:1}}}}
       }),
       '/queue/next-batch': { post: { summary: 'Claim the next batch AND get taxonomy, style guide, examples and workflow rules in one call', requestBody: { ...json({ type: 'object', properties: { limit: { type: 'integer', default: 8, maximum: 100 }, status: { type: 'string', default: 'pending' }, lease_seconds: { type: 'integer' }, owner: { type: 'string' }, examples: { type: 'integer', default: 3, maximum: 10 } } }) }, responses: { 200: { description: '{files, taxonomy, style_guide, examples, remaining, workflow, ...lease}' }, 401: errs[401] } } },
       '/activity/{id}/undo': { parameters: [idParam], post: { summary: 'Undo one of this token\'s own logged changes', responses: { 200: { description: 'Reverted' }, 403: { description: 'Not your change' }, 404: { description: 'Not found' }, 409: { description: 'Already reverted' }, 401: errs[401] } } },

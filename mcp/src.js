@@ -48,7 +48,8 @@ export function createServer(env = process.env, fetchImpl = fetch) {
   tool('motionbase_catalog_runs', 'List video catalog runs and progress. Choose the user-requested run, then read motionbase_taxonomy for category policies and style guide.', {},
     async () => text(await call('GET','/catalog')))
   tool('motionbase_catalog_next', 'Claim one original video. Download the URL in a single GET to a temporary file and use video understanding across its entire duration, including audio. Never substitute stills. If unavailable submit failed. Waiting means another lease is active.',
-    {run_id:z.number().int().positive(), owner:z.string().optional(),recover:z.boolean().optional().describe("Reclaim only a stopped worker’s unfinished video with the same unique owner")},
+    {run_id:z.number().int().positive(), owner:z.string().optional(),recover:z.boolean().optional().describe("Reclaim only a stopped worker’s unfinished video with the same unique owner"),
+      recover_file_id:z.number().int().positive().optional().describe('Recover only this stopped worker’s pending decision with recover=true')},
     async a => {
       const item = await call('POST','/catalog/next',{body:a})
       const result = text(item)
@@ -67,9 +68,12 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     {run_id:z.number().int().positive(),after:z.number().int().nonnegative().optional(),limit:z.number().int().min(1).max(50).optional(),
       state:z.enum(['pending','watching','done','failed','review','moments']).optional()},
     async ({run_id,limit=10,...query})=>text(await call('GET','/catalog/'+run_id+'/report',{query:{limit,...query}})))
-  tool('motionbase_catalog_submit','Submit one leased original. Inspect dry_run:true including warnings, conflicts, new names and skipped Moments. Commit the same decision with preview_hash and dry_run:false. Review contiguous video and supported audio through every page. Supply coverage and timed tag evidence. When generate_moments is enabled include human-review drafts from this viewing or []. Incomplete review requires failed without tags or Moments.',
+  tool('motionbase_catalog_submit','Submit one leased original with a searchable plain-English ai_description separate from its source caption. Inspect dry_run:true including warnings, conflicts, new names and skipped Moments. Commit the same decision with preview_hash and dry_run:false. Review contiguous video and supported audio through every page. Supply coverage and timed tag evidence. When generate_moments is enabled include human-review drafts from this viewing or []. Incomplete review requires failed without tags or Moments.',
     submission,
-    async a => text(await call('POST','/catalog/submit',{body:a})))
+    async a => {
+      if (!a.ai_description?.trim()) delete a.ai_description
+      return text(await call('POST','/catalog/submit',{body:a}))
+    })
 
   tool('motionbase_status',
     'Start here. Counts of pending / needs-review / reviewed / untagged videos in the MotionBase library, and whether frame extraction is available.',
@@ -84,7 +88,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     {
       status: z.enum(['pending', 'untagged', 'needs_review', 'reviewed', 'agent_reviewed', 'flagged', 'all']).optional(),
       folder: z.string().optional().describe('Folder id, folder path like "Brands/Acme", or "none" for unfiled'),
-      search: z.string().optional().describe('Matches filename or notes'),
+      search: z.string().optional().describe('Matches filename, notes, uploader, source caption, published AI description and accepted Moments when enabled'),
       tags: z.string().optional().describe('Comma-separated tag ids'),
       uploader: z.string().optional().describe('Text matched against the uploader name (original author or account name), "none" when unknown, or an account user id'),
       has_source: z.boolean().optional().describe('true: has a source_url or source_post_id; false: has neither'),

@@ -218,3 +218,34 @@ test('reviewing a full batch of 50 overlapping ranges with multiple tags is one 
   revertActivity(db, review.activity_id, { by: actor })
   assert.equal(listProposals(db, file).pending_count, 50)
 })
+
+test('v19 upgrade keeps existing links, honors later confirmations and repairs preflight usage', () => {
+  const db = new Database(':memory:')
+  try {
+    applyBaseSchema(db)
+    for (const migration of migrations.filter((m) => m.version <= 19)) migration.up(db)
+    db.exec(`
+      PRAGMA user_version=19;
+      INSERT INTO files(id,filename,filepath,media_rev,file_type) VALUES(1,'clip.mp4','clip.mp4',2,'video');
+      INSERT INTO tag_categories(id,name) VALUES(100,'Shape');
+      INSERT INTO tags(id,category_id,name) VALUES(100,100,'Circle'),(101,100,'Square');
+      INSERT INTO catalog_runs(id,name,scope) VALUES(1,'Old','all'),(2,'Later','all');
+      INSERT INTO catalog_items(run_id,file_id,filename,revision,state,result)
+        VALUES(1,1,'clip.mp4',1,'done','{}'),(2,1,'clip.mp4',2,'done','{"existing":["Shape / Square"]}');
+      INSERT INTO file_tags(file_id,tag_id,source,catalog_run) VALUES(1,100,'agent',1),(1,101,'agent',1);
+      INSERT INTO catalog_failures(run_id,file_id,decision) VALUES(1,1,'{"failure_code":"media_changed","usage":null}');
+    `)
+    runMigrations(db)
+    assert.deepEqual(db.prepare('SELECT tag_id,catalog_run,catalog_revision FROM file_tags ORDER BY tag_id').all(),
+      [{ tag_id: 100, catalog_run: 1, catalog_revision: 1 }, { tag_id: 101, catalog_run: 2, catalog_revision: 2 }])
+    // A restored snapshot drops only the stale link. The rest of the undo applies.
+    db.exec(`INSERT INTO tags(id,category_id,name) VALUES(200,100,'Star');
+      DELETE FROM file_tags WHERE tag_id=100;
+      INSERT INTO file_tags(file_id,tag_id,source,catalog_run) VALUES(1,100,'agent',1);
+      INSERT INTO file_tags(file_id,tag_id,source) VALUES(1,200,'user')`)
+    assert.deepEqual(db.prepare('SELECT tag_id FROM file_tags ORDER BY tag_id').all().map((r) => r.tag_id), [101, 200])
+    assert.equal(JSON.parse(db.prepare('SELECT decision FROM catalog_failures').get().decision).usage.total_tokens, 0)
+  } finally {
+    db.close()
+  }
+})

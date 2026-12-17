@@ -98,7 +98,7 @@ test('confirmation, locked categories, changed media and stale snapshot undo', a
   assert.equal(summary(db, run.id).applied, 0)
   resolveReview(db, run.id, id, true, { label: 'me' })
   assert.equal(summary(db, run.id).applied, 1)
-  const second = startRun(db, { name: 'Repeat' })
+  const second = startRun(db, { name: 'Repeat', exclude_completed: false })
   const old = claim(db, second.id, agent, 'owner', ctx.baseUrl)
   db.prepare('UPDATE files SET media_rev=2').run()
   assert.equal((await fetch(old.url)).status, 410)
