@@ -18,43 +18,57 @@ async function pool(items, n, fn) {
   }))
 }
 
-let isScanning = false
+export function mediaType(filename) {
+  const ext = path.extname(filename).toLowerCase()
+  return VIDEO_EXT.has(ext) ? 'video' : IMAGE_EXT.has(ext) ? 'image' : null
+}
+
+let activeScan = null
 let lastScanResult = null
 
-// Files that the app itself is about to put into the media folder (uploads, URL imports) register who is
-// responsible, so the scan that discovers them can attribute them. Anything else found on disk is 'scan'.
-const pendingClaims = new Map()
-export function claimUpload(filepath, claim) {
-  pendingClaims.set(path.normalize(filepath), { ...claim, at: Date.now() })
-}
-// Claims for files that never showed up (failed import) are dropped after a day.
-const CLAIM_TTL_MS = 24 * 3600 * 1000
-
-export async function listMediaFiles() {
-  return (await walkDirectory(config.mediaDir)).files.map((f) => f.filepath)
-}
-
 export function getScanState() {
-  return { isScanning, lastScanResult }
+  return { isScanning: !!activeScan, lastScanResult }
 }
 
-// Run a scan, waiting out any scan already in progress, so files added just before the call are indexed on return.
-export async function runScanAndWait() {
-  while (isScanning) await new Promise((r) => setTimeout(r, 250))
-  return runScan()
+// Queue a scan behind any in progress. With `publish`, no full walk: publish(index) puts files into the media
+// folder and calls index(filepath, claim) for each, under the same lock, so a full scan never sees a partial
+// copy or claims an import before it is attributed.
+export function runScanAndWait(publish) {
+  const next = (activeScan || Promise.resolve()).catch(() => {}).then(() => scan(publish)).finally(() => {
+    if (activeScan === next) activeScan = null
+  })
+  activeScan = next
+  return next
 }
 
 export async function runScan() {
-  if (isScanning) return { skipped: true, reason: 'Scan already in progress' }
+  if (activeScan) return { skipped: true, reason: 'Scan already in progress' }
+  return runScanAndWait()
+}
 
-  isScanning = true
-  for (const [k, c] of pendingClaims) if (Date.now() - c.at > CLAIM_TTL_MS) pendingClaims.delete(k)
+async function scan(publish) {
   const result = { added: 0, missing: 0, restored: 0, updated: 0, errors: [] }
 
-  try {
+  {
     await fs.mkdir(config.thumbnailsDir, { recursive: true })
 
     const db = getDb()
+
+    if (publish) {
+      await publish(async (filepath, claim) => {
+        const type = mediaType(filepath)
+        if (!type) throw new Error('Not indexed (unsupported file type)')
+        let size = null, mtimeMs = null
+        try { const st = await fs.stat(filepath); size = st.size; mtimeMs = Math.floor(st.mtimeMs) } catch { /* fingerprint unknown */ }
+        const info = { filepath, filename: path.basename(filepath), file_type: type, size, mtimeMs }
+        const row = db.prepare('SELECT id, file_type, duration, file_size, file_mtime_ms, is_missing FROM files WHERE filepath = ?').get(filepath)
+        if (!row) { const id = await processFile(db, info, claim); result.added++; return id }
+        if (row.is_missing) { db.prepare('UPDATE files SET is_missing = 0 WHERE id = ?').run(row.id); result.restored++ }
+        await refreshIfChanged(db, row, info, result)
+        return row.id
+      })
+      return result
+    }
 
     const dbFiles = db.prepare('SELECT id, filepath, file_type, duration, file_size, file_mtime_ms FROM files WHERE is_missing = 0').all()
     const dbMap = new Map(dbFiles.map((f) => [f.filepath, f]))
@@ -123,8 +137,6 @@ export async function runScan() {
 
     lastScanResult = { ...result, scannedAt: new Date().toISOString() }
     return result
-  } finally {
-    isScanning = false
   }
 }
 
@@ -149,8 +161,7 @@ async function walkDirectory(dir) {
       if (entry.isDirectory()) {
         await recurse(full, false)
       } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase()
-        const file_type = VIDEO_EXT.has(ext) ? 'video' : IMAGE_EXT.has(ext) ? 'image' : null
+        const file_type = mediaType(entry.name)
         if (!file_type) continue
         let size = null, mtimeMs = null
         try { const st = await fs.stat(full); size = st.size; mtimeMs = Math.floor(st.mtimeMs) } catch { /* fingerprint unknown */ }
@@ -205,15 +216,13 @@ async function refreshIfChanged(db, row, fileInfo, result) {
   }
 }
 
-async function processFile(db, fileInfo) {
+async function processFile(db, fileInfo, claim) {
   // Insert stub row to get the ID
   const { lastInsertRowid: id } = db.prepare(
     `INSERT INTO files (filepath, filename, file_type) VALUES (?, ?, ?)`
   ).run(fileInfo.filepath, fileInfo.filename, fileInfo.file_type)
 
   // Who added it: a registered upload/import, otherwise the library scan.
-  const claim = pendingClaims.get(path.normalize(fileInfo.filepath))
-  pendingClaims.delete(path.normalize(fileInfo.filepath))
   const source = claim?.source || 'scan'
   db.prepare('UPDATE files SET uploaded_by = ?, upload_source = ? WHERE id = ?').run(claim?.by?.user_id ?? null, source, id)
   recordEvent(db, Number(id), claim?.by ?? { user_id: null, token_id: null, label: 'Library scan' }, 'uploaded', {
@@ -221,6 +230,7 @@ async function processFile(db, fileInfo) {
   })
 
   await fillMetadata(db, id, fileInfo)
+  return Number(id)
 }
 
 // Probe, thumbnail and record size/fingerprint for a row (also used to finish stub rows left by a crash).

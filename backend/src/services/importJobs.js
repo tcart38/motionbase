@@ -1,5 +1,4 @@
-import { spawn } from 'child_process'
-import { promises as fs, mkdirSync } from 'fs'
+import { promises as fs } from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { config } from '../config.js'
@@ -11,26 +10,22 @@ import { runBatch } from './agentUpdates.js'
 import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from './fingerprint.js'
 import { isLinkedInUrl, fetchPage, extractLinkedInPost, downloadLinkedInItems } from './linkedinPost.js'
 import { groupImportedFiles, postGroupTitle } from './groups.js'
-import { claimUpload, listMediaFiles, runScanAndWait } from './scanner.js'
-import { buildYtdlpArgs, buildInfoArgs, importMetaDir } from '../routes/import.js'
+import { runScanAndWait } from './scanner.js'
+import { folderWorker, prepareFolder, placeFile } from './folderImport.js'
+import * as ytdlp from './ytdlp.js'
 
-// Background import jobs for the agent API / MCP. Jobs and per-item status are persisted in SQLite
+// Background import jobs for the browser, agent API and MCP. Jobs and per-item status are persisted in SQLite
 // (import_jobs / import_job_items) and the newest 50 are cached in memory. A job that was queued or running
 // when the server stopped is marked "interrupted" on the next load (its unfinished items too) and is NOT
 // restarted automatically: retryJob() re-runs only the interrupted (and optionally failed) items with the
 // job's original options and attribution, after reconciling them against what is already in the library.
-// Imports are idempotent (URLs by source_url, folder files by destination + size).
-
-const MEDIA_EXT = new Set([
-  '.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.wmv', '.flv', '.mxf',
-  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tiff', '.tif',
-])
-const ANSI_RE = /\x1b\[[0-9;]*m/g
 export const MAX_URLS = 500
 const MAX_JOBS = 50
+const MAX_ACTIVE_JOBS = 10 // queued + running; jobs run one at a time
 
 const jobs = new Map()
 let queue = Promise.resolve()
+let preparingFolders = 0
 
 const KEEP_JOBS = 200
 const ACTIVE_ITEM = ['pending', 'downloading', 'copying']
@@ -75,7 +70,10 @@ function newJob(kind, inputs, extra = {}, agent = null) {
     items: inputs.map((input) => ({ input, status: 'pending' })),
   }
   jobs.set(job.id, job)
-  while (jobs.size > MAX_JOBS) jobs.delete(jobs.keys().next().value)
+  if (jobs.size > MAX_JOBS) {
+    const oldest = [...jobs.values()].find((j) => j.status !== 'queued' && j.status !== 'running')
+    jobs.delete(oldest.id)
+  }
   return job
 }
 
@@ -120,11 +118,18 @@ function summarize(job, { onlyProblems = false } = {}) {
   for (const it of job.items) counts[it.status] = (counts[it.status] || 0) + 1
   const done = job.status === 'done' || job.status === 'interrupted'
   const retryable = job.status === 'interrupted' || (job.status === 'done' && !!counts.interrupted)
-  const { agent, ...pub } = job
+  const { agent, webActor, ...pub } = job
   return {
     ...pub, items: onlyProblems ? job.items.filter((i) => i.status === 'failed' || i.status === 'interrupted') : job.items,
     counts, done, ...(retryable ? { retryable: true } : {}),
   }
+}
+
+// Refuse new work while too many jobs are waiting (each can hold hundreds of items).
+function assertCapacity() {
+  loadJobs()
+  const active = preparingFolders + [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'running').length
+  if (active >= MAX_ACTIVE_JOBS) throw new HttpError(429, `Too many imports in progress (${active}); wait for some to finish`)
 }
 
 // Runs jobs one at a time. `worker(job)` processes the items that are still pending.
@@ -134,7 +139,7 @@ function enqueue(job, worker) {
     job.started_at ??= new Date().toISOString()
     job.finished_at = null
     persistJob(job)
-    try { await worker(job) } catch (err) {
+    try { await worker(job, persistItem) } catch (err) {
       for (const it of job.items) if (ACTIVE_ITEM.includes(it.status)) { it.status = 'failed'; it.error = err.message }
     }
     job.status = 'done'
@@ -147,6 +152,7 @@ function enqueue(job, worker) {
 export function getJob(id, opts) {
   loadJobs()
   const job = jobs.get(id)
+  if (opts?.webUserId !== undefined && job?.webActor?.user_id !== opts.webUserId) return null
   return job ? summarize(job, opts) : null
 }
 
@@ -211,39 +217,9 @@ export function parseImportList(text, format = 'auto') {
 
 // ---- URLs -------------------------------------------------------------------------------------------------
 
-function download(url, { outputDir, writeInfo } = {}) {
-  return new Promise((resolve) => {
-    const args = buildYtdlpArgs(url, { outputDir, writeInfo, shortNames: true, infoDir: outputDir })
-    args.splice(-1, 0, '--no-progress', '--print', 'after_move:filepath')
-    const proc = spawn('python3', args)
-    let out = ''; let err = ''
-    proc.stdout.on('data', (d) => { out += d })
-    proc.stderr.on('data', (d) => { err += d })
-    proc.on('error', (e) => resolve({ ok: false, error: `Could not run yt-dlp: ${e.message}` }))
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        const lines = err.replace(ANSI_RE, '').split('\n').map((l) => l.trim()).filter(Boolean)
-        return resolve({ ok: false, error: lines.filter((l) => /error/i.test(l)).pop() || lines.pop() || `yt-dlp exited with code ${code}` })
-      }
-      const files = out.replace(ANSI_RE, '').split('\n').map((l) => l.trim()).filter(Boolean)
-      resolve({ ok: true, filepath: files[files.length - 1] })
-    })
-  })
-}
-
 // Network / process seams, replaceable in tests.
-// Post metadata without downloading (yt-dlp --dump-json). null when it cannot be read.
-function fetchInfo(url) {
-  return new Promise((resolve) => {
-    const proc = spawn('python3', buildInfoArgs(url))
-    let out = ''
-    proc.stdout.on('data', (d) => { out += d })
-    proc.on('error', () => resolve(null))
-    proc.on('close', (code) => { try { resolve(code === 0 ? JSON.parse(out) : null) } catch { resolve(null) } })
-  })
-}
+export const hooks = { download: ytdlp.download, fetchPage, fetchInfo: ytdlp.fetchInfo, downloadPost: downloadLinkedInItems, enrichLinkedIn }
 
-export const hooks = { download, fetchPage, fetchInfo, downloadPost: downloadLinkedInItems }
 
 // A file name stem of at most `max` BYTES (UTF-8): never cuts a character in half, strips "/", "\\", control
 // characters and leading dots, collapses whitespace.
@@ -264,10 +240,10 @@ export function libraryFilename(id, title, ext) {
 
 // uploader / description / source_post_id from a yt-dlp info dict (LinkedIn gaps filled from the post page).
 const str = (v) => (typeof v === 'string' ? v.trim() : '')
+const enrich = async (info) => { try { return await hooks.enrichLinkedIn(info) } catch { return info } }
 async function metaFromInfo(info) {
   if (!info) return {}
-  let i = info
-  try { i = await enrichLinkedIn(info) } catch {}
+  const i = await enrich(info)
   const out = {}
   const uploader = str(i.uploader) || str(i.channel) || str(i.creator)
   if (uploader) out.uploader = uploader.slice(0, 200)
@@ -367,15 +343,6 @@ function enrichExisting(db, fileId, url, meta, { agent, dryRun }) {
   return { fields, activity_id: body.activity_id }
 }
 
-async function uniqueDest(dir, name) {
-  const ext = path.extname(name), base = name.slice(0, name.length - ext.length)
-  for (let n = 1; n < 1000; n++) {
-    const candidate = path.join(dir, n === 1 ? name : `${base} (${n})${ext}`)
-    if (!(await fs.stat(candidate).then(() => true, () => false))) return candidate
-  }
-  throw new Error('Could not find a free file name')
-}
-
 async function processUrlItem(job, it, { db, by, agent }) {
   const { dry_run: dryRun, on_duplicate: onDup, min_similarity: minSim } = job
   const meta = it.meta || {}
@@ -397,18 +364,15 @@ async function processUrlItem(job, it, { db, by, agent }) {
     }
   }
 
-  // LinkedIn: one fetch tells us whether this is a multi-video post (not importable here) and the post id.
+  // LinkedIn lists animated GIFs as images. The browser downloads these directly, like multi-item posts.
   const post = await linkedInPost(url)
-  let multiN = 0
-  if (post) {
-    const n = post.items.length
-    if (n === 1 && post.items[0].kind === 'image') {
-      it.status = 'failed'; it.error_code = 'not_a_video'; it.error = 'This LinkedIn post contains an image or animated GIF, not a video; import it from the MotionBase web UI.'
-      return
-    }
-    if (n > 1) multiN = n
-    if (!meta.source_post_id && post.post?.postId) it.meta = { ...meta, source_post_id: post.post.postId }
+  const mediaCount = post?.items.length ?? 0
+  const singleImage = mediaCount === 1 && post.items[0].kind === 'image'
+  if (singleImage && !job.webActor) {
+    it.status = 'failed'; it.error_code = 'not_a_video'; it.error = 'This LinkedIn post contains an image or animated GIF, not a video; import it from the MotionBase web UI.'
+    return
   }
+  if (!meta.source_post_id && post?.post?.postId) it.meta = { ...meta, source_post_id: post.post.postId }
   const m = it.meta || meta
 
   if (onDup !== 'import_anyway' && it.status === 'pending') {
@@ -421,24 +385,35 @@ async function processUrlItem(job, it, { db, by, agent }) {
     }
   }
 
-  if (multiN) {
-    it.media_count = multiN
+  if (mediaCount > 1 || singleImage) {
+    it.media_count = mediaCount
     if (job.multi_video !== 'import_all') {
       it.status = 'failed'; it.error_code = 'multi_video_post'
-      it.error = `This LinkedIn post has ${multiN} videos/clips. import_urls skips multi-video posts unless multi_video: "import_all" is set (then all clips are imported and grouped as one entry), or import it from the MotionBase web UI (Add > From URL).`
+      it.error = `This LinkedIn post has ${mediaCount} videos/clips. import_urls skips multi-video posts unless multi_video: "import_all" is set (then all clips are imported and grouped as one entry), or import it from the MotionBase web UI (Add > From URL).`
       return
     }
-    if (dryRun) { it.status = 'would_import'; it.would = 'import_group'; it.note = `Multi-video post: would import ${multiN} clips as one group`; return }
+    if (dryRun) { it.status = 'would_import'; it.would = 'import_group'; it.note = `Multi-video post: would import ${mediaCount} clips as one group`; return }
+    return downloadPost()
+  }
+
+  async function downloadPost() {
     it.status = 'downloading'
-    const before = new Set(await listMediaFiles().catch(() => []))
-    const files = await hooks.downloadPost({ items: post.items, post: post.post, finalUrl: post.finalUrl, mediaDir: config.mediaDir, tmpDir: path.join(config.dataDir, 'import-tmp'), send: () => {} })
-    if (!files.length) { it.status = 'failed'; it.error = 'No videos could be downloaded from this post'; return }
-    for (const f of await listMediaFiles()) if (!before.has(f)) claimUpload(f, { source: 'import', by, detail: { url } })
-    await runScanAndWait()
-    for (const f of files) db.prepare("UPDATE files SET notes = ? WHERE filename = ? AND (notes IS NULL OR TRIM(notes) = '')").run(f.notes, f.filename)
-    const rows = files.map((f) => db.prepare('SELECT id FROM files WHERE filename = ? ORDER BY id DESC').get(f.filename)).filter(Boolean)
-    if (!rows.length) { it.status = 'failed'; it.error = 'Downloaded but could not be indexed'; return }
-    try { it.group_id = groupImportedFiles(db, files.map((f) => f.filename), { title: postGroupTitle(post.post), by, userId: agent?.userId ?? null }) } catch (e) { it.note = `Could not group the clips (${e.message})` }
+    const dir = await tmpDir()
+    let files
+    try {
+      files = await hooks.downloadPost({ items: post.items, post: post.post, finalUrl: post.finalUrl, mediaDir: dir, tmpDir: path.join(dir, 'parts'), send: () => {} })
+      if (!files.length) { it.status = 'failed'; it.error = 'No media could be downloaded from this post'; return }
+      const claim = { source: 'import', by, detail: { url } }
+      await runScanAndWait(async (index) => {
+        for (const f of files) {
+          const { dest } = await placeFile(path.join(dir, f.filename), path.join(config.mediaDir, f.filename))
+          f.id = await index(dest, claim)
+        }
+      })
+    } finally { await fs.rm(dir, { recursive: true, force: true }) }
+    for (const f of files) db.prepare("UPDATE files SET notes = ? WHERE id = ? AND (notes IS NULL OR TRIM(notes) = '')").run(f.notes, f.id)
+    const rows = files.map((f) => ({ id: f.id }))
+    try { it.group_id = groupImportedFiles(db, rows.map((r) => r.id), { title: postGroupTitle(post.post), by, userId: by.user_id }) } catch (e) { it.note = `Could not group the clips (${e.message})` }
     for (const r of rows) {
       db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name, ?), description = COALESCE(?, description),
         source_post_id = COALESCE(?, source_post_id) WHERE id = ?`).run(url, m.uploader ?? null, post.post?.author ?? null, m.description ?? null, m.source_post_id ?? null, r.id)
@@ -452,11 +427,14 @@ async function processUrlItem(job, it, { db, by, agent }) {
   const dir = await tmpDir()
   const cleanup = () => fs.rm(dir, { recursive: true, force: true })
   try {
-    const res = await hooks.download(url, { outputDir: dir, writeInfo: true })
+    const target = job.webActor && post ? post.finalUrl.split('#')[0] : url
+    const res = await hooks.download(target, { outputDir: dir, writeInfo: true })
+    if (!res.ok && job.webActor && mediaCount === 1 && ![ytdlp.LIVE_STREAM_ERROR, ytdlp.PLAYLIST_ERROR].includes(res.error)) return downloadPost()
     if (!res.ok) { it.status = 'failed'; it.error = res.error; return }
     // metadata yt-dlp saved next to the download; explicit values from the caller win over it
-    let infoFile = null, info = null
-    try { infoFile = (await fs.readdir(dir)).find((n) => n.endsWith('.info.json')); if (infoFile) info = JSON.parse(await fs.readFile(path.join(dir, infoFile), 'utf8')) } catch { info = null }
+    let info = null
+    const stem = path.parse(res.filepath).name
+    try { info = JSON.parse(await fs.readFile(path.join(dir, stem + '.info.json'), 'utf8')) } catch {}
     const mm = { ...(await metaFromInfo(info)), ...m }
     let fp = null
     try { fp = await fingerprintFile(res.filepath, { fileType: 'video' }) } catch (err) { it.fingerprint_error = err.message }
@@ -469,24 +447,23 @@ async function processUrlItem(job, it, { db, by, agent }) {
 
     // Final name from the title (byte-safe, at most ~120 bytes), not from the download's short name
     const ext = path.extname(res.filepath)
-    const stem = path.basename(res.filepath, ext)
     const name = info ? libraryFilename(info.id ?? stem, info.title, ext) : libraryFilename('', stem, ext)
     it.final_filename = name
     const dest = path.join(config.mediaDir, name)
-    const pathRow = db.prepare('SELECT id FROM files WHERE filepath = ? AND deleted_at IS NULL').get(dest)
+    const pathRow = db.prepare('SELECT id FROM files WHERE filepath = ? AND deleted_at IS NULL AND is_missing = 0').get(dest)
     if (pathRow && onDup !== 'import_anyway') return handleDuplicate(pathRow, 'path', 1, mm)
 
     it.details = { uploader: mm.uploader ?? null, description: mm.description ? mm.description.slice(0, 200) : null, source_post_id: mm.source_post_id ?? null, source_url: url }
     if (dryRun) { it.status = 'would_import'; it.would = 'import'; return }
 
-    const finalDest = await uniqueDest(config.mediaDir, name)
-    if (infoFile) await fs.copyFile(path.join(dir, infoFile), path.join(importMetaDir(), infoFile)).catch(() => {})
-    await fs.rename(res.filepath, finalDest)
-    it.final_filename = path.basename(finalDest)
-    claimUpload(finalDest, { source: 'import', by, detail: { url } })
-    await runScanAndWait()
-    try { await applyImportMeta(db, importMetaDir()) } catch {}
-    const row = db.prepare('SELECT id FROM files WHERE filepath = ?').get(finalDest)
+    let finalDest, indexed
+    await runScanAndWait(async (index) => {
+      ({ dest: finalDest } = await placeFile(res.filepath, dest))
+      it.final_filename = path.basename(finalDest)
+      indexed = await index(finalDest, { source: 'import', by, detail: { url } }).catch(() => null)
+    })
+    if (indexed && info) try { applyImportMeta(db, indexed, await enrich(info)) } catch {}
+    const row = indexed ? { id: indexed } : null
     if (!row) { it.status = 'failed'; it.error = 'Downloaded but could not be indexed (unsupported file type?)'; return }
     it.file_id = row.id
     db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name), description = COALESCE(?, description),
@@ -504,7 +481,7 @@ async function processUrlItem(job, it, { db, by, agent }) {
  * A duplicate is an existing file with the same source_url / source_post_id, or (after downloading) the same
  * content: close duration and a similar perceptual fingerprint.
  */
-export function startUrlImport(input, agent) {
+export function startUrlImport(input, agent, webActor) {
   const body = Array.isArray(input) ? { urls: input } : input || {}
   const { dry_run = false, on_duplicate = 'skip', min_similarity = DEFAULT_MIN_SIMILARITY, multi_video = 'error' } = body
   if (!['error', 'import_all'].includes(multi_video)) throw new HttpError(400, 'multi_video must be "error" or "import_all"')
@@ -513,8 +490,8 @@ export function startUrlImport(input, agent) {
   if (typeof min_similarity !== 'number' || min_similarity < 0.5 || min_similarity > 1) throw new HttpError(400, 'min_similarity must be a number between 0.5 and 1')
   const entries = normalizeUrlItems(body)
   const db = getDb()
-  loadJobs()
-  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video }, agent)
+  assertCapacity()
+  const job = newJob('urls', entries.map((e) => e.url), { dry_run, on_duplicate, min_similarity, multi_video, webActor }, agent)
   job.items.forEach((it, i) => { if (Object.keys(entries[i].meta).length) it.meta = entries[i].meta })
 
   for (const it of job.items) {
@@ -536,8 +513,7 @@ export function startUrlImport(input, agent) {
 async function urlWorker(job) {
   const db = getDb()
   const agent = job.agent
-  const by = actorFromAgent(agent)
-  try { mkdirSync(importMetaDir(), { recursive: true }) } catch {}
+  const by = job.webActor ?? actorFromAgent(agent)
   for (const it of job.items) {
     if (it.status !== 'pending') continue
     try { await processUrlItem(job, it, { db, by, agent }) } catch (err) { it.status = 'failed'; it.error = err.message }
@@ -547,91 +523,15 @@ async function urlWorker(job) {
 
 // ---- folders ----------------------------------------------------------------------------------------------
 
-async function walk(dir, out = []) {
-  let entries
-  try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return out }
-  for (const e of entries) {
-    if (e.name.startsWith('.')) continue
-    const full = path.join(dir, e.name)
-    if (e.isDirectory()) await walk(full, out)
-    else if (e.isFile() && MEDIA_EXT.has(path.extname(e.name).toLowerCase())) out.push(full)
-  }
-  return out
-}
-
-const isInside = (parent, child) => {
-  const rel = path.relative(parent, child)
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
-}
-
-async function realOrNull(p) { try { return await fs.realpath(p) } catch { return null } }
-
-export async function allowedRoots() {
-  const roots = []
-  for (const d of [config.mediaDir, ...config.importDirs]) { const r = await realOrNull(d); if (r) roots.push(r) }
-  return roots
-}
-
-export async function startFolderImport(folder, agent, { mode = 'copy' } = {}) {
-  if (typeof folder !== 'string' || !folder.trim()) throw new HttpError(400, 'path is required')
-  if (!['copy', 'link'].includes(mode)) throw new HttpError(400, 'mode must be "copy" or "link"')
-  const roots = await allowedRoots()
-  const src = await realOrNull(path.resolve(folder))
-  if (!src || !(await fs.stat(src)).isDirectory()) throw new HttpError(404, `Not a directory on the MotionBase server: ${folder}`)
-  if (!roots.some((r) => isInside(r, src))) {
-    throw new HttpError(403, `Folder is outside the allowed import locations (${[config.mediaDir, ...config.importDirs].join(', ')}). Mount it there, or set IMPORT_DIR / IMPORT_ALLOWED_DIRS.`)
-  }
-
-  loadJobs()
-  const files = await walk(src)
-  const mediaReal = (await realOrNull(config.mediaDir)) || config.mediaDir
-  const job = newJob('folder', files, { source: src, mode, in_place: isInside(mediaReal, src) }, agent)
-  enqueue(job, folderWorker)
-  return summarize(job)
-}
-
-async function folderWorker(job) {
-  const db = getDb()
-  const by = actorFromAgent(job.agent)
-  const { source: src, mode } = job
-  const mediaReal = (await realOrNull(config.mediaDir)) || config.mediaDir
-
-  if (job.in_place) {
-    job.scan = await runScanAndWait()
-    for (const it of job.items) {
-      if (it.status !== 'pending' && it.status !== 'in_place') continue
-      it.status = 'in_place'
-      const row = db.prepare('SELECT id FROM files WHERE filepath IN (?, ?)').get(it.input, path.join(config.mediaDir, path.relative(mediaReal, it.input)))
-      if (row) it.file_id = row.id
-      else { it.status = 'failed'; it.error = 'Not indexed (unreadable or unsupported file)' }
-    }
-    return
-  }
-
-  const destRoot = path.join(config.mediaDir, 'imports', path.basename(src))
-  for (const it of job.items) {
-    if (it.status !== 'pending') continue
-    const dest = path.join(destRoot, path.relative(src, it.input))
-    it.status = 'copying'
-    try {
-      const [s, d] = await Promise.all([fs.stat(it.input), fs.stat(dest).catch(() => null)])
-      if (d && d.size === s.size) { it.status = 'duplicate'; it.dest = dest; it.note = 'Already copied (same path and size)'; persistItem(job, it); continue }
-      await fs.mkdir(path.dirname(dest), { recursive: true })
-      claimUpload(dest, { source: 'import', by, detail: { folder: src } })
-      if (mode === 'link') { try { await fs.link(it.input, dest) } catch { await fs.copyFile(it.input, dest) } } else await fs.copyFile(it.input, dest)
-      it.status = 'imported'
-      it.dest = dest
-    } catch (err) { it.status = 'failed'; it.error = err.message }
-    persistItem(job, it)
-  }
-  job.scan = await runScanAndWait()
-  for (const it of job.items) {
-    if (it.dest && it.status !== 'failed') {
-      const row = db.prepare('SELECT id FROM files WHERE filepath = ?').get(it.dest)
-      if (row) it.file_id = row.id
-      else if (it.status === 'imported') { it.status = 'failed'; it.error = 'Copied but not indexed' }
-    }
-  }
+export async function startFolderImport(folder, agent, options) {
+  assertCapacity()
+  preparingFolders++
+  try {
+    const { files, ...params } = await prepareFolder(folder, options)
+    const job = newJob('folder', files, params, agent)
+    enqueue(job, folderWorker)
+    return summarize(job)
+  } finally { preparingFolders-- }
 }
 
 // ---- retry after an interruption -------------------------------------------------------------------------
@@ -658,6 +558,7 @@ export function retryJob(id, { includeFailed = false } = {}) {
   const job = jobs.get(id)
   if (!job) throw new HttpError(404, `No import job ${id}`)
   if (job.status === 'queued' || job.status === 'running') throw new HttpError(409, 'This job is still running')
+  assertCapacity()
   const db = getDb()
   let n = 0
   for (const it of job.items) {

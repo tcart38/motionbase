@@ -31,7 +31,7 @@ FROM node:22-alpine AS runtime
 
 # Install ffmpeg, Python, and yt-dlp
 RUN apk add --no-cache ffmpeg python3 py3-pip && \
-    pip3 install --no-cache-dir --break-system-packages yt-dlp
+    pip3 install --no-cache-dir --break-system-packages yt-dlp pycryptodomex
 
 WORKDIR /app
 

@@ -1,10 +1,10 @@
 import { Router } from 'express'
 import multer from 'multer'
 import path from 'path'
-import { existsSync } from 'fs'
+import { promises as fs } from 'fs'
 import { config } from '../config.js'
-import { runScan, claimUpload } from '../services/scanner.js'
-import { getDb } from '../db/index.js'
+import { runScanAndWait, mediaType } from '../services/scanner.js'
+import { placeFile } from '../services/folderImport.js'
 import { actorFromReq } from '../services/history.js'
 
 const ALLOWED_MIMES = new Set([
@@ -13,34 +13,36 @@ const ALLOWED_MIMES = new Set([
   'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/tiff',
 ])
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, config.mediaDir),
-  filename: (req, file, cb) => {
-    const safe = file.originalname.replace(/[/\\:*?"<>|]/g, '_')
-    const ext = path.extname(safe)
-    const base = path.basename(safe, ext)
-    let name = safe
-    let i = 1
-    while (existsSync(path.join(config.mediaDir, name))) {
-      name = `${base} (${i++})${ext}`
-    }
-    cb(null, name)
-  },
-})
-
-const upload = multer({
-  storage,
-  fileFilter: (req, file, cb) => cb(null, ALLOWED_MIMES.has(file.mimetype)),
-})
-
 const router = Router()
 
-router.post('/', upload.single('file'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'No valid file received' })
-  claimUpload(req.file.path, { source: 'user', by: actorFromReq(req), detail: { original_name: req.file.originalname } })
-  try { await runScan() } catch {}
-  const row = getDb().prepare('SELECT id FROM files WHERE filepath = ?').get(path.normalize(req.file.path))
-  res.json({ ok: true, filename: req.file.filename, file_id: row?.id ?? null })
+router.post('/', (req, res, next) => {
+  // Multer's random, extensionless staging name stays invisible to library scans.
+  const upload = multer({
+    storage: multer.diskStorage({ destination: (req, file, cb) => cb(null, config.mediaDir) }),
+    // Busboy signals the limit on equality.
+    limits: { fileSize: config.maxUploadBytes + 1, files: 1, fields: 0 },
+    fileFilter: (req, file, cb) => cb(null, ALLOWED_MIMES.has(file.mimetype) && !!mediaType(file.originalname) && !file.originalname.startsWith('.')),
+  })
+  upload.single('file')(req, res, (err) => {
+    if (err instanceof multer.MulterError) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.message })
+    if (err) return next(err)
+    if (!req.file) return res.status(400).json({ error: 'No valid file received' })
+    next()
+  })
+}, async (req, res, next) => {
+  const { path: tmp, originalname } = req.file
+  const name = originalname.replace(/[/\\:*?"<>|]/g, '_')
+  try {
+    let result
+    try {
+      await runScanAndWait(async (index) => {
+        const { dest } = await placeFile(tmp, path.join(config.mediaDir, name))
+        const file_id = await index(dest, { source: 'user', by: actorFromReq(req), detail: { original_name: originalname } })
+        result = { ok: true, filename: path.basename(dest), file_id }
+      })
+    } finally { await fs.rm(tmp, { force: true }) }
+    res.json(result)
+  } catch (err) { next(err) }
 })
 
 export default router

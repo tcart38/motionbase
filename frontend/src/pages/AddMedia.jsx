@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Progress } from '@/components/ui/progress.jsx'
 import { Spinner } from '@/components/ui/spinner.jsx'
 import { cn } from '@/lib/utils.js'
-import { LOGIN_REQUIRED_EVENT, getFiles, parseError, thumbnailUrl } from '@/api/client.js'
+import { LOGIN_REQUIRED_EVENT, getFiles, getImportJob, importUrl, thumbnailUrl } from '@/api/client.js'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
 
 let uploadId = 0
@@ -136,38 +136,21 @@ function UrlImport({ onImported }) {
     if (!trimmed || importing) return
     setImporting(true); setError(null); setLogs([])
     try {
-      const res = await fetch('/api/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: trimmed }),
-      })
-      if (!res.ok) {
-        const err = await parseError(res)
-        setError(err.message || 'Import failed')
-        return
+      // The server runs the import as a background job; poll it until it finishes.
+      let job = await importUrl(trimmed)
+      const log = (line) => setLogs((prev) => (prev.at(-1) === line ? prev : [...prev, line]))
+      log('Import queued')
+      while (!job.done) {
+        await new Promise((r) => setTimeout(r, 1000))
+        job = await getImportJob(job.id)
+        const st = job.items[0]?.status
+        if (st && st !== 'pending') log(st === 'downloading' ? 'Downloading…' : `Status: ${st}`)
       }
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop()
-        for (const line of lines) {
-          if (!line.trim()) continue
-          let msg
-          try { msg = JSON.parse(line) } catch { continue }
-          if (msg.type === 'log') {
-            // Progress lines update in place instead of flooding the log.
-            setLogs((prev) => (PROGRESS_RE.test(msg.line) && prev.length && PROGRESS_RE.test(prev[prev.length - 1])
-              ? [...prev.slice(0, -1), msg.line]
-              : [...prev, msg.line]))
-          } else if (msg.type === 'done') { setUrl(''); onImported() }
-          else if (msg.type === 'error') setError(msg.message)
-        }
-      }
+      const it = job.items[0]
+      if (it?.status === 'imported' || it?.status === 'duplicate') {
+        if (it.note) log(it.note)
+        setUrl(''); onImported()
+      } else setError(it?.error || 'Import failed')
     } catch (err) {
       setError(err.message)
     } finally {

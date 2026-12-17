@@ -2788,7 +2788,7 @@
     },
     "/import/urls": {
       "post": {
-        "summary": "Queue URLs for download (yt-dlp) as a background job. Duplicates (same source URL / post id, or same content after download) are skipped, enriched or imported anyway per on_duplicate; dry_run reports without importing",
+        "summary": "Queue recorded videos for download (yt-dlp) as a background job. Live streams and playlists are unsupported. Duplicates (same source URL / post id, or same content after download) are skipped, enriched or imported anyway per on_duplicate; dry_run reports without importing",
         "requestBody": {
           "required": true,
           "content": {
@@ -2860,13 +2860,16 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "description": "Too many imports queued or running"
           }
         }
       }
     },
     "/import/folder": {
       "post": {
-        "summary": "Import a folder on the server (must be inside MEDIA_DIR or IMPORT_DIR / IMPORT_ALLOWED_DIRS)",
+        "summary": "Import a folder on the server (must be visible under MEDIA_DIR or inside IMPORT_DIR / IMPORT_ALLOWED_DIRS)",
         "requestBody": {
           "required": true,
           "content": {
@@ -2905,6 +2908,9 @@
           },
           "404": {
             "description": "Not a directory"
+          },
+          "429": {
+            "description": "Too many imports queued or running"
           }
         }
       }
@@ -2964,6 +2970,9 @@
           },
           "409": {
             "description": "Job is still running"
+          },
+          "429": {
+            "description": "Too many imports queued or running"
           }
         }
       }

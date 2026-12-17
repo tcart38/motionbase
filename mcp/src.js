@@ -234,7 +234,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     })
 
   tool('motionbase_import_urls',
-    "Download videos from URLs (anything yt-dlp supports) into the library, up to 500 per call, as a background job (returns a job id; poll motionbase_import_job). Give plain `urls` and/or `items` ({url, uploader, description, source_post_id}) to attach source details on import. Duplicates are detected by source URL / source_post_id and, after downloading, by content (similar duration and perceptual hash of a few frames). on_duplicate: skip (default) | enrich (fill the existing video's empty source fields) | import_anyway. ALWAYS try dry_run:true first: it downloads to scratch space and reports per item duplicate_of (file id), similarity and what would happen, importing nothing. Imported videos appear as pending: tag them with the other tools. Multi-video LinkedIn posts fail per item with error_code multi_video_post (use the web UI for those).",
+    "Download recorded videos from URLs supported by yt-dlp (no live streams or playlists) into the library, up to 500 per call, as a background job (returns a job id; poll motionbase_import_job). Give plain `urls` and/or `items` ({url, uploader, description, source_post_id}) to attach source details on import. Duplicates are detected by source URL / source_post_id and, after downloading, by content (similar duration and perceptual hash of a few frames). on_duplicate: skip (default) | enrich (fill the existing video's empty source fields) | import_anyway. ALWAYS try dry_run:true first: it downloads to scratch space and reports per item duplicate_of (file id), similarity and what would happen, importing nothing. Imported videos appear as pending: tag them with the other tools. Multi-video LinkedIn posts fail per item with error_code multi_video_post (use the web UI for those).",
     {
       urls: z.array(z.string()).max(500).optional(),
       items: z.array(z.object({
@@ -268,12 +268,12 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     async (a) => text(await call('POST', '/match', { body: a })))
 
   tool('motionbase_import_folder',
-    "Import every video/image in a folder on the MotionBase SERVER (as the server sees it, e.g. /import/brandA in Docker). The folder must be inside MEDIA_DIR or the server's import folder (IMPORT_DIR, default /import). Files outside MEDIA_DIR are copied (or hard-linked with mode 'link') into media/imports/<folder>/; files already inside MEDIA_DIR are just indexed. Re-running skips what was already copied. Background job: poll motionbase_import_job.",
+    "Import every video/image in a folder on the MotionBase SERVER (as the server sees it, e.g. /import/brandA in Docker). The folder must be inside MEDIA_DIR or the server's import folder (IMPORT_DIR, default /import). Files outside MEDIA_DIR are copied (or hard-linked with mode 'link') into media/imports/<folder>/; visible files already inside MEDIA_DIR are just indexed. Re-running skips what was already copied. Background job: poll motionbase_import_job.",
     { path: z.string().describe('Absolute folder path on the server'), mode: z.enum(['copy', 'link']).optional() },
     async (a) => text(await call('POST', '/import/folder', { body: a })))
 
   tool('motionbase_import_job',
-    'Status of an import job: per-item imported / duplicate / in_place / failed / interrupted (with error) and file_id, plus counts and done. Omit job_id to list recent jobs. Wait until done is true. Jobs survive server restarts: one that was running at the time comes back with status "interrupted" and retryable:true; pass retry:true to re-run just its interrupted items (include_failed:true also re-runs failed ones), then poll again.',
+    'Status of an import job: per-item imported / duplicate / in_place / failed / interrupted (with error) and file_id, plus counts and done. Omit job_id to list recent jobs. Wait until done is true. Jobs survive server restarts: one that was running at the time comes back with status "interrupted" and retryable:true; pass retry:true to re-run just its interrupted items (include_failed:true also re-runs failed ones), then poll again. Retries share the 10-job import limit.',
     { job_id: z.string().optional(), only_problems: z.boolean().optional().describe('Only list failed/interrupted items'), retry: z.boolean().optional().describe('Re-run the interrupted items of job_id'), include_failed: z.boolean().optional() },
     async ({ job_id, only_problems, retry, include_failed }) => {
       if (retry) {

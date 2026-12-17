@@ -89,6 +89,8 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `SCAN_INTERVAL` | `30`    | Minutes between automatic rescans (also editable in-app under Settings; seeds the setting on a fresh database). `0` disables auto-scan and the startup scan. |
 | `AGENT_API_TOKEN` | —     | Optional static bearer token for the [Agent API](docs/AGENT_API.md), in addition to tokens created in Settings. |
 | `IMPORT_DIR`    | `/import` | Folder the Agent API / MCP may import from (mount your videos here). Extra allowed folders: `IMPORT_ALLOWED_DIRS` (comma-separated). |
+| `MAX_UPLOAD_BYTES` | `2147483648` | Largest single file the browser upload accepts (bytes); bigger uploads get HTTP 413. |
+| `ALLOW_PRIVATE_IMPORTS` | — | Set to `1` to let URL imports reach private, loopback and link-local addresses (e.g. a video server on your own LAN). Off by default: imports refuse those addresses, including after redirects. |
 | `TRUST_PROXY`   | `0`     | Number of trusted reverse proxies between every client and MotionBase. Set `1` for one proxy (`true` also means one), `2` for two. Block direct access when enabled. See [proxy setup](docs/ACCOUNTS.md#security-notes). |
 | `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file_url`; set this explicitly behind a proxy for a stable public address. |
 | `EXPORT_DIR`    | `$DATA_DIR/exports` | Where server-side [export jobs](docs/EXPORT.md) write. Must not be inside `MEDIA_DIR`. |

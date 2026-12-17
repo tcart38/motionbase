@@ -9,6 +9,10 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - File renames reject unsafe or occupied names and web edits roll back on failure. Only admins can remove missing records, and the file must still be absent.
 
 ### Fixed
+- URL imports refuse private, loopback, link-local and cloud-metadata addresses (IPv4 and IPv6, after redirects and DNS lookups) and LinkedIn fetches follow the same rule; set `ALLOW_PRIVATE_IMPORTS=1` to import from your own LAN. yt-dlp now has socket and total timeouts and is killed when it hangs, so one stuck download no longer blocks later imports. Folder preparation and retries count toward the 10-job limit. Live streams and playlists return clear errors, and Docker supports AES-128 HLS recordings.
+- Uploads are limited by `MAX_UPLOAD_BYTES` (default 2 GiB) and only accept file types the scanner indexes. Uploads and imports are indexed even while a scan runs, by exact path instead of rescanning the whole library.
+- Uploads and imports reserve paths belonging to missing and trashed files. In-place imports skip hidden folders. Numbered filenames fit the 255-byte limit even when the original name contains multibyte characters.
+- The browser's Import from URL now runs as a job (`POST /api/import` + `GET /api/import/jobs/{id}`). Only the browser user who started it can poll it through the web UI, and file history credits that user. LinkedIn page reads stop at 5 MiB. LinkedIn imports handle single images and GIFs and fall back to direct video downloads when extraction fails.
 - Bulk updates reject deleted or malformed tag filters instead of editing the whole library. Search treats `%`, `_` and `!` literally.
 - Undo refuses when later edits touched the same records (merges, renames, notes) and keeps tag confidence and catalog runs. Undoing bulk "mark reviewed" restores prior review and flag state and leaves completed clips alone.
 - Signed download links stop working when media is replaced, and sending checks the file's size and modification time.
