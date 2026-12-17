@@ -19,6 +19,7 @@ export const SHORTCUT_SECTIONS = [
       { keys: ['g', 'a'], label: 'Go to Add Media' },
       { keys: ['g', 't'], label: 'Go to Trash' },
       { keys: ['g', 's'], label: 'Go to Settings' },
+      { keys: ['g', 'c'], label: 'Go to AI Catalog (admins)' },
     ],
   },
   {

@@ -1,7 +1,7 @@
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet.jsx'
 import LoadError from '@/components/LoadError.jsx'
 import PageHeader from '@/components/PageHeader.jsx'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -15,15 +15,16 @@ import { ScrollArea } from '@/components/ui/scroll-area.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group.jsx'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty.jsx'
-import VideoPlayer from '@/components/VideoPlayer.jsx'
-import TagEditor from '@/components/TagEditor.jsx'
-import NotesEditor, { SaveIndicator } from '@/components/NotesEditor.jsx'
-import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
+import VideoPlayer from '@/components/player/VideoPlayer.jsx'
+import TagEditor from '@/components/tags/TagEditor.jsx'
+import NotesEditor, { SaveIndicator } from '@/components/player/NotesEditor.jsx'
+import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
 import QueueList from '@/components/inbox/QueueList.jsx'
 import QuickTagDialog from '@/components/inbox/QuickTagDialog.jsx'
-import SuggestionsPanel from '@/components/SuggestionsPanel.jsx'
+import SuggestionsPanel from '@/components/player/SuggestionsPanel.jsx'
 import { getFiles, streamUrl, thumbnailUrl, getSettings, getPendingProposals } from '@/api/client.js'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
+import { useHotkeys } from '@/hooks/useHotkeys.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
@@ -39,17 +40,6 @@ const FILTERS = [
 ]
 // Keys the Inbox binds; the video player must leave these alone.
 const RESERVED = ['k', 'm', 'l']
-
-const SHORTCUTS = [
-  ['J / K', 'Next / previous'],
-  ['E', 'Mark reviewed, next'],
-  ['A', 'Accept AI tags (same as E)'],
-  ['S', 'Skip'],
-  ['Z', 'Undo'],
-  ['T', 'Find a tag'],
-  ['M', 'Move to folder'],
-  ['1 - 9', 'Toggle tag'],
-]
 
 export default function Inbox() {
   const qc = useQueryClient()
@@ -135,30 +125,15 @@ export default function Inbox() {
   const nonSystemTags = useMemo(() => groups.filter((g) => !g.is_system).flatMap((g) => g.tags), [groups])
   const hotkeys = useMemo(() => new Map(nonSystemTags.slice(0, 9).map((t, i) => [t.id, String(i + 1)])), [nonSystemTags])
 
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
-      const t = e.target
-      if (t instanceof HTMLElement && t.closest('input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]')) return
-      if (document.querySelector('[role=dialog][data-open], [role=alertdialog]')) return
-      const k = e.key.toLowerCase()
-      const run = {
-        j: () => go(1), k: () => go(-1),
-        e: confirm, a: confirm,
-        s: () => go(1),
-        z: undo,
-        t: () => current && setQuickTag(true),
-        m: () => current && setMoving(true),
-      }[k]
-      if (run) { e.preventDefault(); run(); return }
-      if (/^[1-9]$/.test(k) && current) {
-        const tag = nonSystemTags[Number(k) - 1]
-        if (tag && toggleRef.current) { e.preventDefault(); toggleRef.current(tag.id) }
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [go, confirm, undo, current, nonSystemTags])
+  useHotkeys({
+    j: () => go(1), k: () => go(-1),
+    e: confirm, a: confirm,
+    s: () => go(1),
+    z: undo,
+    t: () => current && setQuickTag(true),
+    m: () => current && setMoving(true),
+    ...Object.fromEntries(nonSystemTags.slice(0, 9).map((tag, i) => [String(i + 1), () => current && toggleRef.current?.(tag.id)])),
+  }, { repeat: ['j', 'k'] })
 
   const selectedTagIds = useMemo(() => new Set((current?.tags ?? []).map((t) => t.id)), [current])
   const onSaved = useCallback(() => {
@@ -333,14 +308,9 @@ export default function Inbox() {
                   <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</h2>
                   <div className="h-36"><NotesEditor file={current} onSaved={onSaved} /></div>
                 </div>
-                <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer select-none">Keyboard shortcuts</summary>
-                  <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                    {SHORTCUTS.map(([k, d]) => (
-                      <React.Fragment key={k}><dt><Kbd>{k}</Kbd></dt><dd>{d}</dd></React.Fragment>
-                    ))}
-                  </dl>
-                </details>
+                <p className="text-xs text-muted-foreground max-md:hidden">
+                  <Kbd>?</Kbd> for shortcuts
+                </p>
               </div>
             )}
           </ScrollArea>
