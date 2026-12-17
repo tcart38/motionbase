@@ -20,6 +20,7 @@ const PUBLIC = {
   agent_requires_confirmation: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'agent_requires_confirmation must be a boolean' } },
   signups_enabled: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_enabled must be a boolean' } },
   moments_enabled: { default: 'false', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'moments_enabled must be a boolean' } },
+  moments_auto_accept: { default: 'true', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'moments_auto_accept must be a boolean' } },
   signups_require_approval: { default: 'true', parse: (v) => isBool(v) ? { value: String(v) } : { error: 'signups_require_approval must be a boolean' } },
 }
 

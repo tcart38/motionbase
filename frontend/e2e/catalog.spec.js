@@ -38,7 +38,7 @@ test('a Library selection needs only one step to become a run', async ({ page })
 test('catalog review unifies Moment audition, description editing, reconciliation and selective undo', async ({
   page,
 }) => {
-  await api('/settings', { moments_enabled: true }, null, 'PUT')
+  await api('/settings', { moments_enabled: true, moments_auto_accept: false }, null, 'PUT')
   await page.goto('/library?search=bravo')
   await page.getByRole('button', { name: 'Catalog filtered videos' }).click()
   const creation = page.waitForResponse((r) => r.url().endsWith('/api/catalog') && r.request().method() === 'POST')

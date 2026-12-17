@@ -45,7 +45,7 @@ function FeaturesCard({ settings }) {
   const qc = useQueryClient()
   const on = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
   const save = useMutation({
-    mutationFn: (v) => updateSettings({ moments_enabled: v }),
+    mutationFn: (changes) => updateSettings(changes),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['settings'] }) },
     onError: (e) => toast.error(e.message),
   })
@@ -53,11 +53,19 @@ function FeaturesCard({ settings }) {
     <Card>
       <CardHeader>
         <CardTitle>Moments (preview)</CardTitle>
-        <CardDescription>Name, tag and search time ranges inside a clip. Agents can also suggest moments, which wait in the Inbox for you to accept or reject. Turning this off hides moments and suggestions; nothing is deleted.</CardDescription>
+        <CardDescription>Name, tag and search time ranges inside a clip. Agents can add moments too. Turning this off hides moments and suggestions; nothing is deleted.</CardDescription>
       </CardHeader>
-      <CardContent className="flex items-center gap-3">
-        <Switch id="moments-enabled" checked={on} disabled={!settings || save.isPending} onCheckedChange={(v) => save.mutate(v)} />
-        <Label htmlFor="moments-enabled">Enable moments</Label>
+      <CardContent className="space-y-3">
+        <div className="flex items-center gap-3">
+          <Switch id="moments-enabled" checked={on} disabled={!settings || save.isPending} onCheckedChange={(v) => save.mutate({ moments_enabled: v })} />
+          <Label htmlFor="moments-enabled">Enable moments</Label>
+        </div>
+        {on && (
+          <div className="flex items-center gap-3">
+            <Switch id="moments-auto" checked={String(settings?.moments_auto_accept) !== 'false'} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ moments_auto_accept: v })} />
+            <Label htmlFor="moments-auto">Add agent moments without asking me to approve them</Label>
+          </div>
+        )}
       </CardContent>
     </Card>
   )
