@@ -7,6 +7,7 @@ import VideoPlayer from '@/components/player/VideoPlayer.jsx'
 import SuggestionsPanel from '@/components/player/SuggestionsPanel.jsx'
 import { getFile } from '@/api/client.js'
 import { UndoPreview } from './Report.jsx'
+import { isDraft, draftCreator } from '@/lib/catalogDraft.js'
 
 export function MomentReview({ item, run, close }) {
   const controller = useRef(null)
@@ -62,7 +63,7 @@ export function RunDecision({ mode, run, close, send, busy }) {
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-lg">
         <DialogTitle>
-          {undo ? 'Undo preview' : 'Resume run'} · #{run.id}
+          {undo ? 'Undo preview' : isDraft(run) ? 'Approve and start' : 'Resume run'} · #{run.id}
         </DialogTitle>
         <DialogDescription>
           {undo
@@ -78,7 +79,11 @@ export function RunDecision({ mode, run, close, send, busy }) {
           />
         ) : (
           <form className="space-y-3" onSubmit={submit}>
-            {run.pause_reason && <p>{run.pause_reason}</p>}
+            {isDraft(run) ? (
+              <p>Drafted by {draftCreator(run)}. Nothing has run yet: approving lets the worker start on this selection.</p>
+            ) : (
+              run.pause_reason && <p>{run.pause_reason}</p>
+            )}
             <p>
               Resuming resets quality counters. Enter new total limits if needed. Clearing a limit disables that budget
               checkpoint. With a Codex subscription, use a token budget because dollar costs may be unavailable.
@@ -111,7 +116,7 @@ export function RunDecision({ mode, run, close, send, busy }) {
                 Cancel
               </Button>
               <Button disabled={busy} type="submit">
-                Confirm resume
+                {isDraft(run) ? 'Approve and start' : 'Confirm resume'}
               </Button>
             </div>
           </form>

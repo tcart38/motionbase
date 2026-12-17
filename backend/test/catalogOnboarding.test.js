@@ -206,3 +206,18 @@ test('start-here counts only recent failed import jobs, and only for full tokens
   assert.doesNotMatch(step.say, /oldjob/)
   assert.equal((await ctx.get(A + '/start-here', only)).data.all_clear, true)
 })
+
+test('the human backlog route is for administrators and matches the agent backlog', async (t) => {
+  const { ctx } = await boot(t)
+  addFile(ctx, 'a.mp4', { duration: 90 })
+  const pw = 'correct horse battery'
+  const cookie = (r) => ({ Cookie: r.headers.getSetCookie().find((c) => c.startsWith('mb_session=')).split(';')[0] })
+  const admin = cookie(await ctx.post('/api/auth/setup', { username: 'root', password: pw }))
+  await ctx.post('/api/users', { username: 'bob', role: 'user', password: pw }, admin)
+  const bob = cookie(await ctx.post('/api/auth/login', { username: 'bob', password: pw }))
+  assert.equal((await ctx.get('/api/catalog/backlog', bob)).status, 403)
+  const r = await ctx.get('/api/catalog/backlog', admin)
+  assert.equal(r.status, 200)
+  assert.deepEqual(r.data, backlog(ctx.db))
+  assert.deepEqual([r.data.videos, r.data.total_duration, r.data.unqueued], [1, 90, 1])
+})

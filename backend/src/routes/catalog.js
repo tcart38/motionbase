@@ -38,6 +38,7 @@ router.get('/', (req, res) => {
     folders: [...getPathMap(db)].map(([id, path]) => ({ id, path })),
   })
 })
+router.get('/backlog', (req, res) => res.json(backlog(getDb())))
 router.post('/preview', (req, res) => res.json(planSelection(getDb(), req.body).preview))
 router.get('/:id/items', (req, res) => res.json(results(getDb(), req.params.id, req.query)))
 router.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query)))

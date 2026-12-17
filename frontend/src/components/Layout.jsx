@@ -17,11 +17,14 @@ import { useScan } from '@/hooks/useScan.js'
 import { Spinner } from '@/components/ui/spinner.jsx'
 import UserMenu from '@/components/account/UserMenu.jsx'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
+import { useQuery } from '@tanstack/react-query'
+import { catalog } from '@/api/client.js'
+import { isDraft } from '@/lib/catalogDraft.js'
 
 const navItems = [
   { to: '/library', icon: RiFilmLine, label: 'Library', total: true },
   { to: '/inbox', icon: RiInboxLine, label: 'Inbox', badge: true },
-  { to: '/catalog', icon: RiSparklingLine, label: 'AI Catalog', admin: true },
+  { to: '/catalog', icon: RiSparklingLine, label: 'AI Catalog', admin: true, drafts: true },
   { to: '/add-media', icon: RiAddCircleLine, label: 'Add Media' },
   { to: '/trash', icon: RiDeleteBinLine, label: 'Trash', trash: true },
   { to: '/settings', icon: RiSettings3Line, label: 'Settings' },
@@ -50,6 +53,14 @@ export default function Layout() {
   const { scanning, scan } = useScan()
   const { data: counts } = useFileCounts()
   const inboxCount = counts?.inbox ?? 0
+  // Drafts awaiting approval. Shares the AI Catalog page's query, so it adds only a slow poll while elsewhere.
+  const { data: drafts = 0 } = useQuery({
+    queryKey: ['catalog'],
+    queryFn: () => catalog(),
+    enabled: isAdmin,
+    refetchInterval: 30_000,
+    select: (d) => d.runs.filter(isDraft).length,
+  })
   const { pathname } = useLocation()
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -90,7 +101,7 @@ export default function Layout() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {navItems.filter(item => !item.admin || isAdmin).map(({ to, icon: Icon, label, badge, total, trash }) => (
+                {navItems.filter(item => !item.admin || isAdmin).map(({ to, icon: Icon, label, badge, total, trash, drafts: isDrafts }) => (
                   <SidebarMenuItem key={to}>
                     <SidebarMenuButton
                       tooltip={label}
@@ -105,6 +116,11 @@ export default function Layout() {
                     )}
                     {trash && counts?.trash > 0 && (
                       <SidebarMenuBadge aria-label={`${counts.trash} in trash`}>{counts.trash}</SidebarMenuBadge>
+                    )}
+                    {isDrafts && drafts > 0 && (
+                      <SidebarMenuBadge aria-label={`${drafts} ${drafts === 1 ? 'draft' : 'drafts'} to approve`}>
+                        {drafts}
+                      </SidebarMenuBadge>
                     )}
                     {badge && inboxCount > 0 && (
                       <SidebarMenuBadge aria-label={`${inboxCount} to review`}>
