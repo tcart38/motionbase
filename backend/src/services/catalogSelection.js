@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { buildFileFilter } from './fileQuery.js'
 import { HttpError } from './errors.js'
-import { requireMoments } from './moments.js'
+import { momentsEnabled, requireMoments } from './moments.js'
+import { retryable } from './catalogUsage.js'
 import { settings } from './catalogQuality.js'
 import { buildTaxonomy } from './taxonomy.js'
 import { getStyleGuide } from './agentOps.js'
@@ -64,7 +65,6 @@ function validate(db, o) {
     'require_coverage',
   ])
     valid(o[k] == null || typeof o[k] === 'boolean', 'Invalid ' + k)
-  if (o.generate_moments) requireMoments(db)
   valid(limit == null || positive(limit), 'Invalid pilot size')
   valid(seed == null || (typeof seed === 'string' && seed.length <= 120), 'Invalid seed')
   valid(
@@ -136,6 +136,8 @@ function sample(rows, seed, dimensions) {
   return ranked.sort((a, b) => a.round - b.round || a.order.localeCompare(b.order)).map((x) => x.f)
 }
 
+export const outstanding = `(i.state IN ('pending','watching') OR (i.state='failed' AND ${retryable}))`
+
 export function planSelection(db, o) {
   validate(db, o)
   const { scope = 'all', file_ids, exclude_ids, limit, seed, stratify = [] } = o
@@ -175,6 +177,15 @@ export function planSelection(db, o) {
       .all()
       .map((f) => [f.file_id, f]),
   )
+  const outstandingRuns = db
+    .prepare(
+      `SELECT i.file_id,i.run_id FROM catalog_items i
+    JOIN catalog_runs r ON r.id=i.run_id JOIN files f ON f.id=i.file_id AND f.media_rev=i.revision
+    WHERE r.state!='undone' AND ${outstanding} ORDER BY i.file_id,i.run_id`,
+    )
+    .all()
+    .filter(({ file_id }) => scopeIds.has(file_id) && (scope !== 'ids' || ids.has(file_id)))
+  const overlaps = new Set(outstandingRuns.map((r) => r.file_id))
   const baseline = Object.fromEntries(files.map((f) => [f.id, f.media_rev]))
   let previous
   if (o.since_run) {
@@ -196,7 +207,8 @@ export function planSelection(db, o) {
     if (prior.has(id)) previously_completed.push(id)
     if (excludedIds.has(id)) exclude(id, 'Explicit exclusion')
     else if (previous?.[id] === f.media_rev) exclude(id, 'Unchanged since run')
-    else if (o.exclude_completed && prior.has(id)) exclude(id, 'Already analyzed')
+    else if (overlaps.has(id)) exclude(id, 'Outstanding in another run')
+    else if (o.exclude_completed !== false && prior.has(id)) exclude(id, 'Already analyzed')
     else if (o.missing_description && f.described) exclude(id, 'Has AI description')
     else if (o.missing_moments && prior.get(id)?.analyzed) exclude(id, 'Moments analyzed')
     else if ((o.min_duration != null || o.max_duration != null) && !(f.duration > 0)) exclude(id, 'Unknown duration')
@@ -231,7 +243,38 @@ export function planSelection(db, o) {
     basis: o.unit_cost != null ? 'manual' : stats.rate != null ? 'reported' : 'estimated',
   }
   const selection_hash = digest(selected.map((f) => [f.id, f.media_rev, f.duration, f.file_size]))
+  const warnings = []
+  const snapshot = { taxonomy: buildTaxonomy(db).categories, style_guide: getStyleGuide(db) }
+  if (!snapshot.style_guide.trim()) warnings.push('The style guide is empty. Set naming rules before analysis.')
+  for (const c of snapshot.taxonomy.filter((c) => !c.is_system)) {
+    if (!c.tags.length)
+      warnings.push(c.catalog_policy === 'locked' ? c.name + ' is locked and has no tags.' : c.name + ' has no tags.')
+    if (!c.description?.trim()) warnings.push(c.name + ' has no description.')
+  }
+  if (
+    !db
+      .prepare(
+        `SELECT 1 FROM api_tokens t LEFT JOIN users u ON u.id=t.user_id
+    WHERE t.catalog_only=1 AND t.revoked_at IS NULL AND u.disabled_at IS NULL AND coalesce(u.pending,0)=0`,
+      )
+      .get()
+  )
+    warnings.push('Create a Video cataloging only token in Settings → Agent API.')
+  if (o.generate_moments && !momentsEnabled(db))
+    warnings.push('Moments are off. Enable them in Settings before creating this run.')
+  const missing = selected.filter((f) => !(f.duration > 0)).length
+  if (missing)
+    warnings.push(
+      'Missing duration for ' +
+        missing +
+        ' selected ' +
+        (missing === 1 ? 'video.' : 'videos.') +
+        ' Check coverage before scaling up.',
+    )
+  if (overlaps.size) warnings.push('Outstanding work in other runs. Excluded clips · ' + overlaps.size)
   const preview = {
+    warnings,
+    overlaps: outstandingRuns,
     selected_ids: selected.map((f) => f.id),
     matching: candidates.length,
     total_duration,
@@ -241,15 +284,15 @@ export function planSelection(db, o) {
     estimate,
     selection_hash,
   }
-  return { preview, selected, baseline }
+  return { preview, selected, baseline, snapshot }
 }
 
 export function insertRun(db, o, name) {
-  const { preview, selected, baseline } = planSelection(db, o)
+  const { preview, selected, baseline, snapshot } = planSelection(db, o)
+  if (o.generate_moments) requireMoments(db)
   if (o.selection_hash != null && o.selection_hash !== preview.selection_hash)
     throw new HttpError(409, 'Selection changed. Preview again.')
   valid(selected.length, 'No available videos match this selection')
-  const snapshot = { taxonomy: buildTaxonomy(db).categories, style_guide: getStyleGuide(db) }
   const { scope = 'all', quality = {} } = o
   const id = db
     .prepare(

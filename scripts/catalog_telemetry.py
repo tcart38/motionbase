@@ -1,7 +1,9 @@
 """Reduce Codex JSONL in memory. Never log source references, cursors or media blocks."""
+from datetime import datetime, timedelta
 import json
 import math
 import re
+import time
 
 
 def gaps(duration, windows, modality):
@@ -66,6 +68,47 @@ def total_usage(turns):
     return {key: sum(t[key] for t in turns) for key in set.intersection(*(set(t) for t in turns))}
 
 
+def reset_time(message):
+    now = time.time()
+    epoch = re.search(r"resets?_at\D{0,8}(\d{10})\b", message)
+    if epoch:
+        return int(epoch[1])
+    # Ignore logging timestamps before the actual reset instruction.
+    iso = re.search(r"(?:reset|try again|retry)[^\d]{0,20}(\d{4}-\d\d-\d\d[t ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:z|[+-]\d\d:\d\d)?)", message)
+    if iso:
+        try:
+            return datetime.fromisoformat(iso[1].replace("z", "+00:00")).timestamp()
+        except ValueError:
+            pass
+    delay = re.search(r"(?:retry.after|try again in|resets? in)[: =]*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?", message)
+    if delay:
+        return now + float(delay[1]) * {"ms": .001, "m": 60, "h": 3600, "d": 86400}.get(delay[2], 1)
+    clock = re.search(r"(?:try again (?:at|on)|resets? (?:at|on)) "
+                      r"([a-z]+ \d{1,2},? (?:\d{4},? )?)?(?:at )?(\d{1,2}:\d\d)\s*(am|pm)?", message)
+    if clock:
+        date, hour, period = clock.groups()
+        today = datetime.fromtimestamp(now)
+        stamp = ((date or "").replace(",", "") + hour + (period or ""))
+        fmt = ""
+        if date:
+            fmt = ("%B" if len(date.split()[0]) > 3 else "%b") + " %d "
+            if re.search(r"\d{4}", date):
+                fmt += "%Y "
+        try:
+            reset = datetime.strptime(stamp, fmt + ("%I:%M%p" if period else "%H:%M"))
+            if not date:
+                reset = datetime.combine(today.date(), reset.time())
+                if reset <= today:
+                    reset += timedelta(days=1)
+            elif reset.year == 1900:
+                reset = reset.replace(year=today.year)
+                if reset.month == 1 and today.month == 12:
+                    reset = reset.replace(year=today.year + 1)
+            return reset.timestamp()
+        except ValueError:
+            pass
+
+
 class Telemetry:
     def __init__(self, clip, duration):
         self.clip = str(clip)
@@ -75,10 +118,30 @@ class Telemetry:
         self.windows, self.cursors, self.audio_samples, self.requests = [], {}, [], []
         self.failures, self.turns = [], []
         self.viewed = self.opaque = self.invalid = False
-        self.provider_error = None
+        self.provider_error = self.reset_at = self.thread_id = None
+
+    def error(self, message):
+        message = str(message).lower()
+        if re.search(r"\b429\b|(?:usage|rate)[ _-]?limit(?!s)|quota|too many requests", message):
+            self.provider_error = "rate_limit"
+            self.reset_at = reset_time(message) or self.reset_at
+        elif not self.provider_error:
+            self.provider_error = "provider"
+
+    def limits(self, limits):
+        if not isinstance(limits, dict):
+            return
+        for window in [limits, *limits.values()]:
+            if isinstance(window, dict) and (window.get("used_percent", 0) or 0) >= 100:
+                reset = window.get("resets_at")
+                if type(reset) in (int, float) and math.isfinite(reset):
+                    self.reset_at = max(self.reset_at or 0, reset)
 
     def event(self, event):
         kind = event.get("type")
+        if kind == "thread.started":
+            self.thread_id = event.get("thread_id")
+        self.limits(event.get("rate_limits"))
         if kind == "turn.completed":
             raw = event.get("usage") or {}
             usage = token_usage(raw)
@@ -88,9 +151,7 @@ class Telemetry:
             self.turns.append(usage)
             return
         if kind in ("turn.failed", "error"):
-            message = str(event.get("error", event.get("message", ""))).lower()
-            self.provider_error = ("rate_limit" if any(s in message for s in ("429", "rate limit", "quota"))
-                                   else "provider")
+            self.error(event)
             return
         if kind != "item.completed":
             return
@@ -100,6 +161,7 @@ class Telemetry:
             return
         result = item.get("result") or {}
         if item.get("status") != "completed" or item.get("error") or result.get("isError"):
+            self.error(item.get("error") or result.get("content", []))
             self.failures.append(tool + " failed")
             return
         args, meta = item.get("arguments") or {}, metadata(result)

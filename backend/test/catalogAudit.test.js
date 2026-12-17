@@ -189,7 +189,7 @@ test('carry forward pilots, audit a drained queue, paginate without credentials,
   assert.equal(r.audit.reconciled, false)
   assert.deepEqual(r.audit.coverage, { complete: 1, incomplete: 1, unverifiable: 0 })
   for (const filter of ['exclude_completed', 'missing_description'])
-    assert.deepEqual(planSelection(db, { [filter]: true }).preview.selected_ids, [second])
+    assert.deepEqual(planSelection(db, { [filter]: true }).preview.selected_ids, [])
   const undo = (await ctx.get(path + '/undo-preview')).data
   assert.equal(undo.hide_descriptions.length, 1)
   assert.equal(summary(db, run.id).created, 1)
@@ -272,7 +272,7 @@ test('retry archives preserve usage, budget pauses survive retry, unknown spend 
   assert.equal(r.usage.retry_tokens, 100)
   assert.match(r.pause_reason, /Cost/)
   assert.equal(items[0].previous_failures[0].failure_code, 'provider')
-  const unknown = startRun(db, { name: 'unknown', cost_budget: 20 })
+  const unknown = startRun(db, { name: 'unknown', exclude_completed: false, cost_budget: 20 })
   assert.match(delivered(ctx, unknown)(fail).pause_reason, /unknown/)
 })
 
@@ -299,6 +299,12 @@ test('mocked supervisor preserves coverage, pricing and Moment drafts through ca
 import json, os, sys
 from pathlib import Path
 assert not any(k.startswith("MOTIONBASE_") for k in os.environ)
+assert sys.argv[sys.argv.index("--model")+1]=="gpt-6.3-astra"
+marker=Path.home()/"limited"
+if not marker.exists():
+    marker.touch()
+    print(json.dumps(dict(type="turn.failed",error=dict(message="Usage limit reached. Try again in 50ms"))))
+    sys.exit(1)
 def emit(tool,args,data,blocks=[]):
     print(json.dumps(dict(type="item.completed",item=dict(type="mcp_tool_call",server="video_understanding",
         status="completed",tool=tool,arguments=args,result=dict(content=[dict(type="text",text=json.dumps(data))]+blocks)))))
@@ -326,8 +332,8 @@ Path(sys.argv[sys.argv.index("-o")+1]).write_text(json.dumps(decision))
       String(run.id),
       '--owner',
       'test',
-      '--model',
-      'fixture',
+      '--systemic-limit',
+      '1',
       '--retries',
       '0',
       '--max-videos',
@@ -347,6 +353,8 @@ Path(sys.argv[sys.argv.index("-o")+1]).write_text(json.dumps(decision))
     },
   )
   assert(!stdout.includes(token))
+  assert.match(stdout, /usage_limit/)
+  assert.equal(summary(db, run.id).counts.failed, 0)
   const r = report(db, run.id, { state: 'moments' })
   assert.equal(r.run.counts.review, 1, stdout)
   assert.equal(r.items[0].file_id, id)
@@ -356,4 +364,182 @@ Path(sys.argv[sys.argv.index("-o")+1]).write_text(json.dumps(decision))
   assert.equal(r.run.usage.estimated_cost_usd, 0.00016)
   assert.equal(r.run.usage.total_tokens, 100)
   assert.equal(r.run.usage.cost_usd, null)
+})
+
+test('preflight warnings cover setup, locked vocabulary, disabled Moments and missing durations', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  addFile(ctx, 'unknown.mp4', { duration: null })
+  db.prepare("UPDATE tag_categories SET catalog_policy='locked' WHERE name='Style'").run()
+  const { data, status } = await ctx.post('/api/catalog/preview', { generate_moments: true })
+  assert.equal(status, 200)
+  for (const text of [
+    'style guide',
+    'Brand has no tags',
+    'Style is locked and has no tags',
+    'Style has no description',
+    'cataloging only token',
+    'Moments are off',
+    'Missing duration for 1',
+  ])
+    assert(
+      data.warnings.some((w) => w.includes(text)),
+      text,
+    )
+  await ctx.post('/api/tokens', { name: 'Worker', catalog_only: true })
+  assert(!planSelection(db, {}).preview.warnings.some((w) => /token|Moments/.test(w)))
+  assert.throws(() => startRun(db, { name: 'Check', generate_moments: true }), /off|disabled/i)
+})
+
+test('missing originals spend zero, skip retries and remain eligible for the next run', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  const id = addFile(ctx, 'absent.mp4', { filepath: ctx.mediaDir + '/absent.mp4' })
+  const run = startRun(db, { name: 'Missing', token_budget: 100, cost_budget: 1, failure_limit: 1 })
+  const failure = claim(db, run.id, agent, 'one', ctx.baseUrl)
+  assert.equal(failure.failure_code, 'media_changed')
+  assert.match(failure.pause_reason, /consecutive failures/)
+  const retry = control(db, run.id, 'retry', by)
+  assert.equal(retry.retryable_failures, 0)
+  assert.equal(retry.counts.failed, 1)
+  assert.equal(retry.usage.remaining_usd, 1)
+  assert.equal(retry.usage.total_tokens, 0)
+  assert.equal(control(db, run.id, 'resume', by).usage.remaining_tokens, 100)
+  writeFileSync(ctx.mediaDir + '/absent.mp4', 'x')
+  assert.deepEqual(planSelection(db, {}).preview.selected_ids, [id])
+})
+
+test('resume reconciles only unmetered spend, audits it and stops again on a new unknown', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  addFile(ctx, 'budget.mp4')
+  const run = startRun(db, { name: 'Incomplete', token_budget: 50, cost_budget: 2 })
+  const fail = { outcome: 'failed', watched_full_video: false, tags: [], tokens: 5, usage: { unknown_attempts: 1 } }
+  assert.match(delivered(ctx, run)(fail).pause_reason, /unknown.*Resume/)
+  control(db, run.id, 'retry', by)
+  const resume = (reconcile) => control(db, run.id, 'resume', by, { token_budget: 60, reconcile })
+  assert.throws(() => resume(), /Raising the limit/)
+  assert.throws(() => resume({ tokens: { count: 1, amount: -5 } }), /Invalid/)
+  const reconcile = { tokens: { count: 1, amount: 20 }, usd: { count: 1, amount: 0.25 } }
+  const r = resume(reconcile)
+  assert.equal(r.usage.remaining_tokens, 35)
+  assert.equal(r.usage.remaining_usd, 1.75)
+  assert.equal(r.usage.total_tokens, 5)
+  const log = db.prepare("SELECT after_json FROM agent_activity WHERE action='catalog.resume'").get()
+  assert.deepEqual(JSON.parse(log.after_json).reconcile, reconcile)
+  assert.match(delivered(ctx, run)(fail).pause_reason, /unknown/)
+  assert.equal(summary(db, run.id).usage.unreconciled_tokens, 1)
+})
+
+test('preview excludes queued, leased and retryable overlaps and claim checks legacy queues', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  const ids = [1, 2, 3].map((n) => addFile(ctx, n + '.mp4'))
+  const run = startRun(db, { name: 'First' })
+  delivered(ctx, run)({ outcome: 'failed', tags: [], watched_full_video: false })
+  claim(db, run.id, agent, 'first', ctx.baseUrl)
+  const next = addFile(ctx, 'other.mp4')
+  const preview = planSelection(db, { exclude_completed: false }).preview
+  assert.deepEqual(preview.selected_ids, [next])
+  assert.deepEqual(
+    preview.overlaps,
+    ids.map((file_id) => ({ file_id, run_id: run.id })),
+  )
+  assert.match(preview.warnings.join(' '), /outstanding/i)
+  const other = startRun(db, { name: 'Second' })
+  db.prepare(
+    `INSERT INTO catalog_items(run_id,file_id,revision,filename)
+    SELECT ?,file_id,revision,filename FROM catalog_items WHERE run_id=?`,
+  ).run(other.id, run.id)
+  for (const id of ids) {
+    const taken = claim(db, other.id, agent, 'other', ctx.baseUrl)
+    assert.equal(taken.failure_code, 'overlap')
+    assert.equal(taken.file_id, id)
+  }
+  assert.equal(summary(db, other.id).retryable_failures, 0)
+  assert.equal(claim(db, other.id, agent, 'other', ctx.baseUrl).file_id, next)
+})
+
+test('replacement clears old catalog links, retains human tags and protects newer confirmations from undo', async (t) => {
+  const ctx = await fixture(t)
+  const { db, category } = ctx
+  const id = addFile(ctx, 'replace.mp4')
+  db.prepare("UPDATE tag_categories SET selection='single' WHERE id=?").run(category)
+  const first = startRun(db, { name: 'Original' })
+  delivered(ctx, first)({})
+  const human = db
+    .prepare("INSERT INTO tags(category_id,name) SELECT id,'Kept' FROM tag_categories WHERE name='Brand'")
+    .run().lastInsertRowid
+  db.prepare("INSERT INTO file_tags(file_id,tag_id,source) VALUES(?,?,'user')").run(id, human)
+  db.prepare('UPDATE files SET media_rev=media_rev+1 WHERE id=?').run(id)
+  assert.equal(summary(db, first.id).applied, 0)
+  const fresh = startRun(db, { name: 'Replacement' })
+  const tags = [{ category_id: category, name: 'Glide', confidence: 1 }]
+  assert.deepEqual(delivered(ctx, fresh)({ tags }).added, ['Style / Glide'])
+  assert.deepEqual(planSelection(db, {}).preview.selected_ids, [])
+  const later = startRun(db, { name: 'Confirmation', exclude_completed: false })
+  assert.deepEqual(delivered(ctx, later)({ tags }).existing, ['Style / Glide'])
+  control(db, first.id, 'undo', by)
+  control(db, fresh.id, 'undo', by)
+  assert.equal(summary(db, later.id).applied, 1)
+  assert.equal(db.prepare("SELECT catalog_revision FROM file_tags WHERE source='agent'").get().catalog_revision, 2)
+  assert.equal(db.prepare("SELECT tag_id FROM file_tags WHERE source='user'").get().tag_id, human)
+})
+
+test('bulk approval groups names, checks every score and conflict, and requires a current preview', async (t) => {
+  const ctx = await fixture(t)
+  const { db, category } = ctx
+  const ids = Array.from({ length: 6 }, (_, i) => addFile(ctx, i + '.mp4'))
+  db.prepare("UPDATE tag_categories SET selection='single' WHERE id=?").run(category)
+  const other = db.prepare("INSERT INTO tags(category_id,name) VALUES(?,'Other')").run(category).lastInsertRowid
+  const human = db.prepare("INSERT INTO file_tags(file_id,tag_id,source) VALUES(?,?,'user')")
+  human.run(ids[4], other)
+  const run = startRun(db, { name: 'Approve', quality: { approve_new: true } })
+  for (const confidence of [0.9, 1, 0.89, null, 1, 1])
+    delivered(ctx, run)({ tags: [{ category_id: category, name: 'Pop', confidence }], ai_description: '  ' })
+  human.run(ids[5], other)
+  const approve = (body) => ctx.post('/api/catalog/' + run.id + '/approve-reviews', { min_confidence: 0.9, ...body })
+  const preview = (await approve({ dry_run: true })).data
+  assert.deepEqual(
+    preview.clips.map((c) => c.file_id),
+    ids.slice(0, 2),
+  )
+  assert.deepEqual(preview.new_names, [{ label: 'Style / Pop', count: 2 }])
+  assert.equal(preview.descriptions, 0)
+  assert.equal(summary(db, run.id).counts.review, 6)
+  assert.equal(summary(db, run.id).applied, 0)
+  assert.equal((await approve({ dry_run: false })).status, 409)
+  db.prepare('UPDATE files SET media_rev=2 WHERE id=?').run(ids[1])
+  assert.equal((await approve({ dry_run: false, preview_hash: preview.preview_hash })).status, 409)
+  assert.equal(summary(db, run.id).applied, 0)
+  const { data } = await approve({ dry_run: true })
+  assert.equal((await approve({ dry_run: false, preview_hash: data.preview_hash })).status, 200)
+  assert.equal(summary(db, run.id).applied, 1)
+  assert.equal(summary(db, run.id).counts.review, 5)
+})
+
+test('reconciliation stays valid after retrying a reconciled unknown-usage clip', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  addFile(ctx, 'retry.mp4')
+  const run = startRun(db, { name: 'Retry', token_budget: 50 })
+  const fail = { outcome: 'failed', watched_full_video: false, tags: [], usage: { unknown_attempts: 1 } }
+  delivered(ctx, run)(fail)
+  control(db, run.id, 'retry', by)
+  control(db, run.id, 'resume', by, { token_budget: 60, reconcile: { tokens: { count: 1, amount: 20 } } })
+  const ok = { outcome: 'failed', watched_full_video: false, tags: [], tokens: 5 }
+  delivered(ctx, run)(ok)
+  const usage = summary(db, run.id).usage
+  assert.equal(usage.unreconciled_tokens, 0)
+  assert.equal(usage.remaining_tokens, 35)
+})
+
+test('claim allows completed work only when the run set exclude_completed to false', async (t) => {
+  const ctx = await fixture(t)
+  const { db } = ctx
+  const id = addFile(ctx, 'again.mp4')
+  const first = startRun(db, { name: 'First' })
+  delivered(ctx, first)({})
+  const repeat = startRun(db, { name: 'Repeat', exclude_completed: false })
+  assert.equal(claim(db, repeat.id, agent, 'repeat', ctx.baseUrl).file_id, id)
 })

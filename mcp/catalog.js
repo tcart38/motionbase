@@ -66,7 +66,7 @@ export const submission = {
     .string()
     .max(2000)
     .optional()
-    .describe('Searchable movement and visual description separate from the source caption'),
+    .describe('Plain English for search, separate from the source caption. Blank means omitted.'),
   tokens: count.optional(),
   cost_usd: cost.optional().describe('Reported cost only. Omit unknown metrics.'),
   usage: usage.optional(),
@@ -80,7 +80,7 @@ export const submission = {
     .array(
       z.object({
         category_id: z.number().int(),
-        name: z.string(),
+        name: z.string().min(1).max(100),
         confidence,
         evidence: z.string().max(1000).optional(),
       }),

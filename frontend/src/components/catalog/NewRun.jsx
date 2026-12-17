@@ -177,7 +177,7 @@ export default function NewRun({ initial, data, send, busy, close }) {
           )}
         </div>
         <div className="grid gap-2 border-t pt-4">
-          <Check name="exclude_completed" defaultChecked={initial?.scope !== 'ids'}>
+          <Check name="exclude_completed" defaultChecked>
             Skip previously analyzed media revisions, including clips awaiting review
           </Check>
           <Check name="generate_moments" defaultChecked={data.moments_enabled} disabled={!data.moments_enabled}>
@@ -198,7 +198,7 @@ export default function NewRun({ initial, data, send, busy, close }) {
               <Input name="exclude_ids" pattern="[0-9,\s]+" placeholder="8, 24" />
             </label>
             <label className="grid gap-1 sm:col-span-2">
-              New or replaced since
+              New or replaced since this whole-library snapshot
               <select className={select} name="since_run">
                 <option value="">Any time</option>
                 {data.runs
@@ -209,6 +209,9 @@ export default function NewRun({ initial, data, send, busy, close }) {
                     </option>
                   ))}
               </select>
+              <span className="text-muted-foreground">
+                Excludes every unchanged clip, even outside that run. Leave blank to finish a pilot’s remaining clips.
+              </span>
             </label>
             <Check name="missing_description">Missing AI description</Check>
             <Check name="missing_moments">Missing Moment analysis</Check>
@@ -270,7 +273,8 @@ export default function NewRun({ initial, data, send, busy, close }) {
             <NumberField label="Run budget (tokens)" name="token_budget" min={1} placeholder="Optional" />
           </div>
           <p className="mt-2 text-muted-foreground">
-            Usage can arrive after a video finishes or be unavailable. In-flight work can exceed a budget.
+            With a Codex subscription, use a token budget. Dollar costs may be unavailable. Usage can arrive after a
+            video finishes or be unavailable. In-flight work can exceed a budget.
           </p>
         </details>
       </fieldset>
@@ -282,6 +286,16 @@ export default function NewRun({ initial, data, send, busy, close }) {
       {preview.data && (
         <div className="rounded-lg bg-muted/50 p-3" aria-live="polite">
           <Selection selection={preview.data} />
+          {!!preview.data.warnings?.length && (
+            <div className="mt-3 border-t pt-3">
+              <h3 className="font-medium">Before you start</h3>
+              <ul className="mt-1 list-disc space-y-1 pl-4 [overflow-wrap:anywhere]">
+                {preview.data.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
       <p className="text-muted-foreground">

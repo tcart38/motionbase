@@ -182,7 +182,7 @@ test('catalog submission preserves timed evidence, requested and returned sampli
       windows:[{start_ms:0,end_ms:2000,pages:2,pagination_complete:true,fps:8,frame_count:16,audio:false,frames:true}]},
     usage:{total_tokens:1200,cached_input_tokens:200,estimated_cost_usd:0.002},
   }
-  const result = await client.callTool({name:'motionbase_catalog_submit',arguments:args})
+  const result = await client.callTool({name:'motionbase_catalog_submit',arguments:{...args,ai_description:'   '}})
   assert(!result.isError, result.content[0].text)
   assert.deepEqual(JSON.parse(seen.at(-1).body),args)
 })

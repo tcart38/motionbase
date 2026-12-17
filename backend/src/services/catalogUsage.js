@@ -1,5 +1,7 @@
 import { HttpError } from './errors.js'
 
+export const retryable = "coalesce(failure_code,'') NOT IN ('media_changed','overlap')"
+
 const fields = [
   'input_tokens',
   'cached_input_tokens',
@@ -98,11 +100,18 @@ export function runUsage(db, run) {
   usage.avg_cost_video = measured && samples.length ? cost / samples.length : null
   usage.avg_cost_minute = measured && seconds ? (60 * cost) / seconds : null
   usage.speed = seconds && usage.elapsed_ms ? (1000 * seconds) / usage.elapsed_ms : null
-  usage.remaining_tokens =
-    run.token_budget == null || usage.unknown_attempts || rows.some((r) => r.total_tokens == null)
-      ? null
-      : run.token_budget - (usage.total_tokens ?? 0)
-  usage.remaining_usd = run.cost_budget == null || !measured ? null : run.cost_budget - (cost ?? 0)
+  // Reconciliation adds only missing spend. Never overwrite measured subtotals or retry history.
+  const reconciled = JSON.parse(run.reconciliation) ?? {}
+  for (const [metric, field, budget] of [
+    ['tokens', 'total_tokens', run.token_budget],
+    ['usd', 'cost', run.cost_budget],
+  ]) {
+    const unknown = rows.filter((r) => r[field] == null || r.unknown_attempts).length
+    const { count = 0, amount = 0 } = reconciled[metric] ?? {}
+    usage['unreconciled_' + metric] = Math.max(0, unknown - count)
+    usage['remaining_' + metric] =
+      budget == null || unknown > count ? null : budget - (sum(rows, field) ?? 0) - amount
+  }
   usage.total_projected_cost =
     measured && (estimate.cost != null || !remaining.length) ? (cost ?? 0) + (estimate.cost ?? 0) : null
   return { usage, estimate }
@@ -116,7 +125,10 @@ export function budgetStop(db, run) {
     [run.cost_budget, usage.remaining_usd, 'Cost'],
   ]) {
     if (budget != null && (left == null || left <= 0))
-      return label + (left == null ? ' usage unknown' : ' budget reached')
+      return left == null
+        ? label +
+            ' usage unknown for one or more attempts. Raising the limit cannot resolve missing usage. Verify the missing amount in Resume or clear this budget'
+        : label + ' budget reached. Increase or clear this budget before resuming'
   }
   return null
 }
@@ -127,7 +139,7 @@ export function retryFailures(db, id) {
   for (const row of db
     .prepare(
       `SELECT file_id,owner,started,model,reasoning_effort,prompt_version,methodology,
-      tokens,cost_usd,elapsed_ms,usage,evidence,coverage,failure_code FROM catalog_items WHERE run_id=? AND state='failed'`,
+      tokens,cost_usd,elapsed_ms,usage,evidence,coverage,failure_code FROM catalog_items WHERE run_id=? AND state='failed' AND ${retryable}`,
     )
     .all(id))
     archive.run(
@@ -138,6 +150,6 @@ export function retryFailures(db, id) {
   db.prepare(
     `UPDATE catalog_items SET state='pending',evidence=NULL,lease=NULL,expires=NULL,started=NULL,delivered=NULL,
     usage=NULL,tokens=NULL,cost_usd=NULL,elapsed_ms=NULL,coverage=NULL,failure_code=NULL,result=NULL,watched_full_video=NULL,
-    model=NULL,owner=NULL,reasoning_effort=NULL,prompt_version=NULL,methodology=NULL WHERE run_id=? AND state='failed'`,
+    model=NULL,owner=NULL,reasoning_effort=NULL,prompt_version=NULL,methodology=NULL WHERE run_id=? AND state='failed' AND ${retryable}`,
   ).run(id)
 }

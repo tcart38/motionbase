@@ -59,6 +59,15 @@ export function Selection({ selection: s }) {
           {s.estimate.cost == null ? 'Cost unknown' : usd(s.estimate.cost) + ' from ' + pricing[s.estimate.basis]}
         </p>
       )}
+      {!!s.overlaps?.length && (
+        <Details title="Outstanding work in other runs">
+          {s.overlaps.map(({ file_id, run_id }) => (
+            <p key={run_id + '-' + file_id}>
+              Clip #{file_id} · Run #{run_id}
+            </p>
+          ))}
+        </Details>
+      )}
       <Details title="Selected video IDs">{s.selected_ids.join(', ') || 'None'}</Details>
       <Details title={'Excluded videos (' + s.excluded.length + ')'}>
         {Array.from(groups, ([reason, ids]) => (
@@ -107,8 +116,16 @@ export function Estimates({ run }) {
       </p>
       {run.state !== 'undone' && remains > 0 && (
         <p>
-          Estimated remaining ·{' '}
-          {e.seconds == null ? 'Time unknown' : time(e.seconds) + ' for one worker (' + e.samples + ' samples)'}
+          <strong>
+            {number(remains)} {remains === 1 ? 'clip' : 'clips'} left
+          </strong>{' '}
+          ·{' '}
+          {e.seconds == null
+            ? 'Time unknown'
+            : (e.seconds < 360 ? 'Under 0.1 hours' : 'About ' + (e.seconds / 3600).toFixed(1) + ' hours') +
+              ' for one worker (' +
+              e.samples +
+              ' samples)'}
           {run.counts.watching > 0 &&
             e.seconds != null &&
             ' · ETA ' + new Date(Date.now() + e.seconds * 1000).toLocaleString()}
@@ -142,6 +159,8 @@ export function Estimates({ run }) {
               'Average per video': usd(u.avg_cost_video),
               'Average per min of footage': usd(u.avg_cost_minute),
               'Projected total': usd(u.total_projected_cost),
+              ...(run.reconciliation?.tokens ? { 'Reconciled tokens': number(run.reconciliation.tokens.amount) } : {}),
+              ...(run.reconciliation?.usd ? { 'Reconciled USD': usd(run.reconciliation.usd.amount) } : {}),
               ...(run.token_budget != null ? { 'Token budget left': number(u.remaining_tokens) } : {}),
               ...(run.cost_budget != null ? { 'USD budget left': usd(u.remaining_usd) } : {}),
             }}

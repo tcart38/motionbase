@@ -13,6 +13,7 @@ import {
   editDescription,
   summary,
   resolveReview,
+  approveReviews,
   claim,
   submit,
   leasedItem,
@@ -57,6 +58,9 @@ router.post('/policy/:id', (req, res) => {
   if (!changes) throw new HttpError(404, 'Category unavailable')
   res.json({ policy })
 })
+router.post('/:id/approve-reviews', (req, res) =>
+  res.json(approveReviews(getDb(), req.params.id, req.body, actorFromReq(req))),
+)
 router.post('/:id/review/:file', (req, res) =>
   res.json(
     resolveReview(
@@ -89,7 +93,15 @@ agentCatalog.get('/', (req, res) => {
 agentCatalog.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query, { agent: true })))
 agentCatalog.post('/next', (req, res) =>
   res.json(
-    claim(getDb(), req.body.run_id, req.agent, req.body.owner, publicBaseWithHint(req), req.body.recover === true),
+    claim(
+      getDb(),
+      req.body.run_id,
+      req.agent,
+      req.body.owner,
+      publicBaseWithHint(req),
+      req.body.recover === true,
+      req.body.recover_file_id,
+    ),
   ),
 )
 agentCatalog.post('/submit', (req, res) => res.json(submit(getDb(), req.body, req.agent)))

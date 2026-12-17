@@ -132,3 +132,63 @@ test('MCP links respect TRUST_PROXY and PUBLIC_URL', async () => {
     assert.equal(await origin('files.example'), 'https://mb.example')
   } finally { delete process.env.PUBLIC_URL; delete process.env.TRUST_PROXY }
 })
+
+test('Library, agent and MCP search find words unique to AI and accepted Moment descriptions', async () => {
+  const { addFile } = await import('./helpers.js')
+  const id = addFile(ctx, 'search.mp4', { description: 'Original caption' })
+  const run = (await ctx.post('/api/catalog', { name: 'Search', scope: 'ids', file_ids: [id] })).data
+  const tool = async (name, args) => {
+    const { result } = (await rpc('tools/call', { name: 'motionbase_' + name, arguments: args })).data
+    assert(!result.isError, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  const { lease, url } = await tool('catalog_next', { run_id: run.id })
+  await (await fetch(url)).arrayBuffer()
+  const category_id = ctx.db.prepare("SELECT id FROM tag_categories WHERE name='Brand'").get().id
+  const args = { lease, dry_run: true, model: 'fixture', outcome: 'review', watched_full_video: true,
+    evidence: '1s motion', ai_description: 'A kaleidoscopic spin', tags: [] }
+  const bad = (await rpc('tools/call', { name: 'motionbase_catalog_submit', arguments: {
+    ...args, tags: [{ category_id, name: '   ', confidence: 1 }],
+  } })).data.result
+  assert(bad.isError)
+  assert.match(bad.content[0].text, /400: tags\[0\].name/)
+  const { preview_hash } = await tool('catalog_submit', args)
+  await tool('catalog_submit', { ...args, dry_run: false, preview_hash })
+  assert.equal((await tool('list_files', { search: 'kaleidoscopic' })).total, 0)
+  assert.equal((await ctx.post('/api/catalog/' + run.id + '/review/' + id, { approve: true })).status, 200)
+  const file = (await ctx.get('/api/files/' + id)).data
+  assert.equal(file.ai_description, args.ai_description)
+  assert.equal(file.description, 'Original caption')
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  const moment = await ctx.post('/api/files/' + id + '/moments', {
+    start_ms: 100, end_ms: 900, title: 'Shift', description: 'A lenticular effect',
+  })
+  assert.equal(moment.status, 201)
+  for (const search of ['kaleidoscopic', 'lenticular']) {
+    for (const path of ['/api/files', '/api/agent/v1/files'])
+      assert.deepEqual((await ctx.get(path + '?search=' + search, H)).data.files.map((f) => f.id), [id])
+    assert.deepEqual((await tool('list_files', { search })).files.map((f) => f.id), [id])
+  }
+  assert.equal((await tool('search_moments', { q: 'lenticular' })).files[0].file_id, id)
+})
+
+test('targeted saved decision recovery checks owner and token without claiming a different clip', async () => {
+  const { addFile } = await import('./helpers.js')
+  const file_ids = ['earlier.mp4', 'pending.mp4'].map((name) => addFile(ctx, name))
+  const { id: run_id } = (await ctx.post('/api/catalog', { name: 'Recovery', scope: 'ids', file_ids })).data
+  const next = async (args, headers = H) => {
+    const { result } = (await rpc('tools/call', { name: 'motionbase_catalog_next', arguments: { run_id, ...args } }, headers)).data
+    return result.isError ? result.content[0].text : JSON.parse(result.content[0].text)
+  }
+  const first = await next({ owner: 'first' })
+  const saved = await next({ owner: 'second' })
+  ctx.db.prepare('UPDATE catalog_items SET expires=0 WHERE run_id=?').run(run_id)
+  const target = { recover: true, owner: 'second', recover_file_id: saved.file_id }
+  assert.match(await next({ ...target, owner: 'first' }), /409/)
+  const { token } = (await ctx.post('/api/tokens', { name: 'different', catalog_only: true })).data
+  assert.match(await next(target, { ...H, Authorization: 'Bearer ' + token }), /409/)
+  const recovered = await next(target)
+  assert.equal(recovered.file_id, saved.file_id)
+  assert.notEqual(recovered.lease, saved.lease)
+  assert.equal(ctx.db.prepare('SELECT attempts FROM catalog_items WHERE run_id=? AND file_id=?').get(run_id, first.file_id).attempts, 1)
+})

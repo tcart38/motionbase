@@ -3,9 +3,9 @@ import { requiresConfirmation } from './agentUpdates.js'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { HttpError } from './errors.js'
-import { digest, insertRun } from './catalogSelection.js'
+import { digest, insertRun, outstanding } from './catalogSelection.js'
 import { coverageRecord } from './catalogCoverage.js'
-import { runUsage, usageRecord, retryFailures, budgetStop } from './catalogUsage.js'
+import { runUsage, usageRecord, retryable, retryFailures, budgetStop } from './catalogUsage.js'
 import { proposeCatalogMoments, refreshCatalogMomentTags } from './catalogMoments.js'
 import { undoPlan } from './catalogUndo.js'
 import { requireMoments } from './moments.js'
@@ -17,10 +17,10 @@ import { sendFile } from './rangeStream.js'
 const check = (ok, message, status = 400) => {
   if (!ok) throw new HttpError(status, message)
 }
-const clean = (value, limit) => {
+const clean = (value, limit, field = 'text') => {
   check(
     typeof value === 'string' && value.trim() && value.length <= limit,
-    'Expected text of 1–' + limit + ' characters',
+    field + ' must contain 1–' + limit + ' characters',
   )
   return value.trim()
 }
@@ -65,6 +65,10 @@ export function summary(db, id) {
   info.has_baseline = !!selection && !!snapshot
   return {
     ...info,
+    reconciliation: JSON.parse(run.reconciliation),
+    retryable_failures: db
+      .prepare(`SELECT count(*) n FROM catalog_items WHERE run_id=? AND state='failed' AND ${retryable}`)
+      .get(id).n,
     quality: JSON.parse(run.quality),
     total,
     counts,
@@ -80,6 +84,7 @@ export function control(db, id, action, actor, options = {}) {
     const run = runById(db, id)
     check(run.state !== 'undone', 'Run already undone', 409)
     check(['pause', 'resume', 'retry', 'undo'].includes(action), 'Unknown action')
+    const detail = { run_id: id }
     if (action === 'resume' && run.state === 'paused') {
       // Budget changes require an explicit admin decision at resume.
       for (const key of ['token_budget', 'cost_budget'])
@@ -91,8 +96,34 @@ export function control(db, id, action, actor, options = {}) {
           )
           db.prepare('UPDATE catalog_runs SET ' + key + '=? WHERE id=?').run(v, id)
         }
+      if (options.reconcile != null) {
+        check(typeof options.reconcile === 'object' && !Array.isArray(options.reconcile), 'Invalid reconciliation')
+        const { usage } = runUsage(db, run)
+        const reconciled = JSON.parse(run.reconciliation) ?? {}
+        detail.reconcile = {}
+        for (const [metric, entry] of Object.entries(options.reconcile)) {
+          const { count, amount } = entry ?? {}
+          check(
+            ['tokens', 'usd'].includes(metric) && count > 0 && count === usage['unreconciled_' + metric],
+            'Missing usage changed. Refresh the run.',
+            409,
+          )
+          const prior = reconciled[metric] ?? { amount: 0, count: 0 }
+          const total = prior.amount + amount
+          check(
+            Number.isFinite(amount) &&
+              amount >= 0 &&
+              Number.isFinite(total) &&
+              (metric !== 'tokens' || Number.isSafeInteger(total)),
+            'Invalid missing ' + metric,
+          )
+          reconciled[metric] = { count: prior.count + count, amount: total }
+          detail.reconcile[metric] = { count, amount }
+        }
+        db.prepare('UPDATE catalog_runs SET reconciliation=? WHERE id=?').run(JSON.stringify(reconciled), id)
+      }
       const reason = budgetStop(db, runById(db, id))
-      check(!reason, reason + '. Update the budget before resuming.', 409)
+      check(!reason, reason, 409)
       db.prepare(
         'UPDATE catalog_runs SET consecutive_failures=0,new_names=0,since_checkpoint=0,pause_reason=NULL WHERE id=?',
       ).run(id)
@@ -110,7 +141,7 @@ export function control(db, id, action, actor, options = {}) {
         id,
       )
     }
-    logActivity(db, { agent: { name: actor.label }, action: 'catalog.' + action, detail: { run_id: id } })
+    logActivity(db, { agent: { name: actor.label }, action: 'catalog.' + action, detail })
     return summary(db, id)
   })()
 }
@@ -134,40 +165,70 @@ function currentVideo(db, item) {
   }
 }
 
-export function claim(db, runId, agent, owner, base, recover = false) {
+export function claim(db, runId, agent, owner, base, recover = false, recoverFile = null) {
   return db.transaction(() => {
     const run = runById(db, runId)
     check(run.state === 'active', 'Run is ' + run.state, 409)
     if (run.generate_moments) requireMoments(db)
     check(!owner || typeof owner === 'string', 'Invalid worker label')
-    if (recover && owner) {
-      db.prepare(
-        "UPDATE catalog_items SET state='pending',lease=NULL,expires=NULL WHERE run_id=? AND owner=? AND token_id IS ? AND state='watching'",
-      ).run(runId, clean(owner, 100), agent.tokenId)
-    }
     const now = Date.now()
-    const item = db
-      .prepare(
-        `SELECT * FROM catalog_items WHERE run_id=? AND
-      (state='pending' OR (state='watching' AND expires<=?)) ORDER BY file_id LIMIT 1`,
-      )
-      .get(runId, now)
+    let item
+    if (recoverFile != null) {
+      check(recover && owner && Number.isSafeInteger(recoverFile) && recoverFile > 0, 'Invalid recovery request')
+      item = db
+        .prepare(
+          `SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND owner=? AND token_id IS ?
+        AND state IN ('pending','watching')`,
+        )
+        .get(runId, recoverFile, clean(owner, 100), agent.tokenId)
+      check(item, 'Saved decision is no longer assigned to this worker', 409)
+    } else {
+      if (recover && owner) {
+        db.prepare(
+          "UPDATE catalog_items SET state='pending',lease=NULL,expires=NULL WHERE run_id=? AND owner=? AND token_id IS ? AND state='watching'",
+        ).run(runId, clean(owner, 100), agent.tokenId)
+      }
+      item = db
+        .prepare(
+          `SELECT * FROM catalog_items WHERE run_id=? AND
+        (state='pending' OR (state='watching' AND expires<=?)) ORDER BY file_id LIMIT 1`,
+        )
+        .get(runId, now)
+    }
     if (!item) {
       const progress = summary(db, runId)
       return { progress, status: progress.counts.watching ? 'waiting' : 'finished' }
     }
     const lease = randomUUID()
     const expires = now + 3600000
-    const f = currentVideo(db, item)
+    // Legacy queues can overlap. An existing lease wins, otherwise the oldest queue goes first.
+    const overlap = db
+      .prepare(
+        `SELECT i.run_id FROM catalog_items i JOIN catalog_runs r ON r.id=i.run_id
+      WHERE i.file_id=@file AND i.revision=@revision AND r.state!='undone' AND i.run_id!=@run AND (
+        (i.state='watching' AND i.expires>@now) OR (i.run_id<@run AND ${outstanding}) OR
+        (i.state IN ('done','review') AND (i.run_id>@run OR NOT EXISTS (
+          SELECT 1 FROM catalog_runs current, json_each(current.selection,'$.previously_completed') prior
+          WHERE current.id=@run AND prior.value=i.file_id AND json_extract(current.selection,'$.options.exclude_completed')=0
+        ))))`,
+      )
+      .get({ file: item.file_id, revision: item.revision, run: run.id, now })
+    const f = !overlap && currentVideo(db, item)
     if (!f) {
+      const code = overlap ? 'overlap' : 'media_changed'
+      const reason = overlap
+        ? 'Already covered by run #' + overlap.run_id
+        : 'Media missing or replaced. Include in next run.'
       db.prepare(
-        "UPDATE catalog_items SET state='failed',lease=NULL,expires=NULL,failure_code='media_changed',evidence='Media missing or replaced' WHERE run_id=? AND file_id=?",
-      ).run(runId, item.file_id)
+        `UPDATE catalog_items SET state='failed',lease=NULL,expires=NULL,failure_code=?,evidence=?,
+          tokens=0,cost_usd=0,usage='{"total_tokens":0,"cost_usd":0}' WHERE run_id=? AND file_id=?`,
+      ).run(code, reason, runId, item.file_id)
       return {
         status: 'failed',
         file_id: item.file_id,
-        reason: 'Media missing or replaced',
-        pause_reason: checkpoint(db, runId, true),
+        reason,
+        failure_code: code,
+        pause_reason: overlap ? null : checkpoint(db, runId, true),
       }
     }
     db.prepare(
@@ -254,30 +315,34 @@ function classify(db, item, tags, approve = false) {
     suggestions = [],
     existing = [],
     conflicts = []
-  const run = runById(db, item.run_id)
+  const run = db.prepare('SELECT quality,min_confidence FROM catalog_runs WHERE id=?').get(item.run_id)
   const quality = JSON.parse(run.quality)
   const warnings = []
   const scores = [],
     created = []
   const confirm = requiresConfirmation(db)
   const singles = new Map()
-  for (const t of tags) {
-    const name = clean(t?.name, 100)
+  for (const [index, t] of tags.entries()) {
+    const field = 'tags[' + index + '].'
+    const name = clean(t?.name, 100, field + 'name')
     const cat = db.prepare('SELECT * FROM tag_categories WHERE id=? AND is_system=0').get(Number(t.category_id))
-    check(cat, 'Choose an existing editable category')
+    check(cat, field + 'category_id must be an existing editable category')
     if (cat.selection === 'single') {
-      check(!singles.has(cat.id) || singles.get(cat.id) === key(name), 'Choose only one tag for ' + cat.name)
+      check(
+        !singles.has(cat.id) || singles.get(cat.id) === key(name),
+        field + 'name must be the only choice for ' + cat.name,
+      )
       singles.set(cat.id, key(name))
     }
     const confidence = t.confidence ?? null
     check(
       confidence === null || (Number.isFinite(confidence) && confidence >= 0 && confidence <= 1),
-      'Confidence must be between 0 and 1',
+      field + 'confidence must be between 0 and 1',
     )
     let { id, canonical, near } = resolveName(db, cat.id, name)
     const label = cat.name + ' / ' + (canonical || name)
     const threshold = quality.thresholds?.[cat.id] ?? run.min_confidence
-    const evidence = t.evidence == null || t.evidence === '' ? null : clean(t.evidence, 1000)
+    const evidence = t.evidence == null || t.evidence === '' ? null : clean(t.evidence, 1000, field + 'evidence')
     const weakAttribution =
       quality.require_attribution &&
       /brand|creator|studio|software|author|agency|designer|artist|tool/i.test(cat.name) &&
@@ -287,6 +352,11 @@ function classify(db, item, tags, approve = false) {
       .prepare('SELECT tag_id FROM file_tags JOIN tags ON tags.id=tag_id WHERE file_id=? AND category_id=?')
       .all(item.file_id, cat.id)
     if (linked.some((v) => v.tag_id === id)) {
+      // Transfer only untouched catalog ownership. Human edits clear catalog_run.
+      db.prepare(
+        `UPDATE file_tags SET catalog_run=? WHERE file_id=? AND tag_id=? AND source='agent'
+        AND catalog_run < ? AND catalog_revision=?`,
+      ).run(item.run_id, item.file_id, id, item.run_id, item.revision)
       existing.push(label)
       continue
     }
@@ -294,7 +364,7 @@ function classify(db, item, tags, approve = false) {
       conflicts.push(label)
       continue
     }
-    check(id || cat.catalog_policy !== 'locked', 'Only existing tags allowed in ' + cat.name)
+    check(id || cat.catalog_policy !== 'locked', field + 'name must match existing tags in ' + cat.name)
     if (!approve && weakAttribution) warnings.push('Provide timed attribution evidence for ' + label)
     if (
       !approve &&
@@ -317,12 +387,9 @@ function classify(db, item, tags, approve = false) {
         .prepare('INSERT INTO tags(category_id,name,catalog_run) VALUES(?,?,?)')
         .run(cat.id, name, item.run_id).lastInsertRowid
     }
-    db.prepare("INSERT INTO file_tags(file_id,tag_id,source,catalog_run,confidence) VALUES(?,?,'agent',?,?)").run(
-      item.file_id,
-      id,
-      item.run_id,
-      confidence,
-    )
+    db.prepare(
+      "INSERT INTO file_tags(file_id,tag_id,source,catalog_run,catalog_revision,confidence) VALUES(?,?,'agent',?,?,?)",
+    ).run(item.file_id, id, item.run_id, item.revision, confidence)
     added.push(label)
   }
   return { added, suggestions, existing, conflicts, scores, created, warnings }
@@ -346,7 +413,11 @@ export function submit(db, body, agent) {
         check(body.watched_full_video !== true, 'Failed videos cannot attest to full review')
       }
       check(outcome !== 'done' || tags.length, 'Submit tags or request review')
-      const description = outcome !== 'failed' && body.ai_description != null ? clean(body.ai_description, 2000) : null
+      const blank = typeof body.ai_description === 'string' && !body.ai_description.trim()
+      const description =
+        outcome !== 'failed' && body.ai_description != null && !blank
+          ? clean(body.ai_description, 2000, 'ai_description')
+          : null
       const run = runById(db, item.run_id)
       const q = JSON.parse(run.quality)
       const failed = outcome === 'failed'
@@ -359,7 +430,7 @@ export function submit(db, body, agent) {
         'Moments disabled or failed video',
       )
       const moments = analyzed ? proposeCatalogMoments(db, item, body, agent) : { proposed: 0, skipped: [] }
-      const proof = clean(evidence, 2000)
+      const proof = clean(evidence, 2000, 'evidence')
       if (!failed) {
         const count = new Set(details.scores.map((t) => key(t.label))).size
         if (count < q.min_tags || count > q.max_tags) details.warnings.push('Unusual tag count: ' + count)
@@ -395,7 +466,7 @@ export function submit(db, body, agent) {
         usage.total_tokens ?? null,
         usage.cost_usd ?? null,
         state,
-        clean(model, 100),
+        clean(model, 100, 'model'),
         proof,
         JSON.stringify(details.suggestions),
         JSON.stringify(result),
@@ -429,7 +500,7 @@ export function submit(db, body, agent) {
 
 export function resolveReview(db, runId, fileId, approve, actor, choices, description) {
   return db.transaction(() => {
-    check(runById(db, runId).state !== 'undone', 'Run already undone', 409)
+    check(db.prepare("SELECT 1 FROM catalog_runs WHERE id=? AND state!='undone'").get(runId), 'Run unavailable', 409)
     const item = db
       .prepare("SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND state='review'")
       .get(runId, fileId)
@@ -500,4 +571,57 @@ export function editDescription(db, id, fileId, { ai_description, previous }, ac
     }
     return { ai_description: value }
   })()
+}
+
+// Run the same per-file checks and history writes inside a rollback-only preview.
+export function approveReviews(db, id, { min_confidence, dry_run, preview_hash }, actor) {
+  check(Number.isFinite(min_confidence) && min_confidence >= 0 && min_confidence <= 1, 'Invalid minimum confidence')
+  check(typeof dry_run === 'boolean', 'Specify dry_run')
+  const rollback = Symbol()
+  const plan = { clips: [], skipped: 0, assignments: 0, descriptions: 0 }
+  const names = new Map()
+  try {
+    db.transaction(() => {
+      const run = runById(db, id)
+      check(run.state !== 'undone', 'Run already undone', 409)
+      const reviews = db
+        .prepare(
+          `SELECT file_id,result,ai_description FROM catalog_items
+        WHERE run_id=? AND state='review' ORDER BY file_id`,
+        )
+        .all(id)
+      for (const { file_id, result, ai_description } of reviews) {
+        const { scores, conflicts, warnings } = JSON.parse(result)
+        if (
+          !scores?.length ||
+          conflicts.length ||
+          scores.some((s) => s.confidence == null || s.confidence < min_confidence)
+        ) {
+          plan.skipped++
+          continue
+        }
+        let accepted
+        try {
+          accepted = resolveReview(db, id, file_id, true, actor)
+        } catch (error) {
+          // Each nested review rolls back independently on stale media or a new taxonomy conflict.
+          if (!(error instanceof HttpError) || ![400, 409].includes(error.status)) throw error
+          plan.skipped++
+          continue
+        }
+        for (const label of accepted.created) names.set(label, { label, count: 0 })
+        for (const label of accepted.added) if (names.has(label)) names.get(label).count++
+        plan.assignments += accepted.added.length
+        if (ai_description) plan.descriptions++
+        plan.clips.push({ file_id, added: accepted.added, warnings, ai_description })
+      }
+      plan.new_names = [...names.values()].sort((a, b) => b.count - a.count)
+      plan.preview_hash = digest([run.id, min_confidence, plan])
+      if (dry_run) throw rollback
+      check(preview_hash === plan.preview_hash, 'Review changed. Preview again.', 409)
+    })()
+  } catch (error) {
+    if (error !== rollback) throw error
+  }
+  return plan
 }

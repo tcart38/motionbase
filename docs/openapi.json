@@ -121,7 +121,8 @@
             "in": "query",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "Matches filename, notes, uploader, source caption, published AI description and accepted Moments when enabled"
           },
           {
             "name": "favorites",
@@ -1104,6 +1105,11 @@
                   },
                   "recover": {
                     "type": "boolean"
+                  },
+                  "recover_file_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Recover only this pending decision for the same owner and token with recover=true"
                   }
                 }
               }
@@ -1322,7 +1328,8 @@
                   },
                   "ai_description": {
                     "type": "string",
-                    "maxLength": 2000
+                    "maxLength": 2000,
+                    "description": "Plain English for search, separate from the source caption. Blank means omitted."
                   },
                   "tokens": {
                     "type": "integer",
@@ -1334,6 +1341,7 @@
                   },
                   "tags": {
                     "type": "array",
+                    "maxItems": 60,
                     "items": {
                       "type": "object",
                       "required": [
@@ -1346,10 +1354,13 @@
                           "type": "integer"
                         },
                         "name": {
-                          "type": "string"
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
                         },
                         "evidence": {
-                          "type": "string"
+                          "type": "string",
+                          "maxLength": 1000
                         },
                         "confidence": {
                           "type": "number",

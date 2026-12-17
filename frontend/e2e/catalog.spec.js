@@ -29,6 +29,12 @@ test('selection preview includes filters, exact clips and reproducible pilot opt
   await page.getByRole('checkbox', { name: /Select bravo/ }).click()
   await page.getByRole('button', { name: 'Catalog selected videos' }).click()
   const selected = await preview()
+  expect(selected.exclude_completed).toBe(true)
+  await expect(page.getByText(/style guide is empty/)).toBeVisible()
+  await page.getByText('Additional filters').click()
+  await expect(page.getByText(/whole-library snapshot/)).toBeVisible()
+  await page.getByText('Cost and budget checkpoints').click()
+  await expect(page.getByText(/Codex subscription/)).toBeVisible()
   expect(selected.scope).toBe('ids')
   expect(selected.file_ids).toHaveLength(1)
   await page.getByRole('button', { name: 'Cancel' }).click()
@@ -142,4 +148,40 @@ test('catalog review unifies Moment audition, description editing, reconciliatio
   await page.getByRole('button', { name: 'Confirm undo' }).click()
   await expect(page.getByText(/This run was undone/)).toBeVisible()
   expect((await api('/files/' + video.file_id)).ai_description).toBe('Human edit of color bars')
+})
+
+test('bulk approval previews names and remaining hours before publishing descriptions', async ({ page }) => {
+  const run = await api('/catalog', { name: 'Review confidence', quality: { approve_new: true } })
+  const { token } = await api('/tokens', { name: 'Bulk fixture', catalog_only: true })
+  const video = await api('/agent/v1/catalog/next', { run_id: run.id }, token)
+  await (await fetch(video.url)).arrayBuffer()
+  const category = (await api('/catalog')).categories.find((c) => c.name === 'Technique')
+  await api(
+    '/agent/v1/catalog/submit',
+    {
+      lease: video.lease,
+      model: 'fixture',
+      outcome: 'done',
+      watched_full_video: true,
+      dry_run: false,
+      ai_description: 'Iridescent color bars',
+      evidence: 'From the opening frame',
+      usage: { elapsed_ms: 7200000, total_tokens: 100 },
+      tags: [{ category_id: category.id, name: 'Prism', confidence: 0.91 }],
+    },
+    token,
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/catalog')
+  await expect(page.getByText(/About 2.0 hours/)).toBeVisible()
+  await page.getByText(/Bulk approval ·/).click()
+  await page.getByRole('button', { name: 'Preview approval' }).click()
+  await expect(page.getByText('Technique / Prism · 1 clip')).toBeVisible()
+  expect((await api('/files?search=Iridescent')).total).toBe(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button', { name: 'Approve 1 eligible clip' }).click()
+  await expect(page.getByRole('button', { name: 'Edit description' })).toBeVisible()
+  expect((await api('/files?search=Iridescent')).total).toBe(1)
+  await api('/catalog/' + run.id + '/undo', { confirm: true })
 })

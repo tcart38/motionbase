@@ -51,6 +51,10 @@ class ToolError(Exception):
     pass
 
 
+class Rejected(ToolError):
+    """A submission field failed validation."""
+
+
 class Stop(Exception):
     """No more autonomous actions until the operator checks this condition."""
 
@@ -67,8 +71,18 @@ def mcp(name, **args):
     with urlopen(request, timeout=90) as response:
         body = response.read().decode()
     event = next((line[5:] for line in body.splitlines() if line.startswith("data:")), body)
-    result = json.loads(event).get("result", {})
+    reply = json.loads(event)
+    result = reply.get("result", {})
     if not result or result.get("isError"):
+        message = (result.get("content") or [reply.get("error", {})])[0]
+        detail = message.get("text") or message.get("message", "")
+        if name == "catalog_submit" and (detail.startswith("MotionBase returned 400:") or
+                                         "Input validation error" in detail):
+            for secret in (args.get("lease"), os.environ["MOTIONBASE_TOKEN"]):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
+            detail = re.sub(r"https?://\S+", "[url]", detail)
+            raise Rejected(" ".join(detail.split())[:350])
         raise ToolError(name + " rejected. Check run state and MCP settings.")
     return json.loads(result["content"][0]["text"])
 
@@ -144,8 +158,10 @@ requested fps, page count and actual modalities received. All output times are i
 If any required interval, modality or page is missing, return failed, false, no tags or Moments,
 partial coverage and the reason. Never infer full viewing from sparse previews.
 Give concise (<=2000 chars) time-specific evidence from beginning, middle and end. Write a separate
-searchable AI description (<=2000 chars) of subject, visual style, movement, typography, transitions
-and sound. Preserve the original caption. Prefer precise existing tags, canonical names and aliases.
+plain-English ai_description (<=2000 chars) for later search, using words a person would type
+into search. Describe what is shown, motion and techniques, typography, transitions, palette,
+mood, audio and timing. Preserve the original source caption. Prefer precise existing tags,
+canonical names and aliases.
 No system categories, no new locked names. One choice per single category. Follow category policy
 and descriptions. Give evidence per tag. Attribute brand, creator or software only with explicit
 timestamped evidence. Never infer from uploader or aesthetics. Use review for uncertainty.
@@ -155,6 +171,23 @@ none. Overlaps are allowed. Provide concise title (<=200 chars), searchable desc
 sound cue, supporting evidence and relevant tag strings in Category/name format. If disabled use [].
 Data follows:
 {json.dumps([context, rules])}"""
+
+
+def limit_time(telemetry):
+    # Ephemeral sessions may have no log. Never use another worker's reset.
+    thread = telemetry.thread_id
+    if not telemetry.reset_at and isinstance(thread, str) and re.fullmatch(r"[a-zA-Z0-9-]+", thread):
+        sessions = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+        try:
+            for path in sessions.glob(f"*/*/*/*-{thread}.jsonl"):
+                with path.open() as stream:
+                    for line in stream:
+                        if '"rate_limits"' in line:
+                            event = json.loads(line)
+                            telemetry.limits(event.get("payload", event).get("rate_limits"))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return telemetry.reset_at
 
 
 def run_codex(folder, video, taxonomy, model, options, telemetry, check, timeout):
@@ -169,17 +202,24 @@ def run_codex(folder, video, taxonomy, model, options, telemetry, check, timeout
         request.write(prompt(telemetry.clip, video, taxonomy))
         request.seek(0)
         process = subprocess.Popen(cmd, cwd=folder, env=env, stdin=request, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+                                   stderr=subprocess.PIPE, start_new_session=True)
 
         def consume():
             for line in process.stdout:
                 try:
                     telemetry.event(json.loads(line))
                 except (ValueError, KeyError, AttributeError, TypeError, OverflowError):
+                    telemetry.error(line.decode(errors="replace"))
                     telemetry.invalid = True
                     telemetry.failures.append("Malformed CLI event")
 
+        def errors():
+            for line in process.stderr:
+                telemetry.error(line.decode(errors="replace"))
+
         reader = threading.Thread(target=consume, daemon=True)
+        stderr = threading.Thread(target=errors, daemon=True)
+        stderr.start()
         reader.start()
         deadline = time.monotonic() + timeout
         try:
@@ -199,7 +239,9 @@ def run_codex(folder, video, taxonomy, model, options, telemetry, check, timeout
                     process.kill()
                 process.wait()
             reader.join()
+            stderr.join()
             process.stdout.close()
+            process.stderr.close()
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, ["codex"])
     return json.loads(answer.read_text())
@@ -251,6 +293,9 @@ def review(video, taxonomy, model, options, check, remaining, cached=None):
             result = failure("Codex session failed", telemetry.provider_error or "provider")
         except (ValueError, TypeError, KeyError, AttributeError):
             result = failure("Invalid structured answer", "schema")
+        if telemetry.provider_error == "rate_limit" and result["outcome"] == "failed":
+            return dict(failure("Codex usage limit", "rate_limit"), reset_at=limit_time(telemetry),
+                        usage=total_usage(telemetry.turns))
         if "coverage" not in result:
             coverage = telemetry.coverage({})
             if coverage:
@@ -398,7 +443,8 @@ class Budget:
 def analyze_video(video, taxonomy, options, call, analyze, wait, lease, budget, deadline, journal):
     pending = journal.pending(video)
     started = time.monotonic()
-    deadline = min(deadline, started + options.video_timeout)
+    session_end = deadline
+    deadline = min(session_end, started + options.video_timeout)
 
     def remaining():
         seconds = deadline - time.monotonic()
@@ -406,12 +452,16 @@ def analyze_video(video, taxonomy, options, call, analyze, wait, lease, budget, 
             raise TimeoutError("Session timeout")
         return seconds
 
+    if options.fail_saved and options.fail_saved != video["file_id"]:
+        raise Stop("This lease does not match --fail-saved. No decision submitted.")
     if pending and pending.exists():
         saved = json.loads(pending.read_text())
         payload = saved["decision"]
         if (payload["model"] != options.model or payload["reasoning_effort"] != options.reasoning_effort
                 or payload["prompt_version"] != PROMPT):
             raise Stop("Use the original model, prompt and reasoning settings to recover the pending decision.")
+        if options.fail_saved == video["file_id"]:
+            return failed_answer(payload, "Operator rejected saved decision")
         if payload["outcome"] != "failed":
             if saved["rules"] != rules_hash(taxonomy):
                 raise Stop("Taxonomy or style guide changed. Review the saved decision manually.")
@@ -421,8 +471,13 @@ def analyze_video(video, taxonomy, options, call, analyze, wait, lease, budget, 
         journal.log("recovered", file_id=video["file_id"])
         return payload
 
+    if options.fail_saved:
+        raise Stop("No matching saved decision for this lease.")
     attempts = []
-    for attempt in range(options.retries + 1):
+    paused = 0
+    attempt = 0
+    blind_waits = 0
+    while True:
         lease.check()
         try:
             remaining()
@@ -442,25 +497,52 @@ def analyze_video(video, taxonomy, options, call, analyze, wait, lease, budget, 
         estimate = price(usage, options.prices)
         if estimate is not None:
             usage["estimated_cost_usd"] = estimate
-        if decision.get("failure_code") == "download":
+        code = decision.get("failure_code")
+        if code == "rate_limit" and not decision.get("reset_at"):
+            # Without a reset time this may be a misread error. Fail the clip after a few waits.
+            blind_waits += 1
+        if code == "rate_limit" and blind_waits <= 3:
+            if usage:
+                attempts.append(usage)
+                budget.charge(usage)
+            delay = (decision.get("reset_at") or 0) - time.time()
+            delay = delay if 0 < delay < threading.TIMEOUT_MAX else 900
+            journal.log("usage_limit", file_id=video["file_id"], wait_seconds=math.ceil(delay), usage=usage)
+            if budget.limit:
+                raise Stop(budget.limit)
+            before_wait = time.monotonic()
+            wait(min(delay, max(0, session_end - before_wait)))
+            paused += time.monotonic() - before_wait
+            if options.shutdown.is_set() or time.monotonic() >= session_end:
+                raise Stop("Interrupted during limit wait. Restart with the same owner.")
+            lease.check()
+            call("catalog_renew", lease=video["lease"])
+            deadline = min(session_end, time.monotonic() + options.video_timeout)
+            continue
+        if code == "download":
             # The local transfer failed before a model process could start.
             usage = dict(input_tokens=0, cached_input_tokens=0, output_tokens=0, reasoning_tokens=0,
                          total_tokens=0, cost_usd=0, estimated_cost_usd=0)
         attempts.append(usage)
         budget.charge(usage)
-        code = decision.get("failure_code")
-        backoff = min(90, (30 if code == "rate_limit" else 5) * 2**attempt)
-        if (code not in ("provider", "rate_limit", "download") or attempt >= options.retries
+        backoff = min(90, 5 * 2**attempt)
+        if (code not in ("provider", "download") or attempt >= options.retries
                 or budget.limit or time.monotonic() + backoff >= deadline or options.shutdown.is_set()):
             break
         journal.log("retry", file_id=video["file_id"], code=code, attempt=attempt + 1, usage=usage)
+        attempt += 1
         wait(backoff)
         if options.shutdown.is_set():
             break
         call("catalog_renew", lease=video["lease"])
-    add_metrics(decision, attempts, max(1, round((time.monotonic() - started) * 1000)))
+    add_metrics(decision, attempts, max(1, round((time.monotonic() - started - paused) * 1000)))
     return dict(decision, model=options.model, reasoning_effort=options.reasoning_effort,
                 prompt_version=PROMPT, methodology=METHOD)
+
+
+def failed_answer(payload, reason):
+    metrics = ("usage", "tokens", "cost_usd", "model", "reasoning_effort", "prompt_version", "methodology")
+    return dict(failure(reason, "schema"), **{k: payload[k] for k in metrics if k in payload})
 
 
 def supervise(run_id, owner, model, call=mcp, analyze=review, wait=time.sleep, options=None):
@@ -488,28 +570,38 @@ def supervise(run_id, owner, model, call=mcp, analyze=review, wait=time.sleep, o
             taxonomy = call("taxonomy")
             if options.shutdown.is_set() or time.monotonic() >= deadline:
                 break
-            video = call("catalog_next", run_id=run_id, owner=owner, recover=True)
+            target = {"recover_file_id": options.fail_saved} if options.fail_saved else {}
+            video = call("catalog_next", run_id=run_id, owner=owner, recover=True, **target)
             status = video["status"]
             if status == "waiting":
                 wait(min(30, max(0, deadline - time.monotonic())))
                 continue
             if status == "failed":
                 processed.add(video["file_id"])
-                journal.log("failed", file_id=video["file_id"], code="media_changed")
-                if video.get("pause_reason"):
-                    raise Stop(video["pause_reason"])
+                journal.log("failed", file_id=video["file_id"], code=video.get("failure_code", "media_changed"))
+                if options.fail_saved or video.get("pause_reason"):
+                    raise Stop(video.get("pause_reason") or video["reason"])
                 continue
             if status != "watch":
                 raise Stop(status)
             journal.log("watching", file_id=video["file_id"])
             with Lease(call, video["lease"]) as lease:
                 payload = analyze_video(video, taxonomy, options, call, analyze, wait, lease, budget, deadline, journal)
-                journal.save(video, taxonomy, payload)
+                if isinstance(payload.get("ai_description"), str) and not payload["ai_description"].strip():
+                    del payload["ai_description"]
                 processed.add(video["file_id"])
-                lease.check()
-                if payload["outcome"] != "failed" and rules_hash(call("taxonomy")) != rules_hash(taxonomy):
-                    raise Stop("Taxonomy or style guide changed during review. Check the saved decision.")
-                preview = call("catalog_submit", **payload, lease=video["lease"], dry_run=True)
+                # Use the actual MCP and server schemas before saving. Preserve work on transport or lease loss.
+                try:
+                    lease.check()
+                    if payload["outcome"] != "failed" and rules_hash(call("taxonomy")) != rules_hash(taxonomy):
+                        raise Stop("Taxonomy or style guide changed during review. Check the saved decision.")
+                    preview = call("catalog_submit", **payload, lease=video["lease"], dry_run=True)
+                except Rejected as exc:
+                    journal.log("rejected", file_id=video["file_id"], reason=str(exc))
+                    payload = failed_answer(payload, str(exc))
+                    preview = call("catalog_submit", **payload, lease=video["lease"], dry_run=True)
+                finally:
+                    journal.save(video, taxonomy, payload)
                 preview_hash = inspect_preview(preview, video, payload, taxonomy)
                 journal.log("preview", file_id=video["file_id"], state=preview["state"],
                             conflicts=len(preview["conflicts"]), warnings=len(preview["warnings"]))
@@ -522,8 +614,10 @@ def supervise(run_id, owner, model, call=mcp, analyze=review, wait=time.sleep, o
             code = payload.get("failure_code")
             journal.log(result["state"], file_id=video["file_id"], code=code, usage=payload["usage"])
             outages = 0
-            systemic = systemic + 1 if code in ("video_tool", "coverage", "provider", "rate_limit",
+            systemic = systemic + 1 if code in ("video_tool", "coverage", "provider",
                                                 "download", "timeout", "schema") else 0
+            if options.fail_saved:
+                raise Stop("Saved decision marked failed")
             if result.get("pause_reason"):
                 raise Stop(result["pause_reason"])
             if systemic >= options.systemic_limit:
@@ -554,6 +648,8 @@ def parse_args(argv=None):
     parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/motionbase-catalog")
     parser.add_argument("--use-video-config", action="store_true",
                         help="Load a dedicated Codex configuration with only Video Understanding enabled")
+    parser.add_argument("--fail-saved", type=int, metavar="FILE_ID",
+                        help="Mark this pending saved decision failed, preserving usage, then stop")
     parser.add_argument("--retries", type=int, default=1)
     for name, default in (("video-timeout", 10800), ("download-timeout", 1800), ("max-runtime", None),
                           ("max-videos", None), ("systemic-limit", 2), ("checkpoint", None), ("token-budget", None)):
@@ -569,7 +665,7 @@ def parse_args(argv=None):
     prices = (args.input_price, args.cached_input_price, args.output_price)
     if None in prices and any(p is not None for p in prices):
         parser.error("Set all three prices or omit them")
-    if not args.owner.strip() or len(args.owner) > 100 or not args.model.strip() or args.retries > 10:
+    if not args.owner.strip() or len(args.owner) > 100 or not args.model.strip() or len(args.model) > 100 or args.retries > 10:
         parser.error("Check owner, model and retries (0–10)")
     args.prices = prices if None not in prices else None
     args.shutdown = threading.Event()
