@@ -18,7 +18,7 @@ test('cookies endpoint is mounted and manages data/cookies.txt', async () => {
   assert.equal(readFileSync(file, 'utf8'), content)
   assert.deepEqual((await ctx.get('/api/cookies')).data, { hasCookies: true })
 
-  const { buildYtdlpArgs } = await import('../src/services/ytdlp.js')
+  const { buildYtdlpArgs } = await import('../src/services/import/ytdlp.js')
   const withCookies = buildYtdlpArgs('https://example.com/v')
   assert.equal(withCookies[withCookies.indexOf('--cookies') + 1], file)
   assert.equal(withCookies.at(-1), 'https://example.com/v')

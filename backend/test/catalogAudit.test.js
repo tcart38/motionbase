@@ -5,10 +5,10 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { writeFileSync } from 'node:fs'
 import { startTestServer, addFile } from './helpers.js'
-import { startRun, claim, control, summary, submit, resolveReview } from '../src/services/catalog.js'
-import { planSelection } from '../src/services/catalogSelection.js'
-import { coverageRecord } from '../src/services/catalogCoverage.js'
-import { report } from '../src/services/catalogReport.js'
+import { startRun, claim, control, summary, submit, resolveReview } from '../src/services/catalog/catalog.js'
+import { planSelection } from '../src/services/catalog/catalogSelection.js'
+import { coverageRecord } from '../src/services/catalog/catalogCoverage.js'
+import { report } from '../src/services/catalog/catalogReport.js'
 
 const by = { label: 'admin' }
 const agent = { name: 'worker', tokenId: null }
@@ -291,7 +291,7 @@ test('mocked supervisor preserves coverage, pricing and Moment drafts through ca
     generate_moments: true,
     quality: { approve_new: true },
   })
-  const worker = fileURLToPath(new URL('../../scripts/catalog_worker.py', import.meta.url))
+  const worker = fileURLToPath(new URL('../../worker/catalog_worker.py', import.meta.url))
   const { stdout: python } = await promisify(execFile)('python3', ['-c', 'import sys; print(sys.executable)'])
   writeFileSync(
     ctx.dataDir + '/codex',

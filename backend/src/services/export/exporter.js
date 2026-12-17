@@ -7,11 +7,11 @@ import { Readable, Transform } from 'stream'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { readFileSync } from 'fs'
-import { config } from '../config.js'
-import { getPathMap } from './folders.js'
+import { config } from '../../config.js'
+import { getPathMap } from '../folders.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-export const MOTIONBASE_VERSION = JSON.parse(readFileSync(path.join(__dirname, '../../package.json'), 'utf8')).version
+export const MOTIONBASE_VERSION = JSON.parse(readFileSync(path.join(__dirname, '../../../package.json'), 'utf8')).version
 
 const PAGE = 500
 const tick = () => new Promise((r) => setImmediate(r))

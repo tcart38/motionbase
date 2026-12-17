@@ -1,12 +1,13 @@
 // Health check and metadata export for agents.
 import { promises as fs } from 'fs'
-import { ytdlpVersion } from './ytdlp.js'
+import { execFile } from 'child_process'
+import { ytdlpVersion } from './import/ytdlp.js'
 import path from 'path'
 import { config } from '../config.js'
 import { ffmpegAvailable } from './frames.js'
-import { recentFailures } from './importJobs.js'
+import { recentFailures } from './import/importJobs.js'
 import { detectBackend } from './transcribe.js'
-import { metadataCsv, metadataJson } from './exporter.js'
+import { metadataCsv, metadataJson } from './export/exporter.js'
 import { HttpError } from './errors.js'
 
 async function free(dir) {
@@ -75,4 +76,29 @@ export async function exportMetadata(db, { format = 'json', include_trash = fals
     out += chunk
   }
   return { saved: false, bytes, format, content: out }
+}
+
+// Daily yt-dlp upgrade (the image ships the version from build time; sites break it within weeks). Runs in the
+// background, never blocks startup, and tries at most once per DAY_MS even across restarts (last attempt kept in
+// the settings table). `run` is injectable for tests.
+const DAY_MS = 24 * 60 * 60 * 1000
+const pipUpgrade = () => new Promise((resolve, reject) => {
+  execFile('pip3', ['install', '-U', '--no-cache-dir', '--break-system-packages', 'yt-dlp'], { timeout: 5 * 60_000 }, (err, stdout, stderr) => {
+    if (err) reject(new Error((String(stderr).trim().split('\n').at(-1)) || err.message))
+    else resolve()
+  })
+})
+
+export async function updateYtdlpIfDue(db, { run = pipUpgrade, now = Date.now(), log = console } = {}) {
+  const last = Number(db.prepare("SELECT value FROM settings WHERE key = 'ytdlp_update_attempt'").get()?.value) || 0
+  if (now - last < DAY_MS) return 'skipped'
+  db.prepare("INSERT INTO settings (key, value) VALUES ('ytdlp_update_attempt', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(now))
+  try {
+    await run()
+    log.log('yt-dlp: upgrade check finished')
+    return 'updated'
+  } catch (err) {
+    log.error(`yt-dlp: upgrade failed: ${err.message}`)
+    return 'failed'
+  }
 }

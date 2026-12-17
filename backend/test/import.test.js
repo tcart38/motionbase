@@ -60,7 +60,7 @@ test('import endpoints need a token', async () => {
 })
 
 test('importFetch handles bodyless responses and rejects invalid response statuses', async (t) => {
-  const { importFetch } = await import('../src/services/importNetwork.js')
+  const { importFetch } = await import('../src/services/import/importNetwork.js')
   const server = http.createServer((req, res) => res.writeHead(Number(req.url.slice(1))).end())
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
@@ -74,8 +74,8 @@ test('importFetch handles bodyless responses and rejects invalid response status
 })
 
 test('LinkedIn page and metadata readers cancel oversized streams after redirects', async (t) => {
-  const { fetchPage } = await import('../src/services/linkedinPost.js')
-  const { enrichLinkedIn } = await import('../src/services/importMeta.js')
+  const { fetchPage } = await import('../src/services/import/linkedinPost.js')
+  const { enrichLinkedIn } = await import('../src/services/import/importMeta.js')
   const closed = Promise.withResolvers()
   let cancellations = 0
   const server = http.createServer((req, res) => {
@@ -102,7 +102,7 @@ test('LinkedIn page and metadata readers cancel oversized streams after redirect
 })
 
 test('folder preparation reserves the last job slot and a refused retry leaves the item intact', async (t) => {
-  const { hooks, startFolderImport, startUrlImport, getJob } = await import('../src/services/importJobs.js')
+  const { hooks, startFolderImport, startUrlImport, getJob } = await import('../src/services/import/importJobs.js')
   const failed = await waitJob(startUrlImport(['ftp://example.test/video']).id)
   assert.equal((await ctx.get(`/api/import/jobs/${failed.id}`)).status, 404)
   const gate = Promise.withResolvers()
@@ -164,7 +164,7 @@ test('folder import of a folder already inside the media dir just indexes it', a
 })
 
 test('in-place folder imports cannot publish scratch files or their subfolders', async (t) => {
-  const { importTmpRoot } = await import('../src/services/importJobs.js')
+  const { importTmpRoot } = await import('../src/services/import/importJobs.js')
   const dir = path.join(importTmpRoot(), 'dl-example')
   mkdirSync(dir, { recursive: true })
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -194,7 +194,7 @@ test('scanner restores a file that was flagged missing and came back', async () 
 })
 
 test('real yt-dlp reports its version, blocks loopback and reads metadata with the LAN override', { skip: !hasYtdlp || !hasFfmpeg }, async () => {
-  const { buildYtdlpArgs, fetchInfo, ytdlpVersion } = await import('../src/services/ytdlp.js')
+  const { buildYtdlpArgs, fetchInfo, ytdlpVersion } = await import('../src/services/import/ytdlp.js')
   const url = `${srvUrl}/remote.mp4`
   delete process.env.ALLOW_PRIVATE_IMPORTS
   try {
@@ -210,7 +210,7 @@ test('real yt-dlp reports its version, blocks loopback and reads metadata with t
 })
 
 test('real yt-dlp rejects a playlist job and removes its scratch files', { skip: !hasYtdlp || !hasFfmpeg }, async () => {
-  const { importTmpRoot } = await import('../src/services/importJobs.js')
+  const { importTmpRoot } = await import('../src/services/import/importJobs.js')
   const url = `${srvUrl}/playlist`
   const r = await ctx.post(`${A}/import/urls`, { urls: [url] }, H)
   const [item] = (await waitJob(r.data.id)).items
@@ -221,7 +221,7 @@ test('real yt-dlp rejects a playlist job and removes its scratch files', { skip:
 })
 
 test('real yt-dlp refuses live HLS with a clear error before downloading', { skip: !hasYtdlp || !hasFfmpeg }, async () => {
-  const { download } = await import('../src/services/ytdlp.js')
+  const { download } = await import('../src/services/import/ytdlp.js')
   const result = await download(`${srvUrl}/live.m3u8`, { outputDir: importRoot, timeoutMs: 15000 })
   assert.equal(result.ok, false)
   assert.match(result.error, /Live streams are not supported/)
@@ -229,7 +229,7 @@ test('real yt-dlp refuses live HLS with a clear error before downloading', { ski
 
 test('real yt-dlp downloads AES-128 HLS through the guard', { skip: !hasYtdlp || !hasFfmpeg }, async (t) => {
   if (spawnSync('python3', ['-c', 'from Cryptodome.Cipher import AES']).status !== 0) return t.skip('pycryptodomex not installed')
-  const { download } = await import('../src/services/ytdlp.js')
+  const { download } = await import('../src/services/import/ytdlp.js')
   writeFileSync(path.join(importRoot, 'vod.key'), Buffer.alloc(16, 1))
   writeFileSync(path.join(importRoot, 'keyinfo'), 'vod.key\nvod.key\n')
   const fixture = spawnSync('ffmpeg', ['-v', 'error', '-i', 'remote.mp4', '-c', 'copy', '-hls_key_info_file', 'keyinfo', 'vod.m3u8'], { cwd: importRoot })

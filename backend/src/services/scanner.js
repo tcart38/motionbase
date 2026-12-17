@@ -3,7 +3,7 @@ import path from 'path'
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { recordEvent } from './history.js'
-import { autoDraft } from './catalog.js'
+import { autoDraft } from './catalog/catalog.js'
 import { probeVideo, probeImage, generateThumbnail } from './ffprobe.js'
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.wmv', '.flv', '.mxf'])

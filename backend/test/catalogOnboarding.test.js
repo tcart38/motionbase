@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { startTestServer, addFile } from './helpers.js'
-import { startRun, control, claim, summary, autoDraft } from '../src/services/catalog.js'
-import { backlog } from '../src/services/catalogSelection.js'
+import { startRun, control, claim, summary, autoDraft } from '../src/services/catalog/catalog.js'
+import { backlog } from '../src/services/catalog/catalogSelection.js'
 
 const A = '/api/agent/v1'
 
@@ -189,7 +189,7 @@ test('start-here: draft plus new arrivals, unknown length, run id guidance', asy
 
 test('start-here counts only recent failed import jobs, and only for full tokens', async (t) => {
   const { ctx, full, only } = await boot(t)
-  const { reloadJobs } = await import('../src/services/importJobs.js')
+  const { reloadJobs } = await import('../src/services/import/importJobs.js')
   const job = (id, finished) => {
     ctx.db.prepare(`INSERT INTO import_jobs (id,kind,status,params_json,created_at,started_at,finished_at) VALUES (?,?,?,?,?,?,?)`)
       .run(id, 'urls', 'done', '{}', finished, finished, finished)

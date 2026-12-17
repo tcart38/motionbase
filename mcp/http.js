@@ -1,5 +1,5 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { createServer } from './src.js'
+import { createServer } from './server.js'
 
 /**
  * Serve one MCP request over streamable HTTP (stateless: a fresh server per request, no sessions).

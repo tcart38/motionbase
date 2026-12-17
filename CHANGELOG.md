@@ -9,11 +9,17 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - `CATALOG_AUTO_DRAFT_MIN=N` (off by default) drafts a catalog run after a scan once N videos are uncataloged and no run is open. It never starts the run.
 - `catalog_worker.py --follow` keeps serving approved runs and polls for the next one instead of exiting when a queue drains.
 
+### Changed
+- **MCP client config:** the stdio server files were renamed, `mcp/index.js` is now `mcp/stdio.js` (in Docker: `docker exec -i motionbase node /app/mcp/stdio.js`) and `mcp/src.js` is now `mcp/server.js`. Update the command in any MCP client config that runs the stdio server. The `/mcp` HTTP endpoint is unchanged.
+- The Python catalog worker moved from `scripts/` to `worker/`: run `python3 worker/catalog_worker.py`.
+- yt-dlp is no longer upgraded (with errors hidden) on every container start. The app upgrades it in the background at most once a day, logs the result and never delays startup. Running the backend without npm (`node src/index.js`) no longer reads `backend/.env`; `npm run dev` and `npm start` still do, through Node's `--env-file-if-exists`, and the `dotenv` dependency is gone.
+
 ### Security
 - Protected routes require login regardless of path casing. Web writes check origins even with login off, and the server no longer grants open CORS access. First setup creates only one admin. `TRUST_PROXY` now counts hops, with `true` meaning one.
 - File renames reject unsafe or occupied names and web edits roll back on failure. Only admins can remove missing records, and the file must still be absent.
 
 ### Fixed
+- `POST /match` with a `url` now counts against the same limit of 10 active imports as other imports, and a client that disconnects cancels the download instead of leaving yt-dlp running.
 - AI Catalog waits through Codex limits, prevents overlapping reviews, tracks tags by media revision and supports budget recovery. Run previews flag missing setup, progress shows hours left and reviewers can preview bulk approvals with grouped new names. The worker defaults to `gpt-6.3-astra` and writes plain-English descriptions for search. New runs skip clips already analysed at their current revision (`exclude_completed` now defaults to true; send `false` to repeat them).
 - URL imports refuse private, loopback, link-local and cloud-metadata addresses (IPv4 and IPv6, after redirects and DNS lookups) and LinkedIn fetches follow the same rule; set `ALLOW_PRIVATE_IMPORTS=1` to import from your own LAN. yt-dlp now has socket and total timeouts and is killed when it hangs, so one stuck download no longer blocks later imports. Folder preparation and retries count toward the 10-job limit. Live streams and playlists return clear errors, and Docker supports AES-128 HLS recordings.
 - Uploads are limited by `MAX_UPLOAD_BYTES` (default 2 GiB) and only accept file types the scanner indexes. Uploads and imports are indexed even while a scan runs, by exact path instead of rescanning the whole library.

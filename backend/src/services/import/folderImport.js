@@ -1,11 +1,11 @@
 import { createReadStream, constants, promises as fs } from 'fs'
 import { createHash } from 'crypto'
 import path from 'path'
-import { config } from '../config.js'
-import { getDb } from '../db/index.js'
-import { HttpError } from './errors.js'
-import { actorFromAgent } from './history.js'
-import { mediaType, runScanAndWait } from './scanner.js'
+import { config } from '../../config.js'
+import { getDb } from '../../db/index.js'
+import { HttpError } from '../errors.js'
+import { actorFromAgent } from '../history.js'
+import { mediaType, runScanAndWait } from '../scanner.js'
 
 async function walk(dir, out = []) {
   let entries

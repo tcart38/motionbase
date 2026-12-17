@@ -7,7 +7,6 @@ import { promises as fs } from 'fs'
 import { ffmpegRaw } from './frames.js'
 import { probeVideo } from './ffprobe.js'
 
-export const FP_FRAMES = 5
 const FRAC = [0.1, 0.3, 0.5, 0.7, 0.9]
 const W = 9, H = 8
 const BLANK = '-'.repeat(16)

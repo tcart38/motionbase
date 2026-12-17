@@ -313,7 +313,7 @@ test('contact sheet of a time range', { skip: !hasFfmpeg && 'ffmpeg not installe
 })
 
 test('import from a pasted list or CSV, and multi-video posts', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const fx = path.join(ctx.dataDir, 'fx2'); spawnSync('mkdir', ['-p', fx])
   spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=7', '-pix_fmt', 'yuv420p', path.join(fx, 'one.mp4')])
   spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'mandelbrot=size=160x90:rate=10', '-t', '7', '-pix_fmt', 'yuv420p', path.join(fx, 'two.mp4')])

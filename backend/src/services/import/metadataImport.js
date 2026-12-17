@@ -2,11 +2,11 @@
 // Files are matched to rows that already exist in the library (relative path first, then
 // filename + size); nothing on disk is read or written, and unmatched entries are only reported.
 import path from 'path'
-import { config } from '../config.js'
-import { HttpError } from './errors.js'
-import { ensurePath } from './folders.js'
-import { recordEvent } from './history.js'
-import { createGroup } from './groups.js'
+import { config } from '../../config.js'
+import { HttpError } from '../errors.js'
+import { ensurePath } from '../folders.js'
+import { recordEvent } from '../history.js'
+import { createGroup } from '../groups.js'
 
 class DryRun extends Error {}
 

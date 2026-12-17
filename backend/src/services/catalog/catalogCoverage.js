@@ -1,4 +1,4 @@
-import { HttpError } from './errors.js'
+import { HttpError } from '../errors.js'
 
 function gaps(windows, duration, modality, reported = []) {
   let cursor = 0

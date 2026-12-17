@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { buildFileFilter } from './fileQuery.js'
-import { HttpError } from './errors.js'
-import { momentsEnabled, requireMoments } from './moments.js'
+import { buildFileFilter } from '../fileQuery.js'
+import { HttpError } from '../errors.js'
+import { momentsEnabled, requireMoments } from '../moments.js'
 import { retryable } from './catalogUsage.js'
 import { settings } from './catalogQuality.js'
-import { buildTaxonomy } from './taxonomy.js'
-import { getStyleGuide } from './agentOps.js'
+import { buildTaxonomy } from '../taxonomy.js'
+import { getStyleGuide } from '../agentOps.js'
 
 function canonical(_, value) {
   if (value && typeof value === 'object' && !Array.isArray(value))

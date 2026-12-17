@@ -1,10 +1,10 @@
 import { isAuthEnabled, countActiveAdmins } from './auth.js'
-import { backlog, setupWarnings } from './catalogSelection.js'
-import { openRuns } from './catalog.js'
-import { retryable } from './catalogUsage.js'
+import { backlog, setupWarnings } from './catalog/catalogSelection.js'
+import { openRuns } from './catalog/catalog.js'
+import { retryable } from './catalog/catalogUsage.js'
 import { buildTaxonomy } from './taxonomy.js'
 import { getStyleGuide } from './agentOps.js'
-import { listJobs } from './importJobs.js'
+import { listJobs } from './import/importJobs.js'
 
 const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
 const WEEK = 7 * 86400000
@@ -32,7 +32,7 @@ export function startHere(db, agent) {
   for (const r of runs.filter((r) => r.state === 'active'))
     add(
       'agent',
-      `Run #${r.id} "${r.name}" is active: ${r.remaining} of ${r.total} videos remain. With shell access to the MotionBase repo and Codex, run the worker (python3 scripts/catalog_worker.py ${r.id}); otherwise analyse clips yourself with motionbase_catalog_next run_id ${r.id}.`,
+      `Run #${r.id} "${r.name}" is active: ${r.remaining} of ${r.total} videos remain. With shell access to the MotionBase repo and Codex, run the worker (python3 worker/catalog_worker.py ${r.id}); otherwise analyse clips yourself with motionbase_catalog_next run_id ${r.id}.`,
       'motionbase_catalog_next',
     )
   for (const r of drafts)

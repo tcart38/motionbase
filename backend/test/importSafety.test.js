@@ -16,7 +16,7 @@ after(() => ctx.close())
 const rejects = (p) => assert.rejects(p, /Private network imports are disabled/)
 
 test('URL imports refuse loopback, private, link-local, metadata and IPv6 addresses', async () => {
-  const { importUrl } = await import('../src/services/importNetwork.js')
+  const { importUrl } = await import('../src/services/import/importNetwork.js')
   for (const host of ['127.0.0.1', 'localhost', 'foo.localhost', '10.1.2.3', '192.168.1.5', '172.16.0.1', '169.254.169.254', '100.64.0.1', '0.0.0.0',
     '[::1]', '[::]', '[::ffff:127.0.0.1]', '[::ffff:7f00:1]', '[fe80::1]', '[fd00::1]', '[64:ff9b::7f00:1]']) {
     assert.throws(() => importUrl(`http://${host}/x`), /Private network imports are disabled/, host)
@@ -26,7 +26,7 @@ test('URL imports refuse loopback, private, link-local, metadata and IPv6 addres
 })
 
 test('redirects to private addresses are refused, public ones followed', async () => {
-  const { importFetch } = await import('../src/services/importNetwork.js')
+  const { importFetch } = await import('../src/services/import/importNetwork.js')
   const seen = []
   const stub = (location) => async (url) => { seen.push(url.href); return location ? new Response(null, { status: 302, headers: { location } }) : new Response('ok') }
   await rejects(importFetch('https://8.8.8.8/a', {}, stub('http://169.254.169.254/latest')))
@@ -39,7 +39,7 @@ test('redirects to private addresses are refused, public ones followed', async (
 })
 
 test('a hostname that resolves to a private address is refused when connecting (DNS rebinding)', async () => {
-  const { importFetch } = await import('../src/services/importNetwork.js')
+  const { importFetch } = await import('../src/services/import/importNetwork.js')
   const srv = net.createServer((s) => s.destroy())
   await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const orig = dns.lookup
@@ -50,14 +50,14 @@ test('a hostname that resolves to a private address is refused when connecting (
 })
 
 test('ALLOW_PRIVATE_IMPORTS lets LAN imports through', async () => {
-  const { importUrl } = await import('../src/services/importNetwork.js')
+  const { importUrl } = await import('../src/services/import/importNetwork.js')
   process.env.ALLOW_PRIVATE_IMPORTS = '1'
   try { assert.equal(importUrl('http://192.168.1.5/x').hostname, '192.168.1.5') } finally { delete process.env.ALLOW_PRIVATE_IMPORTS }
   assert.throws(() => importUrl('http://192.168.1.5/x'))
 })
 
 test('yt-dlp runs behind the network guard with a socket timeout even when private imports are allowed', async () => {
-  const { buildYtdlpArgs } = await import('../src/services/ytdlp.js')
+  const { buildYtdlpArgs } = await import('../src/services/import/ytdlp.js')
   const a = buildYtdlpArgs('https://example.com/v')
   assert.ok(a[0].endsWith('ytdlp_guard.py') && a.includes('--socket-timeout') && a.includes('--ignore-config') && a.at(-2) === '--')
   assert.equal(a[a.indexOf('--downloader') + 1], 'native')
@@ -68,13 +68,13 @@ test('yt-dlp runs behind the network guard with a socket timeout even when priva
 })
 
 test('the python guard blocks private connections made by the downloader, including redirects it follows', async () => {
-  const { blockedNetworks } = await import('../src/services/importNetwork.js')
+  const { blockedNetworks } = await import('../src/services/import/importNetwork.js')
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mb-guard-'))
   const srv = net.createServer((s) => s.destroy())
   await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   // a stand-in yt_dlp that simply connects where it is told
   writeFileSync(path.join(dir, 'yt_dlp.py'), 'import socket, sys\ndef main():\n    socket.create_connection(("127.0.0.1", int(sys.argv[1])), 2)\n    print("connected")\n')
-  const guard = path.join(path.dirname(new URL(import.meta.url).pathname), '../src/services/ytdlp_guard.py')
+  const guard = path.join(path.dirname(new URL(import.meta.url).pathname), '../src/services/import/ytdlp_guard.py')
   const run = (nets) => spawnSync('python3', [guard, nets, String(srv.address().port)], { env: { ...process.env, PYTHONPATH: dir }, encoding: 'utf8' })
   try {
     const blocked = run(blockedNetworks.join(','))
@@ -90,7 +90,7 @@ test('yt-dlp is killed on timeout and on cancel, so a hung download cannot block
   const oldPath = process.env.PATH
   process.env.PATH = `${bin}:${oldPath}`
   try {
-    const { download, fetchInfo } = await import('../src/services/ytdlp.js')
+    const { download, fetchInfo } = await import('../src/services/import/ytdlp.js')
     let t = Date.now()
     const slow = await download('https://8.8.8.8/v', { outputDir: ctx.mediaDir, timeoutMs: 200 })
     assert.deepEqual(slow, { ok: false, error: 'yt-dlp timed out' }); assert.ok(Date.now() - t < 5000)
@@ -104,7 +104,7 @@ test('yt-dlp is killed on timeout and on cancel, so a hung download cannot block
 })
 
 test('folder import placement never overwrites: same content is a duplicate, different content gets a new name', async () => {
-  const { placeFile } = await import('../src/services/folderImport.js')
+  const { placeFile } = await import('../src/services/import/folderImport.js')
   const d = mkdtempSync(path.join(os.tmpdir(), 'mb-place-'))
   try {
     for (const mode of ['copy', 'link']) {
@@ -125,7 +125,7 @@ test('folder import placement never overwrites: same content is a duplicate, dif
 })
 
 test('folder collisions keep a 255-byte UTF-8 name within the component limit', async (t) => {
-  const { placeFile } = await import('../src/services/folderImport.js')
+  const { placeFile } = await import('../src/services/import/folderImport.js')
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mb-name-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const src = path.join(dir, 'source.mp4')
@@ -224,7 +224,7 @@ async function browserJob(id, headers) {
 }
 
 test('multiple yt-dlp output paths fail the job without publishing media or metadata', async (t) => {
-  const { importTmpRoot } = await import('../src/services/importJobs.js')
+  const { importTmpRoot } = await import('../src/services/import/importJobs.js')
   const dir = mkdtempSync(path.join(os.tmpdir(), 'mb-playlist-'))
   const previous = process.env.PYTHONPATH
   t.after(() => {
@@ -254,7 +254,7 @@ def main():
 })
 
 test('browser URL import runs as a job and credits the anonymous user with login off', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const fx = mkdtempSync(path.join(os.tmpdir(), 'mb-fx-'))
   spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=10:duration=7', '-pix_fmt', 'yuv420p', path.join(fx, 'one.mp4')])
   const orig = { ...hooks }
@@ -291,7 +291,7 @@ test('browser URL import runs as a job and credits the anonymous user with login
 })
 
 test('browser LinkedIn short links try the resolved post then fall back to its direct video', async (t) => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const url = 'https://lnkd.in/example'
   const finalUrl = 'https://www.linkedin.com/posts/example-activity-7530619949187248128'
   const video = 'https://media.example/video.mp4'
@@ -319,7 +319,7 @@ test('browser LinkedIn short links try the resolved post then fall back to its d
 })
 
 test('browser jobs import a single LinkedIn image and credit the signed-in user in history', async (t) => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const setup = await ctx.post('/api/auth/setup', { username: 'ada', display_name: 'Ada', password: 'correct horse battery' })
   const headers = { Cookie: setup.headers.get('set-cookie').split(';')[0] }
   const url = 'https://www.linkedin.com/posts/ada-activity-1234567890123'

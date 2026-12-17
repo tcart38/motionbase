@@ -4,7 +4,7 @@ import path from 'path'
 import { promises as fs } from 'fs'
 import { config } from '../config.js'
 import { runScanAndWait, mediaType } from '../services/scanner.js'
-import { placeFile } from '../services/folderImport.js'
+import { placeFile } from '../services/import/folderImport.js'
 import { actorFromReq } from '../services/history.js'
 
 const ALLOWED_MIMES = new Set([

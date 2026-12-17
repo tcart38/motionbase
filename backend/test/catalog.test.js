@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { startTestServer, addFile } from './helpers.js'
-import { startRun, summary, claim, submit, control, resolveReview } from '../src/services/catalog.js'
+import { startRun, summary, claim, submit, control, resolveReview } from '../src/services/catalog/catalog.js'
 import { revertActivity } from '../src/services/activity.js'
 
 // A loopback client can read the final byte before Node emits the server's finish event.
@@ -236,7 +236,7 @@ test('notes undo keeps catalog links and tag undo restores provenance for catalo
   const link = () => db.prepare('SELECT * FROM file_tags WHERE file_id=?').get(file_id)
   const before = link()
   const { runBatch } = await import('../src/services/agentUpdates.js')
-  const { undoPlan } = await import('../src/services/catalogUndo.js')
+  const { undoPlan } = await import('../src/services/catalog/catalogUndo.js')
   const update = (changes) => runBatch(db, { updates: [{ file_id, ...changes }] }, { agent: { name: 'test' } }).body.activity_id
   db.exec("CREATE TEMP TRIGGER untouched BEFORE DELETE ON file_tags BEGIN SELECT RAISE(ABORT, 'unexpected delete'); END")
   revertActivity(db, update({ notes: 'notes' }))

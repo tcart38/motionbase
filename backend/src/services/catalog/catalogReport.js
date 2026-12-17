@@ -1,6 +1,6 @@
 import { momentHistory } from './catalogMoments.js'
 import { summary } from './catalog.js'
-import { HttpError } from './errors.js'
+import { HttpError } from '../errors.js'
 
 const status = "CASE WHEN i.state='watching' AND i.expires<=@now THEN 'pending' ELSE i.state END"
 const changed =

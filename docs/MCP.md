@@ -8,7 +8,7 @@ Connect the MCP once (see [Two ways to connect](#two-ways-to-connect)), then tel
 
 1. `1. 120 videos (6.5 h) are not cataloged or queued... (tool: motionbase_catalog_draft_run)` is an agent step: it creates a **draft** run.
 2. `2. ASK THE HUMAN: Draft run #7 ... Ask the human to open AI Catalog and press Resume.` is a human step. A draft is a paused run, so no model runs and no budget is spent until an administrator presses **Resume** in **AI Catalog**.
-3. Once the run is active, the agent starts the worker (`python3 scripts/catalog_worker.py --follow`) or claims videos itself.
+3. Once the run is active, the agent starts the worker (`python3 worker/catalog_worker.py --follow`) or claims videos itself.
 
 It also reports setup gaps (no administrator, empty style guide, categories without descriptions or tags), runs paused at a checkpoint, items awaiting human review, failed videos worth retrying and, for full-access tokens, failed import jobs. It lists only what the token can do and says so when nothing needs doing. Catalog-only tokens get `motionbase_start_here`, `motionbase_catalog_backlog` and `motionbase_catalog_draft_run` too. A catalog-only token can fill the single open-draft slot, so the human should approve or undo a draft before the next one can be made.
 
@@ -135,15 +135,15 @@ Clone the repo, `cd mcp && npm install`, then point your client at it:
 
 ```json
 { "mcpServers": { "motionbase": {
-  "command": "node", "args": ["/path/to/motionbase/mcp/index.js"],
+  "command": "node", "args": ["/path/to/motionbase/mcp/stdio.js"],
   "env": { "MOTIONBASE_URL": "http://HOST:3001", "MOTIONBASE_TOKEN": "mb_xxxxxxxx" } } } }
 ```
 
 No clone: the same server ships in the Docker image at `/app/mcp`. Inside the container the URL is `http://localhost:3001`, so only the token is needed. Use as the client's stdio `command`:
 
 ```bash
-docker exec -i -e MOTIONBASE_TOKEN=mb_xxxxxxxx motionbase node /app/mcp/index.js
-ssh user@vm-host docker exec -i -e MOTIONBASE_TOKEN=mb_xxxxxxxx motionbase node /app/mcp/index.js   # MotionBase on another machine
+docker exec -i -e MOTIONBASE_TOKEN=mb_xxxxxxxx motionbase node /app/mcp/stdio.js
+ssh user@vm-host docker exec -i -e MOTIONBASE_TOKEN=mb_xxxxxxxx motionbase node /app/mcp/stdio.js   # MotionBase on another machine
 ```
 
 Environment: `MOTIONBASE_URL` (default `http://localhost:3001`) and `MOTIONBASE_TOKEN` (required). Tests: `cd mcp && npm test`.

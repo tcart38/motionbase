@@ -1,16 +1,16 @@
 import { promises as fs } from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { config } from '../config.js'
-import { getDb } from '../db/index.js'
-import { HttpError } from './errors.js'
-import { actorFromAgent } from './history.js'
+import { config } from '../../config.js'
+import { getDb } from '../../db/index.js'
+import { HttpError } from '../errors.js'
+import { actorFromAgent } from '../history.js'
 import { applyImportMeta, enrichLinkedIn } from './importMeta.js'
-import { runBatch } from './agentUpdates.js'
-import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from './fingerprint.js'
+import { runBatch } from '../agentUpdates.js'
+import { fingerprintFile, findMatches, DEFAULT_MIN_SIMILARITY } from '../fingerprint.js'
 import { isLinkedInUrl, fetchPage, extractLinkedInPost, downloadLinkedInItems } from './linkedinPost.js'
-import { groupImportedFiles, postGroupTitle } from './groups.js'
-import { runScanAndWait } from './scanner.js'
+import { groupImportedFiles, postGroupTitle } from '../groups.js'
+import { runScanAndWait } from '../scanner.js'
 import { folderWorker, prepareFolder, placeFile } from './folderImport.js'
 import * as ytdlp from './ytdlp.js'
 
@@ -26,6 +26,7 @@ const MAX_ACTIVE_JOBS = 10 // queued + running; jobs run one at a time
 const jobs = new Map()
 let queue = Promise.resolve()
 let preparingFolders = 0
+let directDownloads = 0 // /match downloads that run outside the queue but count against the same cap
 
 const KEEP_JOBS = 200
 const ACTIVE_ITEM = ['pending', 'downloading', 'copying']
@@ -128,7 +129,7 @@ function summarize(job, { onlyProblems = false } = {}) {
 // Refuse new work while too many jobs are waiting (each can hold hundreds of items).
 function assertCapacity() {
   loadJobs()
-  const active = preparingFolders + [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'running').length
+  const active = preparingFolders + directDownloads + [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'running').length
   if (active >= MAX_ACTIVE_JOBS) throw new HttpError(429, `Too many imports in progress (${active}); wait for some to finish`)
 }
 
@@ -261,15 +262,20 @@ export const importTmpRoot = () => path.join(config.mediaDir, '.import-tmp')
 async function tmpDir() { await fs.mkdir(importTmpRoot(), { recursive: true }); return fs.mkdtemp(path.join(importTmpRoot(), 'dl-')) }
 
 // Downloads a URL to scratch space and fingerprints it. Returns { filepath, fingerprint, duration, size, remove }.
-export async function downloadAndProbe(url, { writeInfo = false } = {}) {
-  const dir = await tmpDir()
-  const remove = () => fs.rm(dir, { recursive: true, force: true })
+// Runs immediately (not in the job queue) but counts against the same cap, and `signal` cancels the yt-dlp process.
+export async function downloadAndProbe(url, { writeInfo = false, signal } = {}) {
+  assertCapacity()
+  directDownloads++
   try {
-    const res = await hooks.download(url, { outputDir: dir, writeInfo })
-    if (!res.ok) throw new HttpError(422, res.error)
-    const fp = await fingerprintFile(res.filepath, { fileType: 'video' })
-    return { filepath: res.filepath, ...fp, remove }
-  } catch (err) { await remove(); throw err }
+    const dir = await tmpDir()
+    const remove = () => fs.rm(dir, { recursive: true, force: true })
+    try {
+      const res = await hooks.download(url, { outputDir: dir, writeInfo, signal })
+      if (!res.ok) throw new HttpError(422, res.error)
+      const fp = await fingerprintFile(res.filepath, { fileType: 'video' })
+      return { filepath: res.filepath, ...fp, remove }
+    } catch (err) { await remove(); throw err }
+  } finally { directDownloads-- }
 }
 
 // What kind of LinkedIn post a URL is, when we can tell (needs a page fetch; null elsewhere or when offline).

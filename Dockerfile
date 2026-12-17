@@ -33,7 +33,8 @@ FROM node:22-alpine AS runtime
 RUN apk add --no-cache ffmpeg python3 py3-pip && \
     pip3 install --no-cache-dir --break-system-packages yt-dlp pycryptodomex
 
-WORKDIR /app
+# backend/ and mcp/ sit side by side, as in the repo: routes/mcp.js imports ../../../mcp/http.js
+WORKDIR /app/backend
 
 # Install backend deps
 COPY backend/package.json backend/package-lock.json* ./
@@ -42,12 +43,12 @@ RUN npm ci --omit=dev
 # Copy backend source
 COPY backend/src ./src
 
-# MCP server for Claude (run with: docker exec -i <container> node /app/mcp/index.js)
+# MCP server for Claude (run with: docker exec -i <container> node /app/mcp/stdio.js)
 WORKDIR /app/mcp
 COPY mcp/package.json mcp/package-lock.json* ./
 RUN npm ci --omit=dev
-COPY mcp/index.js mcp/src.js mcp/catalog.js mcp/http.js ./
-WORKDIR /app
+COPY mcp/stdio.js mcp/server.js mcp/catalog.js mcp/http.js ./
+WORKDIR /app/backend
 
 # Local speech-to-text: whisper.cpp binary and (unless built with WHISPER_MODEL=none) the model
 COPY --from=whisper /out/ /opt/whisper/
@@ -61,9 +62,12 @@ ENV NODE_ENV=production \
     MEDIA_DIR=/media \
     DATA_DIR=/data \
     WHISPER_CPP_BIN=/usr/local/bin/whisper-cli \
-    WHISPER_MODEL=/opt/whisper/model.bin
+    WHISPER_MODEL=/opt/whisper/model.bin \
+    YTDLP_AUTO_UPDATE=1
 
 EXPOSE 3001
 
+# No USER line on purpose: existing Unraid volumes are root-owned, a non-root user would lose write access to them.
+# yt-dlp is upgraded in the background by the app (YTDLP_AUTO_UPDATE), at most once a day.
 # Ensure data directory exists at runtime (volumes may not pre-create it)
-CMD ["sh", "-c", "pip3 install -U --no-cache-dir --break-system-packages yt-dlp --quiet 2>/dev/null; mkdir -p $DATA_DIR/thumbnails && node src/index.js"]
+CMD ["sh", "-c", "mkdir -p $DATA_DIR/thumbnails && node src/index.js"]

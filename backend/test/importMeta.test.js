@@ -8,7 +8,7 @@ before(async () => { t = await startTestServer() })
 after(async () => { await t.close?.() })
 
 test('buildNotesFromInfo formats LinkedIn-style metadata', async () => {
-  const { buildNotesFromInfo } = await import('../src/services/importMeta.js')
+  const { buildNotesFromInfo } = await import('../src/services/import/importMeta.js')
   const n = buildNotesFromInfo({
     uploader: 'Jane Doe', webpage_url: 'https://www.linkedin.com/posts/x', extractor_key: 'LinkedIn',
     description: 'Great launch video', title: 'Jane Doe on LinkedIn: Great launch video',
@@ -19,7 +19,7 @@ test('buildNotesFromInfo formats LinkedIn-style metadata', async () => {
 })
 
 test('applyImportMeta fills empty notes only on the imported file', async () => {
-  const { applyImportMeta } = await import('../src/services/importMeta.js')
+  const { applyImportMeta } = await import('../src/services/import/importMeta.js')
   const ins = (name, notes) => t.db.prepare("INSERT INTO files (filepath, filename, file_type, notes) VALUES (?, ?, 'video', ?)")
     .run(path.join(t.mediaDir, name), name, notes).lastInsertRowid
   const a = ins('[abc123] First.mp4', null)
@@ -33,7 +33,7 @@ test('applyImportMeta fills empty notes only on the imported file', async () => 
 })
 
 test('LinkedIn: author, date and full caption come from page JSON-LD (VideoObject.creator)', async () => {
-  const { enrichLinkedIn, buildNotesFromInfo, authorFromLinkedInTitle } = await import('../src/services/importMeta.js')
+  const { enrichLinkedIn, buildNotesFromInfo, authorFromLinkedInTitle } = await import('../src/services/import/importMeta.js')
   const ld = { '@type': 'VideoObject', uploadDate: '2026-11-09T14:30:56.520Z', description: 'Full caption here.', creator: { name: 'Marina K', url: 'https://www.linkedin.com/in/marina' } }
   const html = `<html><script type="application/ld+json">${JSON.stringify(ld)}</script></html>`
   const info = await enrichLinkedIn(

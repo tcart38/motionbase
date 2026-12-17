@@ -1,4 +1,4 @@
-import { HttpError } from './errors.js'
+import { HttpError } from '../errors.js'
 
 export const retryable = "coalesce(failure_code,'') NOT IN ('media_changed','overlap')"
 

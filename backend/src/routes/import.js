@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { startUrlImport, getJob } from '../services/importJobs.js'
+import { startUrlImport, getJob } from '../services/import/importJobs.js'
 import { HttpError } from '../services/errors.js'
 import { actorFromReq } from '../services/history.js'
 

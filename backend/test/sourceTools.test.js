@@ -186,7 +186,7 @@ test('find_duplicates groups the same footage and match_candidates ranks neighbo
   r = await ctx.post(`${A}/match`, { path: path.join(ctx.mediaDir, 'a_small.mp4'), min_similarity: 0.9 }, H)
   assert.deepEqual(r.data.matches.map((m) => m.file_id).sort(), [a, small].sort())
 
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const orig = hooks.download
   hooks.download = async (url, { outputDir }) => { copyFileSync(path.join(fx, 'a.mp4'), path.join(outputDir, '[x] clip.mp4')); return { ok: true, filepath: path.join(outputDir, '[x] clip.mp4') } }
   try {
@@ -214,7 +214,7 @@ test('import_urls: input validation', async () => {
 })
 
 test('import_urls: per-item metadata, dry run, content duplicates and on_duplicate', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
-  const { hooks } = await import('../src/services/importJobs.js')
+  const { hooks } = await import('../src/services/import/importJobs.js')
   const origDl = hooks.download, origPage = hooks.fetchPage
   const map = { 'https://v.test/new': 'c.mp4', 'https://v.test/again': 'a_small.mp4', 'https://v.test/other': 'a.mp4' }
   hooks.download = async (url, { outputDir }) => {
@@ -308,4 +308,34 @@ test('import_urls: per-item metadata, dry run, content duplicates and on_duplica
     assert.match(multi.error, /2 videos/)
     assert.notEqual(j.items.find((i) => i.input === 'https://v.test/new').status, 'failed')
   } finally { hooks.download = origDl; hooks.fetchPage = origPage }
+})
+
+test('/match with a url: a client disconnect cancels the download and the shared import cap applies', async () => {
+  const { hooks } = await import('../src/services/import/importJobs.js')
+  const orig = hooks.download
+  let started = 0, cancelled = 0
+  hooks.download = (url, { signal }) => new Promise((resolve) => {
+    started++
+    signal.addEventListener('abort', () => { cancelled++; resolve({ ok: false, error: 'Import cancelled' }) }, { once: true })
+  })
+  const waitFor = async (fn) => { for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20)); assert.ok(fn()) }
+  const controllers = []
+  try {
+    const pending = Array.from({ length: 10 }, (_, i) => {
+      const ac = new AbortController(); controllers.push(ac)
+      return fetch(`${ctx.baseUrl}${A}/match`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `https://example.test/${i}` }), signal: ac.signal }).catch(() => null)
+    })
+    await waitFor(() => started === 10)
+    // the cap (10 active imports) is full: the next one is refused without starting a download
+    assert.equal((await ctx.post(`${A}/match`, { url: 'https://example.test/11' }, H)).status, 429)
+    assert.equal(started, 10)
+    controllers.forEach((ac) => ac.abort())
+    await waitFor(() => cancelled === 10)
+    await Promise.all(pending)
+    // slots are released again
+    let r
+    hooks.download = async () => ({ ok: false, error: 'nope' })
+    for (let i = 0; i < 50; i++) { r = await ctx.post(`${A}/match`, { url: 'https://example.test/again' }, H); if (r.status !== 429) break; await new Promise((x) => setTimeout(x, 20)) }
+    assert.equal(r.status, 422)
+  } finally { hooks.download = orig }
 })
