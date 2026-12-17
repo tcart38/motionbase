@@ -44,18 +44,17 @@ test('filename helpers are byte-safe', async () => {
 })
 
 test('yt-dlp writes short names and keeps metadata next to the download', async () => {
-  const { buildYtdlpArgs } = await import('../src/routes/import.js')
-  const a = buildYtdlpArgs('https://x.test/v', { outputDir: '/tmp/o', shortNames: true, infoDir: '/tmp/o' })
+  const { buildYtdlpArgs } = await import('../src/services/ytdlp.js')
+  const a = buildYtdlpArgs('https://x.test/v', { outputDir: '/tmp/o' })
   assert.ok(a.includes('/tmp/o/%(id).100B.%(ext)s') && !a.join(' ').includes('%(title)'))
   assert.ok(a.includes('infojson:/tmp/o/%(id).100B') && a.includes('--trim-filenames'))
-  assert.ok(buildYtdlpArgs('https://x.test/v').join(' ').includes('%(title)s')) // the web UI import is unchanged
+  assert.ok(!buildYtdlpArgs('https://x.test/v').join(' ').includes('%(title)s'))
 })
 
 test('long titles import with a short, valid file name and metadata from yt-dlp', { skip: !hasFfmpeg && 'ffmpeg not installed' }, async () => {
   const { hooks } = await import('../src/services/importJobs.js')
-  const orig = { download: hooks.download, fetchInfo: hooks.fetchInfo, fetchPage: hooks.fetchPage, downloadPost: hooks.downloadPost }
-  const realFetch = globalThis.fetch // enrichLinkedIn() reads the live post page with global fetch; block it
-  globalThis.fetch = async (u, ...a) => { if (String(u).startsWith(ctx.baseUrl)) return realFetch(u, ...a); throw new Error('offline') }
+  const orig = { ...hooks }
+  hooks.enrichLinkedIn = async (info) => info
   const URL1 = `https://www.linkedin.com/feed/update/urn:li:activity:${ID}/`
   // every network path is stubbed so the test never leaves the machine
   hooks.fetchPage = async () => { throw new Error('offline') }
@@ -84,7 +83,7 @@ test('long titles import with a short, valid file name and metadata from yt-dlp'
     assert.ok(existsSync(row.filepath) && path.dirname(row.filepath) === ctx.mediaDir)
     assert.equal(row.uploader_name, 'Zapier'); assert.equal(row.description, 'The caption text')
     assert.equal(row.source_post_id, ID); assert.equal(row.source_url, URL1)
-    assert.match(row.notes, /Author: Zapier/) // the notes import still finds the file by its [id] prefix
+    assert.match(row.notes, /Author: Zapier/)
 
     // a second copy (import_anyway) gets a suffix instead of colliding; explicit values beat the metadata
     j = await waitJob((await ctx.post(`${A}/import/urls`, { items: [{ url: URL1, uploader: 'Explicit Name' }], on_duplicate: 'import_anyway' }, H)).data.id)
@@ -110,5 +109,5 @@ test('long titles import with a short, valid file name and metadata from yt-dlp'
     j = await waitJob((await ctx.post(`${A}/import/urls`, { items: [{ url: URL1, description: 'Mine' }], on_duplicate: 'enrich' }, H)).data.id)
     const e = ctx.db.prepare('SELECT uploader_name, description, source_post_id FROM files WHERE id = ?').get(row.id)
     assert.deepEqual({ ...e }, { uploader_name: 'Zapier', description: 'Mine', source_post_id: ID })
-  } finally { Object.assign(hooks, orig); globalThis.fetch = realFetch }
+  } finally { Object.assign(hooks, orig) }
 })

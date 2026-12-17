@@ -176,12 +176,7 @@ export function expandGroups(db, ids, { live = true } = {}) {
 }
 
 // One group for the files of a multi-item post import, ordered as given. No-op for < 2 files.
-export function groupImportedFiles(db, filenames, { title, by, userId = null } = {}) {
-  const ids = []
-  for (const name of filenames) {
-    const r = db.prepare('SELECT id FROM files WHERE filename = ? AND group_id IS NULL AND is_missing = 0').get(name)
-    if (r) ids.push(r.id)
-  }
+export function groupImportedFiles(db, ids, { title, by, userId = null } = {}) {
   if (ids.length < 2) return null
   return db.transaction(() => createGroup(db, ids, { title, by, userId }))()
 }

@@ -1,6 +1,5 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'fs'
 import path from 'path'
 import { startTestServer } from './helpers.js'
 
@@ -19,16 +18,16 @@ test('buildNotesFromInfo formats LinkedIn-style metadata', async () => {
   assert.match(buildNotesFromInfo({ upload_date: '20250102', title: 'T' }), /Posted: 2025-01-02\nTitle: T/)
 })
 
-test('applyImportMeta fills empty notes only and removes the json', async () => {
+test('applyImportMeta fills empty notes only on the imported file', async () => {
   const { applyImportMeta } = await import('../src/services/importMeta.js')
   const ins = (name, notes) => t.db.prepare("INSERT INTO files (filepath, filename, file_type, notes) VALUES (?, ?, 'video', ?)")
     .run(path.join(t.mediaDir, name), name, notes).lastInsertRowid
   const a = ins('[abc123] First.mp4', null)
   const b = ins('[def456] Second.mp4', 'my own notes')
-  writeFileSync(path.join(t.dataDir, 'abc123.info.json'), JSON.stringify({ id: 'abc123', uploader: 'Ann', description: 'Hello' }))
-  writeFileSync(path.join(t.dataDir, 'def456.info.json'), JSON.stringify({ id: 'def456', uploader: 'Bob' }))
-  const n = await applyImportMeta(t.db, t.dataDir)
-  assert.equal(n, 1)
+  const other = ins('[abc123] Other.mp4', null)
+  applyImportMeta(t.db, a, { id: 'abc123', uploader: 'Ann', description: 'Hello' })
+  applyImportMeta(t.db, b, { id: 'def456', uploader: 'Bob' })
+  assert.equal(t.db.prepare('SELECT notes FROM files WHERE id=?').get(other).notes, null)
   assert.match(t.db.prepare('SELECT notes FROM files WHERE id=?').get(a).notes, /Author: Ann/)
   assert.equal(t.db.prepare('SELECT notes FROM files WHERE id=?').get(b).notes, 'my own notes')
 })
@@ -39,7 +38,7 @@ test('LinkedIn: author, date and full caption come from page JSON-LD (VideoObjec
   const html = `<html><script type="application/ld+json">${JSON.stringify(ld)}</script></html>`
   const info = await enrichLinkedIn(
     { extractor_key: 'LinkedIn', webpage_url: 'https://www.linkedin.com/feed/update/urn:li:activity:1/', title: 'x', description: 'Full… | 3 comments on LinkedIn' },
-    async () => ({ ok: true, text: async () => html }),
+    async () => new Response(html),
   )
   const notes = buildNotesFromInfo(info)
   assert.match(notes, /^Author: Marina K \(https:\/\/www.linkedin.com\/in\/marina\)/)

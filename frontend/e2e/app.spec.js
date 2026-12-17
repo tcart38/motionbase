@@ -244,3 +244,27 @@ test('single-frame shortcuts round-trip after the seek slider takes focus', asyn
   for (let i = 0; i < 12; i++) await page.keyboard.press('.')
   await checkFrame(9)
 })
+
+test.describe('Add media: import from URL', () => {
+  test('starts an import job and shows its result', async ({ page }) => {
+    let polls = 0
+    await page.route('**/api/import', (route) => route.fulfill({ status: 202, json: { id: 'job1', done: false, items: [{ status: 'pending' }] } }))
+    await page.route('**/api/import/jobs/job1', (route) => {
+      polls++
+      route.fulfill({ json: { id: 'job1', done: polls > 1, items: [{ status: polls > 1 ? 'imported' : 'downloading', file_id: 1 }] } })
+    })
+    await page.goto('/add-media')
+    await page.locator('#import-url').fill('https://example.com/video')
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByRole('log', { name: 'Import log' })).toContainText('Downloading')
+    await expect(page.locator('#import-url')).toHaveValue('') // cleared after a successful import
+  })
+
+  test('shows the job error for a refused URL', async ({ page }) => {
+    await page.route('**/api/import', (route) => route.fulfill({ status: 202, json: { id: 'job2', done: true, items: [{ status: 'failed', error: 'Private network imports are disabled' }] } }))
+    await page.goto('/add-media')
+    await page.locator('#import-url').fill('http://127.0.0.1/x')
+    await page.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Private network imports are disabled')
+  })
+})

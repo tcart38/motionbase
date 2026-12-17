@@ -3,6 +3,7 @@ import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
 import { spawn } from 'child_process'
 import path from 'path'
+import { importFetch, readImportPage } from './importNetwork.js'
 import { buildNotesFromInfo } from './importMeta.js'
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
@@ -91,15 +92,16 @@ export function buildItemNotes(post, finalUrl, n, total) {
   return total > 1 ? `${base}${base ? '\n\n' : ''}Item ${n} of ${total} in this post` : base
 }
 
-export async function fetchPage(url, fetchImpl = fetch) {
-  const res = await fetchImpl(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' }, redirect: 'follow', signal: AbortSignal.timeout(30000) })
+export async function fetchPage(url, fetchImpl, signal) {
+  const timeout = AbortSignal.timeout(30000)
+  const { res, finalUrl } = await importFetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, fetchImpl)
   if (!res.ok) throw new Error(`LinkedIn returned ${res.status}`)
-  return { finalUrl: res.url || url, html: await res.text() }
+  return { finalUrl, html: await readImportPage(res) }
 }
 
 function convertGifToMp4(src, dest) {
   return new Promise((resolve, reject) => {
-    const p = spawn('ffmpeg', ['-y', '-v', 'error', '-i', src, '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
+    const p = spawn('ffmpeg', ['-y', '-v', 'error', '-protocol_whitelist', 'file', '-i', src, '-movflags', '+faststart', '-pix_fmt', 'yuv420p',
       '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-an', dest])
     let err = ''
     p.stderr.on('data', (d) => { err += d })
@@ -111,9 +113,9 @@ function convertGifToMp4(src, dest) {
 /**
  * Download every video / animated GIF of a LinkedIn post into mediaDir. GIFs become MP4 so they get a
  * thumbnail, duration and frame stepping like any other clip (the GIF is kept if ffmpeg is unavailable).
- * Still images are skipped. Returns [{ filename, notes }] for the files written.
+ * Keep a standalone image but skip stills in multi-item posts. Returns [{ filename, notes }] for the files written.
  */
-export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, tmpDir, send = () => {}, fetchImpl = fetch, convert = convertGifToMp4 }) {
+export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, tmpDir, send = () => {}, fetchImpl, signal, convert = convertGifToMp4 }) {
   await fs.mkdir(tmpDir, { recursive: true })
   const total = items.length
   const label = safeName(post.description, 70) || (post.author ? `LinkedIn post by ${safeName(post.author, 40)}` : 'LinkedIn post')
@@ -125,18 +127,28 @@ export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, t
     const tmp = path.join(tmpDir, `${idPart}-${n}.part`)
     try {
       send(`Downloading item ${n} of ${total}…`)
-      const res = await fetchImpl(items[i].url, { headers: { 'User-Agent': UA, Referer: 'https://www.linkedin.com/' }, redirect: 'follow', signal: AbortSignal.timeout(180000) })
+      signal?.throwIfAborted()
+      const timeout = AbortSignal.timeout(180000)
+      const { res } = await importFetch(items[i].url, { headers: { 'User-Agent': UA, Referer: 'https://www.linkedin.com/' }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, fetchImpl)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
       const isGif = type === 'image/gif'
       const isVideo = type.startsWith('video/') || type === 'application/octet-stream' && items[i].kind === 'video'
-      if (!isGif && !isVideo) { skipped++; send(`Skipped item ${n} (a still image)`); continue }
+      const still = total === 1 && items[i].kind === 'image' && /^image\/(jpeg|png|webp|bmp|tiff)$/.exec(type)
+      if (!isGif && !isVideo && !still) { skipped++; send(`Skipped item ${n} (a still image)`); continue }
       const len = Number(res.headers.get('content-length') || 0)
       if (len > MAX_BYTES) throw new Error('file is larger than 600 MB')
-      await pipeline(Readable.fromWeb(res.body), createWriteStream(tmp))
+      await pipeline(Readable.fromWeb(res.body), async function* (source) {
+        let size = 0
+        for await (const chunk of source) {
+          size += chunk.length
+          if (size > MAX_BYTES) throw new Error('file is larger than 600 MB')
+          yield chunk
+        }
+      }, createWriteStream(tmp))
 
       const stem = `[${idPart}${total > 1 ? `-${n}` : ''}] ${label}${total > 1 ? ` (${n} of ${total})` : ''}`
-      let ext = isGif ? '.gif' : '.mp4'
+      let ext = still ? `.${still[1]}` : isGif ? '.gif' : '.mp4'
       let finalName = stem + ext
       if (isGif) {
         try {
@@ -155,6 +167,7 @@ export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, t
       out.push({ filename: finalName, notes: buildItemNotes(post, finalUrl, n, total) })
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {})
+      signal?.throwIfAborted()
       send(`Item ${n} failed: ${err.message}`)
     }
   }

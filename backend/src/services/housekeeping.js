@@ -1,6 +1,6 @@
 // Health check and metadata export for agents.
 import { promises as fs } from 'fs'
-import { spawn } from 'child_process'
+import { ytdlpVersion } from './ytdlp.js'
 import path from 'path'
 import { config } from '../config.js'
 import { ffmpegAvailable } from './frames.js'
@@ -8,14 +8,6 @@ import { recentFailures } from './importJobs.js'
 import { detectBackend } from './transcribe.js'
 import { metadataCsv, metadataJson } from './exporter.js'
 import { HttpError } from './errors.js'
-
-const ytdlpOk = () => new Promise((resolve) => {
-  const p = spawn('python3', ['-m', 'yt_dlp', '--version'])
-  let out = ''
-  p.stdout.on('data', (d) => { out += d })
-  p.on('error', () => resolve(null))
-  p.on('close', (code) => resolve(code === 0 ? out.trim() : null))
-})
 
 async function free(dir) {
   try { const s = await fs.statfs(dir); return Number(s.bavail) * Number(s.bsize) } catch { return null }
@@ -43,7 +35,7 @@ export async function healthCheck(db) {
   add('info', 'empty_folders', 'Folders with no files and no subfolders', n('SELECT COUNT(*) n FROM folders f WHERE NOT EXISTS (SELECT 1 FROM files x WHERE x.folder_id = f.id) AND NOT EXISTS (SELECT 1 FROM folders c WHERE c.parent_id = f.id)'))
   add('info', 'in_trash', 'Files in the Trash (restore from the Trash or purge in the web UI)', n('SELECT COUNT(*) n FROM files WHERE deleted_at IS NOT NULL AND is_missing = 0'))
 
-  const [ffmpeg, ytdlp, transcription, mediaFree, dataFree] = await Promise.all([ffmpegAvailable(), ytdlpOk(), detectBackend(), free(config.mediaDir), free(config.dataDir)])
+  const [ffmpeg, ytdlp, transcription, mediaFree, dataFree] = await Promise.all([ffmpegAvailable(), ytdlpVersion(), detectBackend(), free(config.mediaDir), free(config.dataDir)])
   if (!ffmpeg) add('error', 'no_ffmpeg', 'ffmpeg is not available: frames, thumbnails and duplicate detection will not work', 1)
   if (!ytdlp) add('warning', 'no_ytdlp', 'yt-dlp is not available: URL imports will fail', 1)
   for (const [name, bytes] of [['media', mediaFree], ['data', dataFree]]) if (bytes != null && bytes < 1024 ** 3) add('warning', `low_disk_${name}`, `Less than 1 GB free for the ${name} folder`, 1)

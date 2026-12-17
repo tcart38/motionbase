@@ -1,5 +1,4 @@
-import { promises as fs } from 'fs'
-import path from 'path'
+import { importFetch, readImportPage } from './importNetwork.js'
 
 const clean = (v) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim() : '')
 
@@ -56,14 +55,15 @@ export function authorFromLinkedInTitle(title) {
  * VideoObject whose author is `creator`, so uploader and date come back empty and the description is a
  * truncated og:description. Fill those gaps from the page itself, then from the title.
  */
-export async function enrichLinkedIn(info, fetchImpl = fetch) {
+export async function enrichLinkedIn(info, fetchImpl, signal) {
   if (!isLinkedIn(info)) return info
   const out = { ...info }
   const url = info.webpage_url || info.original_url
   try {
-    const res = await fetchImpl(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' }, signal: AbortSignal.timeout(20000), redirect: 'follow' })
+    const timeout = AbortSignal.timeout(20000)
+    const { res } = await importFetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, fetchImpl)
     if (res.ok) {
-      const page = parseLinkedInPage(await res.text())
+      const page = parseLinkedInPage(await readImportPage(res))
       if (!clean(out.uploader) && page.uploader) { out.uploader = page.uploader; if (!out.uploader_url && page.uploader_url) out.uploader_url = page.uploader_url }
       if (!out.upload_date && !Number.isFinite(out.timestamp) && page.date) {
         const t = Date.parse(page.date)
@@ -102,28 +102,7 @@ export function buildNotesFromInfo(info = {}) {
   return out
 }
 
-/**
- * Read the .info.json files yt-dlp wrote to `metaDir`, copy them into the `notes` of the matching
- * file (named "[<id>] ..." in the media folder) when that file has no notes yet, then delete them.
- * Never overwrites existing notes. Returns the number of files updated.
- */
-export async function applyImportMeta(db, metaDir) {
-  let updated = 0
-  let names = []
-  try { names = (await fs.readdir(metaDir)).filter((n) => n.endsWith('.info.json')) } catch { return 0 }
-  for (const name of names) {
-    const full = path.join(metaDir, name)
-    try {
-      const info = await enrichLinkedIn(JSON.parse(await fs.readFile(full, 'utf8')))
-      const notes = buildNotesFromInfo(info)
-      if (notes && info.id != null) {
-        const r = db.prepare(
-          `UPDATE files SET notes = ? WHERE (notes IS NULL OR TRIM(notes) = '') AND substr(filename, 1, ?) = ?`
-        ).run(notes, String(info.id).length + 3, `[${info.id}] `)
-        updated += r.changes
-      }
-    } catch { /* unreadable info json: skip */ }
-    await fs.rm(full, { force: true })
-  }
-  return updated
+export function applyImportMeta(db, fileId, info) {
+  const notes = buildNotesFromInfo(info)
+  if (notes) db.prepare("UPDATE files SET notes = ? WHERE id = ? AND (notes IS NULL OR TRIM(notes) = '')").run(notes, fileId)
 }

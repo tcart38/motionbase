@@ -211,14 +211,14 @@ test('import: a multi-item post becomes one group', () => {
   const ids = names.map((n) => mk(n))
   const title = postGroupTitle({ author: 'Jane Example', description: 'Behind the scenes of our new reel.\n\nFull project https://lnkd.in/x' })
   assert.equal(title, 'Jane Example: Behind the scenes of our new reel.')
-  const gid = groupImportedFiles(t.db, names, { title, by: { user_id: null, token_id: null, label: 'x' }, userId: null })
+  const gid = groupImportedFiles(t.db, ids, { title, by: { user_id: null, token_id: null, label: 'x' }, userId: null })
   assert.ok(gid)
   const rows = ids.map((id) => t.db.prepare('SELECT group_id, group_position FROM files WHERE id = ?').get(id))
   assert.deepEqual(rows.map((r) => r.group_position), [0, 1, 2])
   assert.ok(rows.every((r) => r.group_id === gid))
   assert.equal(t.db.prepare('SELECT title FROM media_groups WHERE id = ?').get(gid).title, title)
   assert.equal(t.db.prepare("SELECT COUNT(*) AS n FROM file_events WHERE action = 'grouped' AND file_id = ?").get(ids[0]).n, 1)
-  assert.equal(groupImportedFiles(t.db, [names[0]], { title }), null) // < 2 ungrouped files -> nothing
+  assert.equal(groupImportedFiles(t.db, [ids[0]], { title }), null) // < 2 ungrouped files -> nothing
   assert.equal(captionSnippet('Author: A\nSource: s\n\nItem 2 of 3 in this post'), '')
 })
 

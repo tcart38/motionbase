@@ -15,6 +15,12 @@ export const config = {
   get exportDir() { return process.env.EXPORT_DIR || path.join(this.dataDir, 'exports') },
   get thumbnailsDir() { return path.join(this.dataDir, 'thumbnails') },
   get framesDir() { return path.join(this.dataDir, 'frames') },
+  get maxUploadBytes() {
+    const bytes = Number(process.env.MAX_UPLOAD_BYTES)
+    return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 2 * 1024 ** 3
+  },
+  get allowPrivateImports() { return ['1', 'true'].includes(process.env.ALLOW_PRIVATE_IMPORTS?.toLowerCase()) },
+  get cookiesPath() { return path.join(this.dataDir, 'cookies.txt') },
   get scanInterval() { return int('SCAN_INTERVAL', 30) },
   get isProd() { return process.env.NODE_ENV === 'production' },
   get frameConcurrency() { return Math.max(1, int('FRAME_CONCURRENCY', 2)) },

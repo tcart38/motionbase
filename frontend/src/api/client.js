@@ -72,6 +72,7 @@ export const importFoldersFromDisk = (body = {}) => request('/folders/import-fro
 
 // Import
 export const importUrl = (url) => request('/import', { method: 'POST', body: { url } })
+export const getImportJob = (id) => request(`/import/jobs/${id}`)
 
 // Scan
 export const triggerScan = () => request('/scan', { method: 'POST' })

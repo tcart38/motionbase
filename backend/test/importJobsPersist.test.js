@@ -57,4 +57,6 @@ test('a new job is persisted as it runs and retry of a running job is refused', 
   assert.equal(r.status, 202)
   assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM import_job_items WHERE job_id = ?').get(r.data.id).n, 1)
   assert.equal((await ctx.post(`${A}/import/jobs/nope/retry`, {}, H)).status, 404)
+  for (let i = 0; i < 100 && !jobs.getJob(r.data.id).done; i++) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(jobs.getJob(r.data.id).status, 'done')
 })

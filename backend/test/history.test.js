@@ -91,6 +91,22 @@ test('folder import from disk records folder moves', async () => {
   assert.equal(e.actor.label, 'Ada Admin')
 })
 
+test('only the browser job owner can poll it, and even their own agent jobs are hidden', async () => {
+  const url = 'https://example.test/already-imported'
+  addFile(t, 'existing-import.mp4', { source_url: url })
+  const web = await t.post('/api/import', { url }, B)
+  assert.equal(web.status, 202)
+  const token = (await t.post('/api/tokens', { name: 'Importer' }, B)).data.token
+  const agent = await t.post('/api/agent/v1/import/urls', { urls: [url] }, { Authorization: `Bearer ${token}` })
+  assert.equal(agent.status, 202)
+  const { reloadJobs } = await import('../src/services/importJobs.js')
+  reloadJobs()
+  const poll = (id, headers) => t.get(`/api/import/jobs/${id}`, headers)
+  assert.equal((await poll(web.data.id, B)).status, 200)
+  assert.equal((await poll(web.data.id, A)).status, 404)
+  assert.equal((await poll(agent.data.id, B)).status, 404)
+})
+
 test('agent changes show the token name and owner; revert is recorded', async () => {
   const id = addFile(t, 'ag1.mp4')
   const tok = (await t.post('/api/tokens', { name: 'Claude Desktop' }, B)).data
