@@ -21,6 +21,8 @@ before(async () => {
       if (req.url.startsWith('/api/agent/v1/files?') && req.url.includes('export=csv')) { res.writeHead(200, { 'content-type': 'text/csv', 'x-total-count': '2', 'x-next-cursor': '42' }); return res.end('id,filename\r\n1,a.mp4\r\n') }
       if (req.url === '/api/agent/v1/queue/next-batch') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ claimed: 1, files: [{ id: 7, filename: 'a.mp4' }], taxonomy: { categories: [] }, style_guide: 'Title Case' })) }
       if (req.url === '/api/agent/v1/files/7/download-url') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ file_id: 7, filename: 'a.mp4', url: 'http://h/dl/7/a.mp4?exp=1&sig=s', expires_at: '2030-01-01T00:00:00.000Z', size_bytes: 2097152, mime_type: 'video/mp4' })) }
+      if (req.url === '/api/agent/v1/start-here') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ all_clear: false, steps: [{ n: 1, who: 'agent', say: '5 videos are not cataloged.', tool: 'motionbase_catalog_draft_run' }, { n: 2, who: 'human', say: 'Draft run #4 awaits approval.', tool: 'motionbase_catalog_report' }] })) }
+      if (req.url === '/api/agent/v1/catalog/draft') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ id: 4, state: 'paused', body })) }
       if (req.url === '/api/agent/v1/export') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ saved: false, format: 'csv', bytes: 5, content: 'a,b\r\n' })) }
       if (req.url === '/api/agent/v1/files/bulk') { res.writeHead(422, { 'content-type': 'application/json' }); return res.end('{"error":"validation failed","errors":[{"index":0,"errors":["unknown tag"]}]}') }
       res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"pending":3}')
@@ -185,4 +187,27 @@ test('catalog submission preserves timed evidence, requested and returned sampli
   const result = await client.callTool({name:'motionbase_catalog_submit',arguments:{...args,ai_description:'   '}})
   assert(!result.isError, result.content[0].text)
   assert.deepEqual(JSON.parse(seen.at(-1).body),args)
+})
+
+test('the server tells every client to call motionbase_start_here first', async () => {
+  assert.match(client.getInstructions(), /Call motionbase_start_here FIRST/)
+  const { tools } = await client.listTools()
+  const names = tools.map((t) => t.name)
+  for (const n of ['motionbase_start_here', 'motionbase_catalog_backlog', 'motionbase_catalog_draft_run']) assert.ok(names.includes(n), n)
+  assert.match(tools.find((t) => t.name === 'motionbase_start_here').description, /CALL THIS FIRST/)
+})
+
+test('start_here renders a compact numbered checklist and marks human steps', async () => {
+  const r = await client.callTool({ name: 'motionbase_start_here', arguments: {} })
+  assert.equal(r.content[0].text, '1. 5 videos are not cataloged. (tool: motionbase_catalog_draft_run)\n2. ASK THE HUMAN: Draft run #4 awaits approval. (to check progress: motionbase_catalog_report)')
+  assert.equal(seen.at(-1).url, '/api/agent/v1/start-here')
+})
+
+test('backlog and draft_run call the catalog endpoints and drafts carry only given options', async () => {
+  await client.callTool({ name: 'motionbase_catalog_backlog', arguments: {} })
+  assert.deepEqual([seen.at(-1).method, seen.at(-1).url], ['GET', '/api/agent/v1/catalog/backlog'])
+  const r = await client.callTool({ name: 'motionbase_catalog_draft_run', arguments: { limit: 20 } })
+  assert.deepEqual([seen.at(-1).method, seen.at(-1).url], ['POST', '/api/agent/v1/catalog/draft'])
+  assert.deepEqual(JSON.parse(seen.at(-1).body), { limit: 20 })
+  assert.equal(JSON.parse(r.content[0].text).state, 'paused')
 })

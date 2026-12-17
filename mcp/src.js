@@ -5,6 +5,8 @@ import { z } from 'zod'
 const text = (obj) => ({ content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }] })
 const fail = (msg) => ({ isError: true, content: [{ type: 'text', text: msg }] })
 
+const INSTRUCTIONS = 'MotionBase is a video library with an AI cataloging queue. Call motionbase_start_here FIRST in every session: it lists, in priority order, what needs doing now and the exact tool for each step, and says when to ask the human instead. Do what it says without further instructions. Never start model work on a draft run; only the human approves drafts.'
+
 /**
  * Thin MCP wrapper over the MotionBase Agent API. `env` supplies MOTIONBASE_URL and MOTIONBASE_TOKEN;
  * `fetchImpl` is injectable for tests.
@@ -38,13 +40,26 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     return res.json()
   }
 
-  const server = new McpServer({ name: 'motionbase', version: '0.12.0' })
+  const server = new McpServer({ name: 'motionbase', version: '0.12.0' }, { instructions: INSTRUCTIONS })
   const tool = (name, description, shape, handler) =>
-    (!env.MOTIONBASE_CATALOG_ONLY || name.startsWith('motionbase_catalog_') || ['motionbase_taxonomy','motionbase_status'].includes(name)) &&
+    (!env.MOTIONBASE_CATALOG_ONLY || name.startsWith('motionbase_catalog_') || ['motionbase_taxonomy','motionbase_status','motionbase_start_here'].includes(name)) &&
     server.registerTool(name, { description, inputSchema: shape }, async (args) => {
       try { return await handler(args) } catch (err) { return fail(err.message) }
     })
 
+  tool('motionbase_start_here', 'CALL THIS FIRST. Checks the live library and returns a short prioritised checklist of what needs doing now, with the exact next tool for each step. Steps marked ASK THE HUMAN need an administrator in the MotionBase UI. Says so when nothing needs doing.', {},
+    async () => {
+      const r = await call('GET', '/start-here')
+      if (r.all_clear) return text(r.message)
+      return text(r.steps.map(s => `${s.n}. ${s.who === 'human' ? 'ASK THE HUMAN: ' : ''}${s.say}${s.tool ? ` (${s.who === 'human' ? 'to check progress' : 'tool'}: ${s.tool})` : ''}`).join('\n'))
+    })
+  tool('motionbase_catalog_backlog', 'Read-only: how many videos have no done or review catalog item at their current media revision (count, total duration in seconds, how many already wait in a run, a few sample filenames). Use it after new videos arrive.', {},
+    async () => text(await call('GET', '/catalog/backlog')))
+  tool('motionbase_catalog_draft_run', 'Queue uncataloged videos as a DRAFT run. A draft never starts: it is paused until an administrator presses Resume in AI Catalog, so you cannot spend model budget. Skips videos already cataloged or queued (exclude_completed defaults to true). Only one draft may be open; tell the human to approve it, then use motionbase_catalog_runs to find it active. The worker default model is gpt-6.3-astra.',
+    {name:z.string().max(120).optional(),scope:z.enum(['all','untagged','folder','ids']).optional(),folder:z.number().int().positive().optional(),file_ids:z.array(z.number().int().positive()).optional(),
+      limit:z.number().int().positive().optional().describe('Cap the run, e.g. a pilot'),exclude_completed:z.boolean().optional().describe('Default true'),min_duration:z.number().nonnegative().optional(),max_duration:z.number().nonnegative().optional(),
+      max_bytes:z.number().int().positive().optional(),generate_moments:z.boolean().optional(),require_coverage:z.boolean().optional(),token_budget:z.number().int().positive().optional()},
+    async a => text(await call('POST','/catalog/draft',{body:a})))
   tool('motionbase_catalog_runs', 'List video catalog runs and progress. Choose the user-requested run, then read motionbase_taxonomy for category policies and style guide.', {},
     async () => text(await call('GET','/catalog')))
   tool('motionbase_catalog_next', 'Claim one original video. Download the URL in a single GET to a temporary file and use video understanding across its entire duration, including audio. Never substitute stills. If unavailable submit failed. Waiting means another lease is active.',
@@ -76,7 +91,7 @@ export function createServer(env = process.env, fetchImpl = fetch) {
     })
 
   tool('motionbase_status',
-    'Start here. Counts of pending / needs-review / reviewed / untagged videos in the MotionBase library, and whether frame extraction is available.',
+    'Counts of pending / needs-review / reviewed / untagged videos in the MotionBase library, and whether frame extraction is available.',
     {}, async () => text(await call('GET', '/status')))
 
   tool('motionbase_taxonomy',

@@ -1,4 +1,4 @@
-import { planSelection } from '../services/catalogSelection.js'
+import { planSelection, backlog } from '../services/catalogSelection.js'
 import { momentsEnabled } from '../services/moments.js'
 import { undoPlan } from '../services/catalogUndo.js'
 import { results, report } from '../services/catalogReport.js'
@@ -9,6 +9,7 @@ import { requireAdmin } from '../middleware/session.js'
 import { actorFromReq } from '../services/history.js'
 import {
   startRun,
+  draftRun,
   control,
   editDescription,
   summary,
@@ -90,6 +91,8 @@ agentCatalog.get('/', (req, res) => {
       .map((r) => summary(db, r.id)),
   )
 })
+agentCatalog.get('/backlog', (req, res) => res.json(backlog(getDb())))
+agentCatalog.post('/draft', (req, res) => res.json(draftRun(getDb(), req.body, req.agent)))
 agentCatalog.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query, { agent: true })))
 agentCatalog.post('/next', (req, res) =>
   res.json(

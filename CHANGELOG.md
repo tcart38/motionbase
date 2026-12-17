@@ -4,6 +4,11 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- Agents can start from `motionbase_start_here` (also `GET /api/agent/v1/start-here`): the MCP server now tells every client to call it first, and it returns a short prioritised checklist (setup gaps, uncataloged backlog, drafts awaiting approval, active runs, reviews, failed videos, failed imports) with the exact next tool and which steps need a human. New `motionbase_catalog_backlog` (`GET /catalog/backlog`) counts uncataloged videos, and `motionbase_catalog_draft_run` (`POST /catalog/draft`) queues them as a paused draft run that only an administrator can approve, so an agent cannot spend model budget on its own.
+- `CATALOG_AUTO_DRAFT_MIN=N` (off by default) drafts a catalog run after a scan once N videos are uncataloged and no run is open. It never starts the run.
+- `catalog_worker.py --follow` keeps serving approved runs and polls for the next one instead of exiting when a queue drains.
+
 ### Security
 - Protected routes require login regardless of path casing. Web writes check origins even with login off, and the server no longer grants open CORS access. First setup creates only one admin. `TRUST_PROXY` now counts hops, with `true` meaning one.
 - File renames reject unsafe or occupied names and web edits roll back on failure. Only admins can remove missing records, and the file must still be absent.

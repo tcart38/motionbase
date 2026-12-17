@@ -95,6 +95,7 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file_url`; set this explicitly behind a proxy for a stable public address. |
 | `EXPORT_DIR`    | `$DATA_DIR/exports` | Where server-side [export jobs](docs/EXPORT.md) write. Must not be inside `MEDIA_DIR`. |
 | `FRAME_CONCURRENCY` | `2`   | Max simultaneous `ffmpeg` processes for agent frame/contact-sheet extraction. |
+| `CATALOG_AUTO_DRAFT_MIN` | `0` | After a scan, create a paused [catalog](docs/CATALOG_WORKER.md#keeping-up-with-new-videos) draft run once this many videos are uncataloged and no run is open. An administrator still approves it. `0` disables it. |
 | `NODE_ENV`      | —       | Set to `production` in the Docker image; enables serving the built frontend. |
 
 ### Data persistence

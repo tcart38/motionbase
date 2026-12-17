@@ -3,6 +3,7 @@ import path from 'path'
 import { config } from '../config.js'
 import { getDb } from '../db/index.js'
 import { recordEvent } from './history.js'
+import { autoDraft } from './catalog.js'
 import { probeVideo, probeImage, generateThumbnail } from './ffprobe.js'
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.wmv', '.flv', '.mxf'])
@@ -34,7 +35,11 @@ export function getScanState() {
 // folder and calls index(filepath, claim) for each, under the same lock, so a full scan never sees a partial
 // copy or claims an import before it is attributed.
 export function runScanAndWait(publish) {
-  const next = (activeScan || Promise.resolve()).catch(() => {}).then(() => scan(publish)).finally(() => {
+  const next = (activeScan || Promise.resolve()).catch(() => {}).then(async () => {
+    const result = await scan(publish)
+    try { autoDraft(getDb(), config.catalogAutoDraftMin) } catch (err) { console.error('Catalog auto draft:', err.message) }
+    return result
+  }).finally(() => {
     if (activeScan === next) activeScan = null
   })
   activeScan = next

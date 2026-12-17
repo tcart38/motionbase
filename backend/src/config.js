@@ -21,6 +21,8 @@ export const config = {
   },
   get allowPrivateImports() { return ['1', 'true'].includes(process.env.ALLOW_PRIVATE_IMPORTS?.toLowerCase()) },
   get cookiesPath() { return path.join(this.dataDir, 'cookies.txt') },
+  // After a scan, draft a catalog run (never started) once this many videos are uncataloged. 0 or unset: off.
+  get catalogAutoDraftMin() { return Math.max(0, int('CATALOG_AUTO_DRAFT_MIN', 0) || 0) },
   get scanInterval() { return int('SCAN_INTERVAL', 30) },
   get isProd() { return process.env.NODE_ENV === 'production' },
   get frameConcurrency() { return Math.max(1, int('FRAME_CONCURRENCY', 2)) },

@@ -136,7 +136,46 @@ function sample(rows, seed, dimensions) {
   return ranked.sort((a, b) => a.round - b.round || a.order.localeCompare(b.order)).map((x) => x.f)
 }
 
+// Items that finished (done or review) at the file's current media revision, in runs that were not undone.
+export const completedAtRevision = `FROM catalog_items i
+    JOIN catalog_runs r ON r.id=i.run_id JOIN files f ON f.id=i.file_id AND f.media_rev=i.revision
+    WHERE i.state IN ('done','review') AND r.state!='undone'`
+
 export const outstanding = `(i.state IN ('pending','watching') OR (i.state='failed' AND ${retryable}))`
+
+// What a catalog run needs before it can produce a sensible vocabulary.
+export function setupWarnings({ taxonomy, style_guide }) {
+  const warnings = []
+  if (!style_guide.trim()) warnings.push('The style guide is empty. Set naming rules before analysis.')
+  for (const c of taxonomy.filter((c) => !c.is_system)) {
+    if (!c.tags.length)
+      warnings.push(c.catalog_policy === 'locked' ? c.name + ' is locked and has no tags.' : c.name + ' has no tags.')
+    if (!c.description?.trim()) warnings.push(c.name + ' has no description.')
+  }
+  return warnings
+}
+
+// Videos with no done or review item at their current media revision. `queued` ones already wait in a run.
+export function backlog(db) {
+  const rows = db
+    .prepare(
+      `SELECT f.id,f.filename,f.duration,EXISTS(SELECT 1 FROM catalog_items i
+        JOIN catalog_runs r ON r.id=i.run_id WHERE i.file_id=f.id AND i.revision=f.media_rev
+        AND r.state!='undone' AND ${outstanding}) queued
+      FROM files f WHERE f.file_type='video' AND f.is_missing=0 AND f.deleted_at IS NULL
+      AND f.id NOT IN (SELECT i.file_id ${completedAtRevision}) ORDER BY f.id`,
+    )
+    .all()
+  const waiting = rows.filter((f) => !f.queued)
+  return {
+    videos: rows.length,
+    total_duration: rows.reduce((sum, f) => sum + (f.duration > 0 ? f.duration : 0), 0),
+    unknown_duration: rows.filter((f) => !(f.duration > 0)).length,
+    queued: rows.length - waiting.length,
+    unqueued: waiting.length,
+    sample: waiting.slice(0, 5).map((f) => ({ file_id: f.id, filename: f.filename })),
+  }
+}
 
 export function planSelection(db, o) {
   validate(db, o)
@@ -169,11 +208,7 @@ export function planSelection(db, o) {
     .all()
   const prior = new Map(
     db
-      .prepare(
-        `SELECT i.file_id,max(i.moments_analyzed) analyzed FROM catalog_items i
-    JOIN catalog_runs r ON r.id=i.run_id JOIN files f ON f.id=i.file_id AND f.media_rev=i.revision
-    WHERE i.state IN ('done','review') AND r.state!='undone' GROUP BY i.file_id`,
-      )
+      .prepare(`SELECT i.file_id,max(i.moments_analyzed) analyzed ${completedAtRevision} GROUP BY i.file_id`)
       .all()
       .map((f) => [f.file_id, f]),
   )
@@ -243,14 +278,8 @@ export function planSelection(db, o) {
     basis: o.unit_cost != null ? 'manual' : stats.rate != null ? 'reported' : 'estimated',
   }
   const selection_hash = digest(selected.map((f) => [f.id, f.media_rev, f.duration, f.file_size]))
-  const warnings = []
   const snapshot = { taxonomy: buildTaxonomy(db).categories, style_guide: getStyleGuide(db) }
-  if (!snapshot.style_guide.trim()) warnings.push('The style guide is empty. Set naming rules before analysis.')
-  for (const c of snapshot.taxonomy.filter((c) => !c.is_system)) {
-    if (!c.tags.length)
-      warnings.push(c.catalog_policy === 'locked' ? c.name + ' is locked and has no tags.' : c.name + ' has no tags.')
-    if (!c.description?.trim()) warnings.push(c.name + ' has no description.')
-  }
+  const warnings = setupWarnings(snapshot)
   if (
     !db
       .prepare(
