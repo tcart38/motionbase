@@ -1,4 +1,5 @@
-import { createWriteStream, promises as fs } from 'fs'
+import { createHash } from 'crypto'
+import { createReadStream, createWriteStream, promises as fs } from 'fs'
 import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
 import { spawn } from 'child_process'
@@ -17,16 +18,42 @@ export function isLinkedInUrl(url) {
 
 const unescapeHtml = (s) => String(s).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const asArray = (v) => (Array.isArray(v) ? v : v ? [v] : [])
-const urlKey = (u) => { try { const x = new URL(u); return x.origin + x.pathname } catch { return u } }
+// One video is served in several renditions under the same asset id, so compare by that when there is one.
+const urlKey = (u) => { try { const x = new URL(u); return /\/(?:vid|image)\/v2\/([^/]+)\//.exec(x.pathname)?.[1] ?? x.origin + x.pathname } catch { return u } }
+
+// Outermost <tag> elements whose opening tag matches, allowing for nesting.
+function elements(html, tag, opening) {
+  const found = []
+  let depth = 0, start = 0
+  for (const m of html.matchAll(new RegExp(`<(/?)${tag}\\b[^>]*>`, 'gi'))) {
+    if (!depth) {
+      if (!m[1] && opening.test(m[0])) { depth = 1; start = m.index }
+    } else if (!(depth += m[1] ? -1 : 1)) found.push(html.slice(start, m.index + m[0].length))
+  }
+  return found
+}
 
 /**
- * Everything downloadable in a LinkedIn post page, in page order, plus the post's details.
+ * The part of the page that is the requested post. A logged-out post page goes on to list other posts
+ * ("more from this author", recommendations), each in its own <article data-activity-urn>, and comments.
+ * Returns null when the page has no such card.
+ */
+function ownPost(html, url) {
+  const cards = elements(html, 'article', /data-activity-urn=/)
+  const ids = String(url ?? '').match(/\d{10,}/g) ?? []
+  const card = cards.find((c) => ids.some((id) => c.slice(0, c.indexOf('>')).includes(id))) ?? cards[0]
+  if (!card) return null
+  return elements(card, 'section', /class="comment[\s"]/).reduce((rest, comment) => rest.replace(comment, ''), card)
+}
+
+/**
+ * The post's own downloadable media, in page order, plus its details.
  * yt-dlp's LinkedIn extractor only understands a post with exactly one <video>, so posts with
  * several videos or animated GIFs fail ("Unable to extract video"). The logged-out page exposes
  * them as <video data-sources> tags and as JSON-LD (VideoObject.contentUrl / SocialMediaPosting.image).
- * Returns { items: [{ url, kind: 'video'|'image' }], post: { author, author_url, date, description, source, postId } }.
+ * Returns { items: [{ url, kind: 'video'|'image' }], scoped, post: { author, author_url, date, description, source, postId } }.
  */
-export function extractLinkedInPost(html) {
+export function extractLinkedInPost(html, url) {
   const items = []
   const seen = new Set()
   const add = (url, kind) => {
@@ -38,7 +65,11 @@ export function extractLinkedInPost(html) {
   }
   const post = {}
 
-  for (const m of String(html).matchAll(/<video\b[^>]*>/gi)) {
+  const own = ownPost(String(html), url)
+  let tags = [...(own ?? String(html)).matchAll(/<video\b[^>]*>/gi)]
+  // Without a post card, several players cannot be told apart from other posts' videos: trust only the JSON-LD.
+  if (!own && tags.length > 1) tags = []
+  for (const m of tags) {
     const tag = m[0]
     const ds = /data-sources="([^"]*)"/i.exec(tag)
     if (ds) {
@@ -75,7 +106,7 @@ export function extractLinkedInPost(html) {
   if (!post.source && og) post.source = unescapeHtml(og[1])
   const idm = /(?:activity|ugcPost|share)[-:](\d{10,})/.exec(post.source || '') || /urn:li:(?:activity|ugcPost|share):(\d{10,})/.exec(html)
   post.postId = idm ? idm[1] : null
-  return { items, post }
+  return { items, post, scoped: !!own }
 }
 
 const safeName = (s, max = 80) => String(s || '')
@@ -103,17 +134,20 @@ function convertGifToMp4(src, dest) {
 /**
  * Download every video / animated GIF of a LinkedIn post into mediaDir. GIFs become MP4 so they get a
  * thumbnail, duration and frame stepping like any other clip (the GIF is kept if ffmpeg is unavailable).
- * Keep a standalone image but skip stills in multi-item posts. Returns [{ filename }] for the files written.
+ * Keep a standalone image but skip stills in multi-item posts. Returns [{ filename, n }] with a `failed` count for the files written.
  */
-export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, tmpDir, send = () => {}, fetchImpl, signal, convert = convertGifToMp4 }) {
+export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, tmpDir, only, send = () => {}, fetchImpl, signal, convert = convertGifToMp4 }) {
   await fs.mkdir(tmpDir, { recursive: true })
   const total = items.length
   const label = safeName(post.description, 70) || (post.author ? `LinkedIn post by ${safeName(post.author, 40)}` : 'LinkedIn post')
   const idPart = post.postId || String(Date.now())
   const out = []
+  out.failed = 0
+  const hashes = new Set()
   let skipped = 0
   for (let i = 0; i < items.length; i++) {
     const n = i + 1
+    if (only && !only.includes(n)) continue
     const tmp = path.join(tmpDir, `${idPart}-${n}.part`)
     try {
       send(`Downloading item ${n} of ${total}…`)
@@ -136,6 +170,11 @@ export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, t
           yield chunk
         }
       }, createWriteStream(tmp))
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(tmp)) hash.update(chunk)
+      const digest = hash.digest('hex')
+      if (hashes.has(digest)) { await fs.rm(tmp, { force: true }); send(`Skipped item ${n} (same file as an earlier one)`); continue }
+      hashes.add(digest)
 
       const stem = `[${idPart}${total > 1 ? `-${n}` : ''}] ${label}${total > 1 ? ` (${n} of ${total})` : ''}`
       let ext = still ? `.${still[1]}` : isGif ? '.gif' : '.mp4'
@@ -154,10 +193,11 @@ export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, t
       await fs.rename(tmp, path.join(mediaDir, finalName)).catch(async () => {
         await fs.copyFile(tmp, path.join(mediaDir, finalName)); await fs.rm(tmp, { force: true })
       })
-      out.push({ filename: finalName })
+      out.push({ filename: finalName, n })
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {})
       signal?.throwIfAborted()
+      out.failed++
       send(`Item ${n} failed: ${err.message}`)
     }
   }

@@ -321,7 +321,7 @@ test('import from a pasted list or CSV, and multi-video posts', { skip: !hasFfmp
   const origDl = hooks.download, origPage = hooks.fetchPage, origPost = hooks.downloadPost
   hooks.download = async (url, { outputDir }) => { const d = path.join(outputDir, `[${path.basename(url)}] clip.mp4`); copyFileSync(path.join(fx, 'one.mp4'), d); return { ok: true, filepath: d } }
   const video = (n) => `<video data-sources="[{&quot;src&quot;:&quot;https://m.test/${n}.mp4&quot;,&quot;type&quot;:&quot;video/mp4&quot;}]"></video>`
-  hooks.fetchPage = async (url) => { if (url.includes('multi')) return { finalUrl: url, html: video(1) + video(2) + '<script type="application/ld+json">{"@type":"VideoObject","creator":{"name":"Poster P"},"description":"A post"}</script>' }; throw new Error('offline') }
+  hooks.fetchPage = async (url) => { if (url.includes('multi')) return { finalUrl: url, html: '<article data-activity-urn="urn:li:activity:9">' + video(1) + video(2) + '</article><script type="application/ld+json">{"@type":"VideoObject","creator":{"name":"Poster P"},"description":"A post"}</script>' }; throw new Error('offline') }
   hooks.downloadPost = async ({ mediaDir }) => {
     copyFileSync(path.join(fx, 'one.mp4'), path.join(mediaDir, '[9] part 1.mp4')); copyFileSync(path.join(fx, 'two.mp4'), path.join(mediaDir, '[9] part 2.mp4'))
     return [{ filename: '[9] part 1.mp4', notes: 'Item 1 of 2' }, { filename: '[9] part 2.mp4', notes: 'Item 2 of 2' }]
