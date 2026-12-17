@@ -14,11 +14,14 @@ const dialogOpen = () => !!document.querySelector('[role=dialog][data-open], [ro
  *  - 'mod+x' is Cmd on macOS and Ctrl elsewhere; it also works while typing in a field.
  *  - 'g l' is a two-key chord (second key within one second).
  *  - Plain keys and chords are ignored while typing, while a dialog is open, or with Ctrl/Cmd/Alt held.
+ * - Held keys do not repeat, except keys listed in the `repeat` option.
  * Handlers receive the KeyboardEvent. Bindings may change between renders without re-subscribing.
  */
-export function useHotkeys(bindings, { enabled = true } = {}) {
+export function useHotkeys(bindings, { enabled = true, repeat = [] } = {}) {
   const ref = useRef(bindings)
   ref.current = bindings
+  const repeatRef = useRef(repeat)
+  repeatRef.current = repeat
 
   useEffect(() => {
     if (!enabled) return undefined
@@ -27,9 +30,10 @@ export function useHotkeys(bindings, { enabled = true } = {}) {
     const clear = () => { pending = null; clearTimeout(timer) }
 
     const onKey = (e) => {
-      if (e.defaultPrevented || e.repeat || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
+      if (e.defaultPrevented || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
       const map = ref.current
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+      if (e.repeat && !repeatRef.current.includes(key)) return
 
       if (e.metaKey || e.ctrlKey) {
         const fn = !e.altKey && map[`mod+${key}`]

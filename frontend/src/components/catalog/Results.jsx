@@ -1,0 +1,274 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { RiArrowRightUpLine } from '@remixicon/react'
+import { Button } from '@/components/ui/button.jsx'
+import { Textarea } from '@/components/ui/textarea.jsx'
+import LoadError from '@/components/LoadError.jsx'
+import { Coverage, select } from '@/components/catalog/Report.jsx'
+import { MomentReview } from '@/components/catalog/Review.jsx'
+import { catalog } from '@/api/client.js'
+
+export const labels = {
+  pending: 'Queued',
+  watching: 'In progress',
+  done: 'Cataloged',
+  review: 'Needs review',
+  failed: 'Failed',
+}
+
+function ReviewOptions({ suggestions, review, busy, initial }) {
+  const [description, setDescription] = useState(initial ?? '')
+  const [actions, setActions] = useState({})
+  return (
+    <>
+      <label className="grid gap-1">
+        AI description
+        <Textarea value={description} maxLength={2000} onChange={(e) => setDescription(e.target.value)} />
+        <span className="text-muted-foreground">Clear to discard. The original caption stays unchanged.</span>
+      </label>
+      {suggestions.map((tag, i) => (
+        <div key={i} className="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {tag.category} / {tag.name} · {tag.confidence == null ? 'Unscored' : Math.round(tag.confidence * 100) + '%'}
+            {tag.near && <span className="block text-muted-foreground">Similar to {tag.near}</span>}
+            {tag.evidence && <span className="block text-muted-foreground">{tag.evidence}</span>}
+          </span>
+          <select
+            aria-label={'Decision for ' + tag.name}
+            className={select}
+            value={actions[i] || 'skip'}
+            onChange={(e) => setActions({ ...actions, [i]: e.target.value })}
+          >
+            <option value="skip">Skip</option>
+            {tag.near && <option value="merge">Use {tag.near} and remember</option>}
+            <option value="accept">Apply {tag.name}</option>
+          </select>
+        </div>
+      ))}
+      <Button
+        variant="outline"
+        disabled={busy}
+        onClick={() =>
+          review(
+            suggestions.map((_, i) => actions[i] || 'skip'),
+            description.trim() || null,
+          )
+        }
+      >
+        Save decisions
+      </Button>
+    </>
+  )
+}
+
+function Description({ item, run, send, busy }) {
+  const [edit, setEdit] = useState(null)
+  const editable = !item.changed && item.status === 'done' && run.state !== 'undone'
+  if (edit && editable) {
+    const ai_description = edit.value.trim() || null
+    const changed = edit.previous !== item.ai_description
+    return (
+      <div className="space-y-2">
+        <label className="grid gap-1">
+          AI description
+          <Textarea value={edit.value} maxLength={2000} onChange={(e) => setEdit({ ...edit, value: e.target.value })} />
+        </label>
+        <p className="text-muted-foreground">Clear to discard. Edits are preserved on undo.</p>
+        {changed && <p role="alert">The description changed. Reopen the editor to see the latest version.</p>}
+        <Button
+          variant="outline"
+          disabled={busy || changed || ai_description === edit.previous}
+          onClick={() =>
+            send('/' + run.id + '/description/' + item.file_id, { ai_description, previous: edit.previous }, () =>
+              setEdit(null),
+            )
+          }
+        >
+          {ai_description ? 'Save description' : 'Discard description'}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setEdit(null)}>
+          Cancel
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <>
+      {item.ai_description && (
+        <p>
+          <strong>AI description</strong>
+          {!!item.description_edited && ' (edited)'} · {item.ai_description}
+        </p>
+      )}
+      {editable && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setEdit({ previous: item.ai_description, value: item.ai_description ?? '' })}
+        >
+          {item.ai_description ? 'Edit description' : 'Add description'}
+        </Button>
+      )}
+    </>
+  )
+}
+
+export default function Results({ run, send, busy, momentsEnabled }) {
+  const [audition, setAudition] = useState(null)
+  const [filter, setFilter] = useState('')
+  const [pages, setPages] = useState([0])
+  const after = pages.at(-1)
+  const { data, error, refetch } = useQuery({
+    queryKey: ['catalog', run.id, filter, after],
+    queryFn: () => catalog('/' + run.id + '/items?state=' + filter + '&after=' + after),
+    refetchInterval: 5000,
+  })
+  return (
+    <section>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <h2 className="text-sm font-semibold">Videos</h2>
+        <select
+          className={select}
+          aria-label="Filter results"
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value)
+            setPages([0])
+          }}
+        >
+          <option value="">All results</option>
+          <option value="moments">Pending Moment decisions</option>
+          {Object.entries(labels).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </div>
+      {error && <LoadError title="Could not load results" error={error} retry={refetch} />}
+      {!error && data?.items.length === 0 && <p className="py-5 text-muted-foreground">No matching videos.</p>}
+      {audition && <MomentReview item={audition} run={run} close={() => setAudition(null)} />}
+      <ul className="divide-y">
+        {data?.items.map((item) => {
+          const suggestions = JSON.parse(item.proposals || '[]')
+          const result = JSON.parse(item.result || '{}')
+          const reviewing = item.status === 'review' && !item.changed && run.state !== 'undone'
+          const review = (choices, ai_description) =>
+            send('/' + run.id + '/review/' + item.file_id, { approve: true, choices, ai_description })
+          return (
+            <li key={item.file_id} className="space-y-2 py-3 [overflow-wrap:anywhere]">
+              <div className="flex items-center justify-between gap-4">
+                <Link className="flex min-w-0 items-center gap-1 hover:underline" to={'/player/' + item.file_id}>
+                  <span className="truncate">
+                    #{item.file_id} · {item.filename}
+                  </span>
+                  <RiArrowRightUpLine className="size-3 shrink-0" />
+                </Link>
+                <span
+                  className={'shrink-0 ' + (item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}
+                >
+                  {labels[item.status]}
+                </span>
+              </div>
+              {!!item.changed && (
+                <p className="text-destructive">
+                  Original media changed or unavailable. Results refer to the earlier revision.
+                </p>
+              )}
+              {item.failure_code && (
+                <p className="text-destructive">
+                  {item.failure_code === 'media_changed'
+                    ? 'Media changed · include in next run'
+                    : 'Failure · ' + item.failure_code}
+                </p>
+              )}
+              {item.status === 'watching' && (
+                <p>
+                  Leased by {item.owner} until {new Date(item.expires).toLocaleString()}
+                </p>
+              )}
+              <Coverage item={item} />
+              {result.warnings?.map((warning, i) => (
+                <p className="font-medium" key={i}>
+                  {warning}
+                </p>
+              ))}
+              {!reviewing && <Description item={item} run={run} send={send} busy={busy} />}
+              {!!result.scores?.length && (
+                <details>
+                  <summary className="cursor-pointer">Tag confidence and evidence ({result.scores.length})</summary>
+                  {result.scores.map((score, i) => (
+                    <p className="mt-1" key={i}>
+                      <strong>{score.label}</strong> ·{' '}
+                      {score.confidence == null ? 'Unscored' : Math.round(score.confidence * 100) + '%'}
+                      {score.evidence && ' · ' + score.evidence}
+                    </p>
+                  ))}
+                </details>
+              )}
+              {item.evidence && (
+                <p className="break-words text-muted-foreground">
+                  {[item.owner, item.model, item.evidence].filter(Boolean).join(' · ')}
+                </p>
+              )}
+              {!!result.added?.length && <p>Added · {result.added.join(', ')}</p>}
+              {!!result.accepted?.length && <p>Approved · {result.accepted.join(', ')}</p>}
+              {!!result.conflicts?.length && <p>Kept existing selection instead of {result.conflicts.join(', ')}</p>}
+              {reviewing && (
+                <ReviewOptions suggestions={suggestions} review={review} busy={busy} initial={item.ai_description} />
+              )}
+              {!!item.moment_decisions?.length && (
+                <details>
+                  <summary className="cursor-pointer">Moment decisions · Run #{run.id}</summary>
+                  {item.moment_decisions.map((m) => (
+                    <p key={m.proposal_id} className="mt-1">
+                      {m.decision} ·{' '}
+                      {m.deleted_at ? (
+                        'Deleted'
+                      ) : (
+                        <Link
+                          className="underline"
+                          to={'/player/' + item.file_id + '?start_ms=' + m.start_ms + '&end_ms=' + m.end_ms}
+                        >
+                          {m.title}
+                        </Link>
+                      )}
+                    </p>
+                  ))}
+                </details>
+              )}
+              {!!item.moments_analyzed && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-muted-foreground">
+                    Moments · {item.moments.proposed} proposed · {item.moments.pending} pending ·{' '}
+                    {item.moments.accepted} accepted · {item.moments.rejected} rejected
+                  </span>
+                  {momentsEnabled &&
+                    run.state !== 'undone' &&
+                    (item.moments.pending > 0 || item.moments.rejected > 0) && (
+                      <Button variant="outline" onClick={() => setAudition(item)}>
+                        Review Moments
+                      </Button>
+                    )}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        {pages.length > 1 && (
+          <Button variant="outline" onClick={() => setPages(pages.slice(0, -1))}>
+            Previous
+          </Button>
+        )}
+        {data?.more && (
+          <Button variant="outline" onClick={() => setPages([...pages, data.items.at(-1).file_id])}>
+            Next 50
+          </Button>
+        )}
+      </div>
+    </section>
+  )
+}

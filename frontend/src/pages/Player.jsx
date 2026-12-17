@@ -1,18 +1,15 @@
-import PageHeader from '@/components/PageHeader.jsx'
-import VideoInsights from '@/components/VideoInsights.jsx'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import PlayerHeader from '@/components/player/PlayerHeader.jsx'
+import InfoList from '@/components/player/FileInfo.jsx'
+import { GroupStrip, GroupInfo, clipsOf } from '@/components/player/GroupPanels.jsx'
+import VideoInsights from '@/components/player/VideoInsights.jsx'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiCloseLine, RiDownloadLine, RiImageLine, RiPencilLine,
-  RiStarFill, RiStarLine, RiCheckDoubleLine, RiFolderLine, RiFolderTransferLine, RiDeleteBinLine, RiSparklingLine,
-  RiMoreLine, RiStackLine, RiLayoutGridLine, RiArrowLeftSLine, RiArrowRightSLine,
+  RiArrowRightLine, RiCloseLine, RiImageLine, RiCheckDoubleLine, RiFolderTransferLine,
 } from '@remixicon/react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button.jsx'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx'
 import { Kbd } from '@/components/ui/kbd.jsx'
-import { Input } from '@/components/ui/input.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.jsx'
@@ -20,243 +17,43 @@ import { ScrollArea } from '@/components/ui/scroll-area.jsx'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable.jsx'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty.jsx'
 import { useDefaultLayout } from 'react-resizable-panels'
-import VideoPlayer from '@/components/VideoPlayer.jsx'
-import TagEditor from '@/components/TagEditor.jsx'
-import NotesEditor, { SaveIndicator } from '@/components/NotesEditor.jsx'
-import HistoryPanel from '@/components/HistoryPanel.jsx'
-import MomentsPanel, { momentsKey } from '@/components/MomentsPanel.jsx'
-import { proposalsKey } from '@/components/SuggestionsPanel.jsx'
+import VideoPlayer from '@/components/player/VideoPlayer.jsx'
+import TagEditor from '@/components/tags/TagEditor.jsx'
+import NotesEditor, { SaveIndicator } from '@/components/player/NotesEditor.jsx'
+import HistoryPanel from '@/components/player/HistoryPanel.jsx'
+import MomentsPanel from '@/components/player/MomentsPanel.jsx'
 import { readRangeParams, withoutRange, formatMs } from '@/lib/moments.js'
-import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
-import { getFile, getGroup, getNextFile, patchFile, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup, streamUrl, thumbnailUrl, downloadUrl, getSettings, getMoments, getProposals } from '@/api/client.js'
+import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
+import { getNextFile, streamUrl, thumbnailUrl } from '@/api/client.js'
 import { useFolders } from '@/hooks/useFolders.js'
+import { usePlayerData } from '@/hooks/usePlayerData.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
 import { useIsMobile } from '@/hooks/use-mobile.js'
 import { folderPath } from '@/lib/folders.js'
-import { useAuth } from '@/context/AuthContext.jsx'
-import { sourceLabel } from '@/lib/people.js'
-import { cn } from '@/lib/utils.js'
-
-function formatBytes(bytes) {
-  if (!bytes) return null
-  const units = ['B', 'KB', 'MB', 'GB']
-  let val = bytes
-  let i = 0
-  while (val >= 1024 && i < units.length - 1) { val /= 1024; i++ }
-  return `${val.toFixed(i === 0 || val >= 10 ? 0 : 1)} ${units[i]}`
-}
-
-function InfoList({ file, folderLabel, onMove, groupSection }) {
-  const { enabled } = useAuth()
-  const rows = [
-    ['Type', file.file_type],
-    ['Dimensions', file.width ? `${file.width}×${file.height}` : '—'],
-    ['Duration', file.duration ? `${file.duration.toFixed(2)}s` : '—'],
-    ['Size', formatBytes(file.file_size) ?? '—'],
-    ['Frame rate', file.fps ? `${Math.round(file.fps * 100) / 100} fps` : '—'],
-    ['Aspect ratio', file.aspect_ratio ?? '—'],
-    ['Added', file.date_added ? new Date(file.date_added.replace(' ', 'T') + 'Z').toLocaleDateString() : '—'],
-  ]
-  const uploadedBy = file.uploader
-    ? file.uploader.display_name
-    : file.upload_source ? sourceLabel(file.upload_source) : 'Unknown (before accounts)'
-  if (enabled || file.uploader || file.upload_source) rows.push(['Uploaded by', uploadedBy])
-  const reviewed = file.reviewed_at
-    ? `Reviewed${file.reviewed_by && file.reviewed_by !== 'user' ? ` (${file.reviewed_by})` : ''}`
-    : file.agent_reviewed_at ? 'Reviewed by AI, awaiting your confirmation' : 'Not reviewed yet'
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
-      {rows.map(([k, v]) => (
-        <React.Fragment key={k}>
-          <dt className="text-muted-foreground">{k}</dt>
-          <dd className={k === 'Uploaded by' ? undefined : 'font-mono'}>{v}</dd>
-        </React.Fragment>
-      ))}
-      <dt className="text-muted-foreground">Folder</dt>
-      <dd className="flex items-center gap-1.5">
-        <RiFolderLine className="size-3.5 text-muted-foreground" />
-        <span className="min-w-0 truncate">{folderLabel}</span>
-        <Button variant="ghost" size="xs" onClick={onMove}>Change</Button>
-      </dd>
-      <dt className="text-muted-foreground">Review</dt>
-      <dd>{reviewed}</dd>
-      {groupSection}
-    </dl>
-  )
-}
-
-// Undo of "Remove from group": put the clip back at its old position. When the group dissolved
-// (it needs two clips) it is created again in the same order.
-async function restoreMembership(gid, order, title) {
-  let exists = true
-  try { await getGroup(gid) } catch { exists = false }
-  if (!exists) { await createGroup(order, title); return }
-  await addToGroup(gid, order)
-  await updateGroup(gid, { order })
-}
-
-const clipsOf = (g) => (g?.members ?? []).filter((m) => !m.deleted_at)
-
-/** Thumbnail strip to move between the clips of a media group without leaving the Library context. */
-function GroupStrip({ group, currentId, onOpen }) {
-  const items = clipsOf(group)
-  const idx = items.findIndex((m) => String(m.id) === String(currentId))
-  const go = (d) => { if (items.length > 1 && idx !== -1) onOpen(items[(idx + d + items.length) % items.length].id) }
-  const stripRef = useRef(null)
-  useEffect(() => {
-    stripRef.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
-  }, [currentId, items.length])
-  useEffect(() => {
-    const onKey = (e) => {
-      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
-      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable=true], [role=dialog]')) return
-      e.preventDefault()
-      go(e.key === 'ArrowLeft' ? -1 : 1)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  })
-  if (items.length < 2 || idx === -1) return null
-  return (
-    <nav aria-label={`Clips in ${group.title}`} className="shrink-0 rounded-xl bg-card p-2 ring-1 ring-foreground/10" data-testid="group-strip">
-      <div className="mb-1.5 flex items-center gap-2 text-xs">
-        <RiStackLine className="size-3.5 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-medium" title={group.title}>{group.title}</span>
-        <span className="tabular-nums text-muted-foreground" aria-live="polite">Item {idx + 1} of {items.length}</span>
-        <Button variant="outline" size="icon-sm" onClick={() => go(-1)} aria-label="Previous item in group" title="Previous item (Alt+←)"><RiArrowLeftSLine /></Button>
-        <Button variant="outline" size="icon-sm" onClick={() => go(1)} aria-label="Next item in group" title="Next item (Alt+→)"><RiArrowRightSLine /></Button>
-      </div>
-      <ul ref={stripRef} className="flex gap-1.5 overflow-x-auto p-0.5">
-        {items.map((m, i) => (
-          <li key={m.id} className="shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpen(m.id)}
-              aria-label={`Item ${i + 1} of ${items.length}: ${m.filename}`}
-              aria-current={i === idx ? 'true' : undefined}
-              title={m.filename}
-              className={cn(
-                'relative block h-12 w-20 overflow-hidden rounded-md bg-muted outline-none ring-1 ring-foreground/10 focus-visible:ring-2 focus-visible:ring-ring',
-                i === idx ? 'ring-2 ring-primary' : 'opacity-70 hover:opacity-100'
-              )}
-            >
-              {thumbnailUrl(m) ? <img src={thumbnailUrl(m)} alt="" loading="lazy" draggable={false} className="size-full object-cover" /> : null}
-              <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 font-mono text-[0.6875rem] text-white">{i + 1}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  )
-}
-
-/** Info tab rows for a clip that belongs to a group: inline rename, remove from group, ungroup. */
-function GroupInfo({ file, group, onRename, onRemove, onUngroup }) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState(null)
-  const title = group?.title ?? file.group_title
-  const save = async () => {
-    const t = draft.trim()
-    if (!t || t === title) { setEditing(false); return }
-    try { await onRename(t); setEditing(false); setError(null) } catch (err) { setError(err.message) }
-  }
-  return (
-    <>
-      <dt className="text-muted-foreground">Group</dt>
-      <dd className="grid gap-1.5">
-        {editing ? (
-          <span className="flex items-center gap-1">
-            <Input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Group name" className="h-7"
-              onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false) }} />
-            <Button size="icon-sm" variant="ghost" onClick={save} aria-label="Save group name"><RiCheckLine /></Button>
-            <Button size="icon-sm" variant="ghost" onClick={() => setEditing(false)} aria-label="Cancel rename"><RiCloseLine /></Button>
-          </span>
-        ) : (
-          <span className="flex items-center gap-1">
-            <RiStackLine className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 truncate" title={title} data-testid="group-title">{title}</span>
-            <Button size="icon-sm" variant="ghost" onClick={() => { setDraft(title); setEditing(true) }} aria-label="Rename group"><RiPencilLine /></Button>
-          </span>
-        )}
-        {error && <span role="alert" className="text-destructive">{error}</span>}
-        <span className="flex flex-wrap gap-1.5">
-          <Button size="xs" variant="outline" onClick={onRemove}>Remove from group</Button>
-          <Button size="xs" variant="outline" onClick={onUngroup}><RiLayoutGridLine data-icon="inline-start" /> Ungroup</Button>
-        </span>
-      </dd>
-    </>
-  )
-}
 
 export default function Player() {
   const { id } = useParams()
-  const { isAdmin } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const qc = useQueryClient()
   const isMobile = useIsMobile()
   const bulk = useBulkActions()
+  const { file, isLoading, isError, momentsOn, momentData, suggestionCount, group, applyUpdate, groupActions } = usePlayerData(id)
   const { data: folderData } = useFolders()
   const [saveState, setSaveState] = useState('idle')
   const [tab, setTab] = useState('tags')
   const [moving, setMoving] = useState(false)
   const [nextLoading, setNextLoading] = useState(false)
 
-  const { data: file, isLoading, isError } = useQuery({ queryKey: ['file', id], queryFn: () => getFile(id) })
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: 60_000 })
-  const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
   // Moments: a selection being marked, the form draft, and saved ranges drawn on the timeline.
   const controllerRef = useRef(null)
   const [selection, setSelection] = useState(null)
   const [draft, setDraft] = useState(null)
-  const { data: momentData } = useQuery({ queryKey: momentsKey(id), queryFn: () => getMoments(id), enabled: momentsOn && file?.file_type === 'video' })
-  const { data: proposalData } = useQuery({ queryKey: proposalsKey(id), queryFn: () => getProposals(id), enabled: momentsOn && file?.file_type === 'video' })
-  const suggestionCount = proposalData?.pending_count ?? 0
   // A range in the URL (?start_ms=&end_ms=) belongs to the clip it was made for: next / back / group links drop it.
   const linkRange = useMemo(() => readRangeParams(searchParams), [searchParams])
   const navParams = useMemo(() => withoutRange(searchParams), [searchParams])
-  const { data: group } = useQuery({
-    queryKey: ['group', file?.group_id],
-    queryFn: () => getGroup(file.group_id),
-    enabled: !!file?.group_id,
-  })
   const layout = useDefaultLayout({ id: 'player-layout', storage: window.localStorage })
 
-  const applyUpdate = useCallback((updated) => {
-    qc.setQueryData(['file', String(updated.id)], updated)
-    qc.invalidateQueries({ queryKey: ['files'] })
-    qc.invalidateQueries({ queryKey: ['counts'] })
-    qc.invalidateQueries({ queryKey: ['file', String(updated.id), 'history'] })
-  }, [qc])
-
   const openItem = useCallback((fid) => navigate(`/player/${fid}?${navParams.toString()}`, { replace: true }), [navigate, navParams])
-  const groupActions = {
-    rename: async (to) => {
-      const from = group?.title ?? file.group_title
-      await bulk.renameGroup(file.group_id, from, to)
-    },
-    remove: () => {
-      const gid = file.group_id, fid = file.id
-      const order = clipsOf(group).map((m) => m.id)
-      const title = group?.title
-      return bulk.run(
-        'Removed from the group',
-        () => removeFromGroup(gid, [fid]),
-        () => restoreMembership(gid, order, title),
-      )
-    },
-    ungroup: () => {
-      const order = clipsOf(group).map((m) => m.id)
-      const title = group?.title
-      return bulk.run(
-        `Ungrouped ${order.length} clips`,
-        () => ungroupGroup(file.group_id),
-        () => createGroup(order, title),
-      )
-    },
-  }
-
   useEffect(() => { setTab('tags'); setSelection(null); setDraft(null) }, [id])
   useEffect(() => {
     const onKey = (e) => {
@@ -317,30 +114,6 @@ export default function Player() {
     return () => document.removeEventListener('keydown', onKey)
   }, [deleteCurrent])
 
-  // ----- Filename editing
-  const [editingName, setEditingName] = useState(false)
-  const [draftName, setDraftName] = useState('')
-  const [nameSaving, setNameSaving] = useState(false)
-  const [nameError, setNameError] = useState(null)
-  const ext = file?.filename.includes('.') ? file.filename.slice(file.filename.lastIndexOf('.')) : ''
-  const baseName = file ? (ext ? file.filename.slice(0, -ext.length) : file.filename) : ''
-
-  const startEditName = () => { setDraftName(baseName); setNameError(null); setEditingName(true) }
-  const cancelEditName = () => { setEditingName(false); setNameError(null) }
-  const saveEditName = async () => {
-    const trimmed = draftName.trim()
-    if (!trimmed || trimmed === baseName) { cancelEditName(); return }
-    setNameSaving(true); setNameError(null)
-    try {
-      applyUpdate(await patchFile(file.id, { filename: trimmed + ext }))
-      setEditingName(false)
-    } catch (err) { setNameError(err.message) } finally { setNameSaving(false) }
-  }
-
-  const toggleFavorite = async () => {
-    try { applyUpdate(await patchFile(file.id, { is_favorite: file.is_favorite ? 0 : 1 })) } catch (err) { toast.error(err.message) }
-  }
-
   if (isLoading) {
     return (
       <div className="flex h-full flex-col gap-3 p-4">
@@ -367,67 +140,7 @@ export default function Player() {
   const folderLabel = file.folder_id == null ? 'Unfiled' : folderPath(folders, file.folder_id).join(' / ') || 'Unfiled'
   const aiTagged = file.tags?.some((t) => t.source === 'agent')
 
-  const header = (
-    <PageHeader
-      title={file.filename}
-      className={cn('border-b px-3 py-2 [&>h1]:flex-1 max-md:[&>h1]:order-last max-md:[&>h1]:basis-full', editingName && '[&>h1]:sr-only')}
-      leading={
-        <Button variant="ghost" onClick={() => navigate(`/library?${navParams.toString()}`)} aria-label="Back to library">
-          <RiArrowLeftLine data-icon="inline-start" /> Back
-        </Button>
-      }
-    >
-
-      {editingName ? (
-        <div className="flex min-w-0 max-w-lg flex-1 items-center gap-1.5 max-md:order-last max-md:basis-full">
-          <Input
-            autoFocus
-            value={draftName}
-            onChange={(e) => setDraftName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') saveEditName(); if (e.key === 'Escape') cancelEditName() }}
-            disabled={nameSaving}
-            aria-label="File name"
-            aria-invalid={!!nameError}
-            className="h-7 flex-1"
-          />
-          {ext && <span className="text-xs text-muted-foreground">{ext}</span>}
-          <Button size="icon-sm" variant="ghost" onClick={saveEditName} disabled={nameSaving} aria-label="Save name"><RiCheckLine /></Button>
-          <Button size="icon-sm" variant="ghost" onClick={cancelEditName} aria-label="Cancel rename"><RiCloseLine /></Button>
-        </div>
-      ) : (
-        <div className="flex min-w-0 items-center gap-1">
-          <Button size="icon-sm" variant="ghost" onClick={startEditName} aria-label="Rename file"><RiPencilLine /></Button>
-          {aiTagged && <Badge variant="secondary" className="text-primary"><RiSparklingLine /> AI</Badge>}
-        </div>
-      )}
-      {nameError && <p role="alert" className="text-xs text-destructive">{nameError}</p>}
-
-      <div className="ml-auto flex items-center gap-1.5">
-        {isAdmin && file.file_type === 'video' && (
-          <Button variant="outline" aria-label="Catalog this clip" onClick={() => navigate('/catalog', { state: { selection: { scope: 'ids', file_ids: [file.id] } } })}>
-            <RiSparklingLine data-icon="inline-start" /> <span className="max-sm:sr-only">Catalog</span>
-          </Button>
-        )}
-        <Button variant="outline" onClick={toggleFavorite} aria-pressed={!!file.is_favorite}>
-          {file.is_favorite ? <RiStarFill data-icon="inline-start" className="text-warning" /> : <RiStarLine data-icon="inline-start" />}
-          <span className="max-sm:sr-only">{file.is_favorite ? 'Favorited' : 'Favorite'}</span>
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="File actions" />}>
-            <RiMoreLine />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem render={<a href={downloadUrl(file.id)} download={file.filename} />}>
-              <RiDownloadLine /> Download
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={deleteCurrent}>
-              <RiDeleteBinLine /> Move to Trash
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </PageHeader>
-  )
+  const header = <PlayerHeader file={file} aiTagged={aiTagged} navParams={navParams} applyUpdate={applyUpdate} onDelete={deleteCurrent} />
 
   const media = file.file_type === 'video' ? (
     <VideoPlayer file={file} moments={momentProps} controllerRef={controllerRef} />

@@ -1,31 +1,28 @@
-import PageHeader from '@/components/PageHeader.jsx'
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import LibraryHeader from '@/components/library/LibraryHeader.jsx'
+import LibraryEmpty from '@/components/library/LibraryEmpty.jsx'
+import { useLibraryFilters } from '@/hooks/useLibraryFilters.js'
+import { useLibrarySelection } from '@/hooks/useLibrarySelection.js'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RiFilmLine, RiFolderOpenLine, RiSearchLine, RiAddCircleLine } from '@remixicon/react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { Spinner } from '@/components/ui/spinner.jsx'
-import { Switch } from '@/components/ui/switch.jsx'
-import { Label } from '@/components/ui/label.jsx'
 import {
-  Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb.jsx'
-import {
-  Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle,
+  Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle,
 } from '@/components/ui/empty.jsx'
-import MediaCard from '@/components/MediaCard.jsx'
-import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
+import MediaCard from '@/components/library/MediaCard.jsx'
+import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
 import MomentResults from '@/components/library/MomentResults.jsx'
-import { TagPicker } from '@/components/MomentsPanel.jsx'
+import { TagPicker } from '@/components/player/MomentsPanel.jsx'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group.jsx'
 import LibraryToolbar, { GRID_SIZES } from '@/components/library/LibraryToolbar.jsx'
 import FilterBar from '@/components/library/FilterBar.jsx'
 import BulkBar from '@/components/library/BulkBar.jsx'
-import GroupDialog from '@/components/GroupDialog.jsx'
+import GroupDialog from '@/components/library/GroupDialog.jsx'
 import PlayerDialog from '@/components/library/PlayerDialog.jsx'
-import { getFiles, getDurationRange, getUserDirectory, bulkUpdateFiles, getSettings } from '@/api/client.js'
+import { getFiles, getDurationRange, getUserDirectory, bulkUpdateFiles } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useFolders } from '@/hooks/useFolders.js'
@@ -40,75 +37,16 @@ const SCROLL_KEY = 'library:scrollTop'
 export default function Library() {
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const [searchParams, setSearchParams] = useSearchParams()
   const { groups, tags } = useTaxonomy()
   const { data: folderData } = useFolders()
   const { data: counts } = useFileCounts()
   const bulk = useBulkActions({ groups: true })
+  const {
+    searchParams, updateParams, selectedTags, sort, order, search, favorites, untagged, ai, uploader, durationMin, durationMax, folder, subfolders,
+    momentView, momentTagIds, gridSize, searchInput, setSearchInput, queryParams,
+    toggleTag, toggleFlag, clearFilters, filterCount, filtersActive, momentsOn,
+  } = useLibraryFilters()
   const { enabled: loginOn, user: me, isAdmin } = useAuth()
-
-  // Filters live in the URL: shareable, and they survive opening a video and coming back.
-  const selectedTags = useMemo(
-    () => new Set((searchParams.get('tags') || '').split(',').filter(Boolean).map(Number)),
-    [searchParams]
-  )
-  const sort = searchParams.get('sort') || 'date_added'
-  const order = searchParams.get('order') || 'desc'
-  const search = searchParams.get('search') || ''
-  const favorites = searchParams.get('favorites') === '1'
-  const untagged = searchParams.get('untagged') === '1'
-  const ai = searchParams.get('source') === 'agent'
-  const uploader = searchParams.get('uploader') || ''
-  const durationMin = searchParams.get('duration_min') || ''
-  const durationMax = searchParams.get('duration_max') || ''
-  const folder = searchParams.get('folder') || ''
-  const subfolders = searchParams.get('subfolders') !== '0'
-  // Moments (preview): the Library can switch between Files and the moments inside clips (URL: mview=moments)
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: getSettings, staleTime: 60_000 })
-  const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
-  const momentView = momentsOn && searchParams.get('mview') === 'moments'
-  const momentTagIds = (searchParams.get('mtags') || '').split(',').filter(Boolean).map(Number)
-  const gridSize = (() => {
-    let saved = null
-    try { saved = localStorage.getItem('gridSize') } catch { /* ignore */ }
-    const raw = searchParams.get('grid') ?? saved
-    const i = raw == null || raw === '' ? NaN : Number(raw)
-    return Number.isInteger(i) && i >= 0 && i < GRID_SIZES.length ? i : 2
-  })()
-
-  const updateParams = useCallback((mutate) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev)
-      mutate(next)
-      return next
-    }, { replace: true })
-  }, [setSearchParams])
-
-  const [searchInput, setSearchInput] = useState(search)
-  useEffect(() => { setSearchInput(search) }, [search])
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (searchInput !== search) updateParams((p) => (searchInput ? p.set('search', searchInput) : p.delete('search')))
-    }, 300)
-    return () => clearTimeout(t)
-  }, [searchInput, search, updateParams])
-
-  const queryParams = useMemo(() => ({
-    view: 'all',
-    collapse: '1',
-    sort,
-    order,
-    tags: [...selectedTags].join(',') || undefined,
-    search: search || undefined,
-    favorites: favorites ? '1' : undefined,
-    untagged: untagged ? '1' : undefined,
-    source: ai ? 'agent' : undefined,
-    uploader: uploader || undefined,
-    duration_min: durationMin || undefined,
-    duration_max: durationMax || undefined,
-    folder: folder || undefined,
-    subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
-  }), [selectedTags, sort, order, search, favorites, untagged, ai, uploader, durationMin, durationMax, folder, subfolders])
 
   const catalogSelection = (selection) => navigate('/catalog', { state: { selection } })
   const catalogFiltered = () => {
@@ -140,8 +78,6 @@ export default function Library() {
   if (me) seenUploaders.current.set(me.id, me)
   const uploaderOptions = (loginOn && userData ? userData.users : [...seenUploaders.current.values()])
     .slice().sort((a, b) => String(a.display_name).localeCompare(String(b.display_name)))
-  const filesRef = useRef(files)
-  filesRef.current = files
 
   // ----- Scrolling: infinite load + restore position after coming back from the player
   const scrollRef = useRef(null)
@@ -167,50 +103,7 @@ export default function Library() {
     return () => io.disconnect()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, files.length])
 
-  // ----- Selection (with shift-click range)
-  const [selecting, setSelecting] = useState(false)
-  const [selectedIds, setSelectedIds] = useState(() => new Set())
-  const anchorRef = useRef(null)
-  const selectMode = selecting || selectedIds.size > 0
-  const selectedFiles = useMemo(() => files.filter((f) => selectedIds.has(f.id)), [files, selectedIds])
-  const selectedRef = useRef(selectedIds)
-  selectedRef.current = selectedIds
-
-  // The selection does not survive a change of view.
-  const viewKey = JSON.stringify(queryParams)
-  useEffect(() => { setSelectedIds(new Set()); anchorRef.current = null }, [viewKey])
-
-  const handleSelect = useCallback((file, { shift }) => {
-    const list = filesRef.current
-    setSelectedIds((prev) => {
-      const next = new Set(prev)
-      const anchor = anchorRef.current
-      if (shift && anchor != null) {
-        const a = list.findIndex((f) => f.id === anchor)
-        const b = list.findIndex((f) => f.id === file.id)
-        if (a !== -1 && b !== -1) {
-          const [lo, hi] = a < b ? [a, b] : [b, a]
-          for (let i = lo; i <= hi; i++) next.add(list[i].id)
-          return next
-        }
-      }
-      next.has(file.id) ? next.delete(file.id) : next.add(file.id)
-      anchorRef.current = file.id
-      return next
-    })
-  }, [])
-
-  const clearSelection = useCallback(() => { setSelectedIds(new Set()); setSelecting(false); anchorRef.current = null }, [])
-
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key !== 'Escape' || selectedRef.current.size === 0) return
-      if (e.defaultPrevented || document.querySelector('[role=dialog],[role=menu],[data-open]')) return
-      clearSelection()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [clearSelection])
+  const { filesRef, setSelecting, selectedIds, setSelectedIds, selectMode, selectedFiles, selectedRef, handleSelect, clearSelection } = useLibrarySelection(files, queryParams)
 
   // ----- Card actions
   const [playing, setPlaying] = useState(null)
@@ -243,27 +136,6 @@ export default function Library() {
     navigate(`/player/${files[Math.floor(Math.random() * files.length)].id}?${searchParams.toString()}`)
   }
 
-  // ----- Filter handlers
-  const toggleTag = (id) => updateParams((p) => {
-    const set = new Set((p.get('tags') || '').split(',').filter(Boolean).map(Number))
-    const adding = !set.has(id)
-    set.has(id) ? set.delete(id) : set.add(id)
-    set.size ? p.set('tags', [...set].join(',')) : p.delete('tags')
-    if (adding) p.delete('untagged') // "no tags" and a specific tag contradict each other
-  })
-  const toggleFlag = (flag) => updateParams((p) => {
-    const key = flag === 'ai' ? 'source' : flag
-    const val = flag === 'ai' ? 'agent' : '1'
-    if (p.get(key) === val) p.delete(key)
-    else {
-      p.set(key, val)
-      if (flag === 'untagged') p.delete('tags')
-    }
-  })
-  const clearFilters = () => updateParams((p) => { ['tags', 'favorites', 'untagged', 'source', 'search', 'uploader', 'duration_min', 'duration_max'].forEach((k) => p.delete(k)) })
-  const filterCount = selectedTags.size + [favorites, untagged, ai, uploader, durationMin || durationMax].filter(Boolean).length
-  const filtersActive = filterCount > 0 || !!search
-
   const folders = folderData?.folders ?? []
   const folderParts = folder && folder !== 'none' ? folderPath(folders, Number(folder)) : []
   const folderName = folder === 'none' ? 'Unfiled' : folderParts[folderParts.length - 1]
@@ -273,44 +145,18 @@ export default function Library() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 px-4 pb-3 pt-4">
-        <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
-          <div className="min-w-0">
-            {folder && (
-              <Breadcrumb>
-                <BreadcrumbList>
-                  <BreadcrumbItem><BreadcrumbLink render={<Link to="/library" />}>Library</BreadcrumbLink></BreadcrumbItem>
-                  {folder === 'none' ? (
-                    <><BreadcrumbSeparator /><BreadcrumbItem><BreadcrumbPage>Unfiled</BreadcrumbPage></BreadcrumbItem></>
-                  ) : folderParts.map((part, i) => (
-                    <React.Fragment key={i}>
-                      <BreadcrumbSeparator />
-                      <BreadcrumbItem><BreadcrumbPage>{part}</BreadcrumbPage></BreadcrumbItem>
-                    </React.Fragment>
-                  ))}
-                </BreadcrumbList>
-              </Breadcrumb>
-            )}
-            <PageHeader title={title} />
-          </div>
-          <p className="pb-0.5 text-xs text-muted-foreground" aria-live="polite">
-            {query.isLoading ? 'Loading…' : `${total.toLocaleString()} ${total === 1 ? 'item' : 'items'}`}
-          </p>
-          {isAdmin && !momentView && (filtersActive || folder) && (
-            <Button size="sm" variant="outline" onClick={catalogFiltered} disabled={!total || searchInput !== search}>
-              Catalog filtered videos
-            </Button>
-          )}
-          {folder && folder !== 'none' && (
-            <div className="ml-auto flex items-center gap-2 pb-0.5">
-              <Switch
-                id="subfolders"
-                checked={subfolders}
-                onCheckedChange={(v) => updateParams((p) => (v ? p.delete('subfolders') : p.set('subfolders', '0')))}
-              />
-              <Label htmlFor="subfolders" className="text-xs">Include subfolders</Label>
-            </div>
-          )}
-        </div>
+        <LibraryHeader
+          title={title}
+          folder={folder}
+          folderParts={folderParts}
+          loading={query.isLoading}
+          total={total}
+          subfolders={subfolders}
+          onSubfolders={(v) => updateParams((p) => (v ? p.delete('subfolders') : p.set('subfolders', '0')))}
+          showCatalog={isAdmin && !momentView && (filtersActive || !!folder)}
+          catalogDisabled={!total || searchInput !== search}
+          onCatalog={catalogFiltered}
+        />
 
         <LibraryToolbar
           filterCount={filterCount}
@@ -463,47 +309,5 @@ export default function Library() {
       />
       <PlayerDialog file={playing} onOpenChange={(o) => !o && setPlaying(null)} />
     </div>
-  )
-}
-
-function LibraryEmpty({ filtersActive, folder, libraryEmpty, onClear }) {
-  if (filtersActive) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon"><RiSearchLine /></EmptyMedia>
-          <EmptyTitle>No files match</EmptyTitle>
-          <EmptyDescription>Nothing fits the current search and filters.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent><Button variant="outline" onClick={onClear}>Clear filters</Button></EmptyContent>
-      </Empty>
-    )
-  }
-  if (folder) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon"><RiFolderOpenLine /></EmptyMedia>
-          <EmptyTitle>{folder === 'none' ? 'Everything is filed' : 'This folder is empty'}</EmptyTitle>
-          <EmptyDescription>
-            {folder === 'none'
-              ? 'Every file lives in a folder.'
-              : 'Drag media from the library onto this folder in the sidebar, or select files and use Move.'}
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    )
-  }
-  return (
-    <Empty>
-      <EmptyHeader>
-        <EmptyMedia variant="icon"><RiFilmLine /></EmptyMedia>
-        <EmptyTitle>{libraryEmpty ? 'Your library is empty' : 'Nothing here yet'}</EmptyTitle>
-        <EmptyDescription>Upload files, import from a URL, or drop media into the watched folder and scan.</EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button render={<Link to="/add-media" />}><RiAddCircleLine data-icon="inline-start" /> Add media</Button>
-      </EmptyContent>
-    </Empty>
   )
 }

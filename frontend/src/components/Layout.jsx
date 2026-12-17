@@ -9,7 +9,7 @@ import {
   SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge, SidebarMenuButton,
   SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
 } from '@/components/ui/sidebar.jsx'
-import FolderTree from '@/components/FolderTree.jsx'
+import FolderTree from '@/components/library/FolderTree.jsx'
 import CommandPalette from '@/components/CommandPalette.jsx'
 import ShortcutsDialog from '@/components/ShortcutsDialog.jsx'
 import { useHotkeys } from '@/hooks/useHotkeys.js'
@@ -63,6 +63,7 @@ export default function Layout() {
     'g a': () => navigate('/add-media'),
     'g t': () => navigate('/trash'),
     'g s': () => navigate('/settings'),
+    ...(isAdmin && { 'g c': () => navigate('/catalog') }),
   })
   const inFolder = pathname === '/library' && params.has('folder')
 

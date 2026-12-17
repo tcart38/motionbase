@@ -160,3 +160,40 @@ test('non-admin palette omits AI Catalog', async ({ page }) => {
   await expect(page.getByRole('option', { name: /Trash/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /AI Catalog/ })).toHaveCount(0)
 })
+
+test.describe('keyboard shortcuts', () => {
+  test.use({ viewport: { width: 1400, height: 900 }, hasTouch: false })
+
+  test('g c opens the AI Catalog', async ({ page }) => {
+    await page.goto('/library')
+    await expect(page.getByRole('link', { name: 'Library' }).first()).toBeVisible()
+    await page.keyboard.press('g')
+    await page.keyboard.press('c')
+    await expect(page).toHaveURL(/\/catalog$/)
+  })
+
+  test('Inbox keys work on the page but not while typing in Notes', async ({ page }) => {
+    const files = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, filename: 'image-' + i, file_type: 'image', tags: [] }))
+    await page.route(/\/api\/files\?.*view=inbox/, (r) => r.fulfill({ json: { files, total: 3 } }))
+    await page.route(/\/api\/files\/\d+$/, (r) => r.request().method() === 'PATCH' ? r.fulfill({ json: files[1] }) : r.continue())
+    await page.goto('/inbox')
+    await expect(page.getByText('1 of 3')).toBeVisible()
+    await page.keyboard.press('j')
+    await expect(page.getByText('2 of 3')).toBeVisible()
+    await page.getByRole('textbox', { name: 'Notes' }).click()
+    await page.keyboard.type('jjj')
+    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveValue('jjj')
+    await expect(page.getByText('2 of 3')).toBeVisible()
+  })
+
+  test('holding j keeps stepping through the Inbox queue', async ({ page }) => {
+    const files = Array.from({ length: 4 }, (_, i) => ({ id: i + 1, filename: 'image-' + i, file_type: 'image', tags: [] }))
+    await page.route(/\/api\/files\?.*view=inbox/, (r) => r.fulfill({ json: { files, total: 4 } }))
+    await page.goto('/inbox')
+    await expect(page.getByText('1 of 4')).toBeVisible()
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', repeat: true, bubbles: true })))
+    }
+    await expect(page.getByText('3 of 4')).toBeVisible()
+  })
+})

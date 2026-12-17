@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty.jsx'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card.jsx'
-import FolderDialog from '@/components/FolderDialog.jsx'
-import MoveToFolderDialog from '@/components/MoveToFolderDialog.jsx'
+import FolderDialog from '@/components/library/FolderDialog.jsx'
+import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
 import ConfirmAction from '@/components/ConfirmAction.jsx'
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`

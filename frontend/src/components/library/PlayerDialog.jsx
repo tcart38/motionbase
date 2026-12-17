@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { RiExternalLinkLine } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog.jsx'
-import VideoPlayer from '@/components/VideoPlayer.jsx'
+import VideoPlayer from '@/components/player/VideoPlayer.jsx'
 
 /** Watch a video without leaving the grid: filters, scroll position and selection stay as they are. */
 export default function PlayerDialog({ file, onOpenChange }) {

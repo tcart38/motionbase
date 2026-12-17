@@ -8,6 +8,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - Agents can start from `motionbase_start_here` (also `GET /api/agent/v1/start-here`): the MCP server now tells every client to call it first, and it returns a short prioritised checklist (setup gaps, uncataloged backlog, drafts awaiting approval, active runs, reviews, failed videos, failed imports) with the exact next tool and which steps need a human. New `motionbase_catalog_backlog` (`GET /catalog/backlog`) counts uncataloged videos, and `motionbase_catalog_draft_run` (`POST /catalog/draft`) queues them as a paused draft run that only an administrator can approve, so an agent cannot spend model budget on its own.
 - `CATALOG_AUTO_DRAFT_MIN=N` (off by default) drafts a catalog run after a scan once N videos are uncataloged and no run is open. It never starts the run.
 - `catalog_worker.py --follow` keeps serving approved runs and polls for the next one instead of exiting when a queue drains.
+- `g c` opens the AI Catalog (administrators), alongside the other `g` shortcuts. The Inbox keys now share the app's keyboard handling and the "?" cheat sheet is the only shortcut list.
 
 ### Changed
 - **MCP client config:** the stdio server files were renamed, `mcp/index.js` is now `mcp/stdio.js` (in Docker: `docker exec -i motionbase node /app/mcp/stdio.js`) and `mcp/src.js` is now `mcp/server.js`. Update the command in any MCP client config that runs the stdio server. The `/mcp` HTTP endpoint is unchanged.
