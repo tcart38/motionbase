@@ -31,7 +31,9 @@ export default function InfoList({ file, folderLabel, onMove, groupSection }) {
   const reviewed = file.reviewed_at
     ? `Reviewed${file.reviewed_by && file.reviewed_by !== 'user' ? ` (${file.reviewed_by})` : ''}`
     : file.agent_reviewed_at ? 'Reviewed by AI, awaiting your confirmation' : 'Not reviewed yet'
+  const link = /^https?:\/\//i.test(file.source_url ?? '') ? file.source_url : null
   return (
+    <div className="space-y-3">
     <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
       {rows.map(([k, v]) => (
         <React.Fragment key={k}>
@@ -47,7 +49,34 @@ export default function InfoList({ file, folderLabel, onMove, groupSection }) {
       </dd>
       <dt className="text-muted-foreground">Review</dt>
       <dd>{reviewed}</dd>
+      {link && (
+        <>
+          <dt className="text-muted-foreground">Source URL</dt>
+          <dd className="[overflow-wrap:anywhere]">
+            <a className="underline" href={link} target="_blank" rel="noreferrer">{link}</a>
+          </dd>
+        </>
+      )}
+      {file.uploader_name && (
+        <>
+          <dt className="text-muted-foreground">Author</dt>
+          <dd className="[overflow-wrap:anywhere]">{file.uploader_name}</dd>
+        </>
+      )}
+      {file.source_posted_at && (
+        <>
+          <dt className="text-muted-foreground">Posted</dt>
+          <dd className="font-mono">{file.source_posted_at}</dd>
+        </>
+      )}
       {groupSection}
     </dl>
+    {file.description && (
+      <details key={file.id} className="text-xs">
+        <summary className="cursor-pointer font-medium">Post description</summary>
+        <p className="mt-2 whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{file.description}</p>
+      </details>
+    )}
+    </div>
   )
 }

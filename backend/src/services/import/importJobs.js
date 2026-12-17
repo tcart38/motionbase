@@ -241,6 +241,7 @@ export function libraryFilename(id, title, ext) {
 
 // uploader / description / source_post_id from a yt-dlp info dict (LinkedIn gaps filled from the post page).
 const str = (v) => (typeof v === 'string' ? v.trim() : '')
+const postedDay = (v) => (Number.isNaN(Date.parse(v || '')) ? null : new Date(v).toISOString().slice(0, 10))
 const enrich = async (info) => { try { return await hooks.enrichLinkedIn(info) } catch { return info } }
 async function metaFromInfo(info) {
   if (!info) return {}
@@ -417,12 +418,13 @@ async function processUrlItem(job, it, { db, by, agent }) {
         }
       })
     } finally { await fs.rm(dir, { recursive: true, force: true }) }
-    for (const f of files) db.prepare("UPDATE files SET notes = ? WHERE id = ? AND (notes IS NULL OR TRIM(notes) = '')").run(f.notes, f.id)
     const rows = files.map((f) => ({ id: f.id }))
     try { it.group_id = groupImportedFiles(db, rows.map((r) => r.id), { title: postGroupTitle(post.post), by, userId: by.user_id }) } catch (e) { it.note = `Could not group the clips (${e.message})` }
     for (const r of rows) {
-      db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name, ?), description = COALESCE(?, description),
-        source_post_id = COALESCE(?, source_post_id) WHERE id = ?`).run(url, m.uploader ?? null, post.post?.author ?? null, m.description ?? null, m.source_post_id ?? null, r.id)
+      db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name, ?), description = COALESCE(?, description, ?),
+        source_post_id = COALESCE(?, source_post_id), source_posted_at = COALESCE(source_posted_at, ?) WHERE id = ?`).run(
+        url, m.uploader ?? null, post.post?.author ?? null, m.description ?? null, post.post?.description || null,
+        m.source_post_id ?? null, postedDay(post.post?.date), r.id)
     }
     it.file_ids = rows.map((r) => r.id); it.file_id = rows[0].id; it.status = 'imported'
     return
@@ -468,13 +470,13 @@ async function processUrlItem(job, it, { db, by, agent }) {
       it.final_filename = path.basename(finalDest)
       indexed = await index(finalDest, { source: 'import', by, detail: { url } }).catch(() => null)
     })
-    if (indexed && info) try { applyImportMeta(db, indexed, await enrich(info)) } catch {}
     const row = indexed ? { id: indexed } : null
     if (!row) { it.status = 'failed'; it.error = 'Downloaded but could not be indexed (unsupported file type?)'; return }
     it.file_id = row.id
     db.prepare(`UPDATE files SET source_url = ?, uploader_name = COALESCE(?, uploader_name), description = COALESCE(?, description),
       source_post_id = COALESCE(?, source_post_id), fingerprint = COALESCE(?, fingerprint) WHERE id = ?`)
       .run(url, mm.uploader ?? null, mm.description ?? null, mm.source_post_id ?? null, fp?.fingerprint ?? null, row.id)
+    if (info) try { applyImportMeta(db, row.id, await enrich(info)) } catch {}
     it.status = 'imported'
   } finally { await cleanup() }
 }

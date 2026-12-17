@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- Importing from a URL no longer writes the author, link and caption into a video's notes. They appear in the player's **Info** tab as **Source URL**, **Author**, **Posted** and an expandable **Post description**. Notes already on existing videos are left as they are.
+
 ### Added
 - Agents can start from `motionbase_start_here` (also `GET /api/agent/v1/start-here`): the MCP server now tells every client to call it first, and it returns a short prioritised checklist (setup gaps, uncataloged backlog, drafts awaiting approval, active runs, reviews, failed videos, failed imports) with the exact next tool and which steps need a human. New `motionbase_catalog_backlog` (`GET /catalog/backlog`) counts uncataloged videos, and `motionbase_catalog_draft_run` (`POST /catalog/draft`) queues them as a paused draft run that only an administrator can approve, so an agent cannot spend model budget on its own.
 - `CATALOG_AUTO_DRAFT_MIN=N` (off by default) drafts a catalog run after a scan once N videos are uncataloged and no run is open. It never starts the run.

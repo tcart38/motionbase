@@ -15,7 +15,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
 
 ### CSV columns
 
-`id, filename, relative_path, folder_path, file_type, duration_seconds, width, height, fps, aspect_ratio, file_size_bytes, date_added, uploaded_by, upload_source, favorite, reviewed, reviewed_by, in_trash, notes, source_url, author, description, source_post_id, tags`, then one column per tag category (system categories such as Aspect Ratio are left out; a category whose name clashes with a fixed column is headed `<name> (tags)`).
+`id, filename, relative_path, folder_path, file_type, duration_seconds, width, height, fps, aspect_ratio, file_size_bytes, date_added, uploaded_by, upload_source, favorite, reviewed, reviewed_by, in_trash, notes, source_url, author, description, source_post_id, source_posted_at, tags`, then one column per tag category (system categories such as Aspect Ratio are left out; a category whose name clashes with a fixed column is headed `<name> (tags)`).
 
 - `relative_path` is the path relative to `MEDIA_DIR`; `folder_path` is the MotionBase folder (`A/B/C`).
 - `favorite`, `reviewed`, `in_trash` are `1`/`0`.
@@ -38,7 +38,7 @@ Never exported: the database file, API tokens, password hashes, sessions, `cooki
               "file_type": "video", "duration_seconds": 12.5, "width": 1920, "height": 1080, "fps": 30,
               "aspect_ratio": "16:9", "file_size_bytes": 123, "date_added": "...", "uploaded_by": "Ann",
               "upload_source": "upload", "favorite": true, "reviewed": true, "reviewed_by": "user",
-              "reviewed_at": "...", "in_trash": false, "group_title": null, "group_position": null, "notes": "...", "source_url": null, "author": null, "description": null, "source_post_id": null,
+              "reviewed_at": "...", "in_trash": false, "group_title": null, "group_position": null, "notes": "...", "source_url": null, "author": null, "description": null, "source_post_id": null, "source_posted_at": null,
               "tags": [{ "category": "Brand", "name": "Acme", "source": "user" }],
               "history": [{ "action": "tags_changed", "actor": "Ann", "created_at": "...", "detail": {} }] }]
 }

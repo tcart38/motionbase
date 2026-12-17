@@ -315,7 +315,7 @@ test('browser LinkedIn short links try the resolved post then fall back to its d
   const file = ctx.db.prepare('SELECT * FROM files WHERE id = ?').get(item.file_id)
   assert.equal(file.source_url, url)
   assert.equal(readFileSync(file.filepath, 'utf8'), 'clip')
-  assert.ok(file.notes.includes(finalUrl))
+  assert.equal(file.notes, null)
 })
 
 test('browser jobs import a single LinkedIn image and credit the signed-in user in history', async (t) => {
@@ -341,7 +341,8 @@ test('browser jobs import a single LinkedIn image and credit the signed-in user 
   assert.equal(file.group_id, null)
   assert.deepEqual(readFileSync(file.filepath), png)
   assert.equal(file.source_url, url)
-  assert.match(file.notes, /Author: Poster/)
+  assert.equal(file.notes, null)
+  assert.equal(file.uploader_name, 'Poster')
   assert.equal(file.uploaded_by, setup.data.user.id)
   const history = await ctx.get(`/api/files/${item.file_id}/history`, headers)
   assert.deepEqual(history.data.events[0].actor, { user_id: setup.data.user.id, label: 'Ada' })

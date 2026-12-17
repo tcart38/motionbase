@@ -22,7 +22,7 @@ export const hooks = { beforeFile: null }
 export const FIXED_COLUMNS = [
   'id', 'filename', 'relative_path', 'folder_path', 'file_type', 'duration_seconds', 'width', 'height', 'fps',
   'aspect_ratio', 'file_size_bytes', 'date_added', 'uploaded_by', 'upload_source', 'favorite', 'reviewed',
-  'reviewed_by', 'in_trash', 'group_title', 'group_position', 'notes', 'source_url', 'author', 'description', 'source_post_id', 'tags',
+  'reviewed_by', 'in_trash', 'group_title', 'group_position', 'notes', 'source_url', 'author', 'description', 'source_post_id', 'source_posted_at', 'tags',
 ]
 
 // Version of the metadata.json layout. 1 (implicit, absent) derived source_url/author from the notes text and did
@@ -121,6 +121,7 @@ function makeRecord(row, tags, history, pathMap, mediaDir, moments = null) {
     author,
     description: nonEmpty(row.description),
     source_post_id: nonEmpty(row.source_post_id),
+    source_posted_at: nonEmpty(row.source_posted_at),
     tags,
   }
   if (history) rec.history = history

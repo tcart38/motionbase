@@ -4,7 +4,6 @@ import { Readable } from 'stream'
 import { spawn } from 'child_process'
 import path from 'path'
 import { importFetch, readImportPage } from './importNetwork.js'
-import { buildNotesFromInfo } from './importMeta.js'
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 const MAX_BYTES = 600 * 1024 * 1024
@@ -83,15 +82,6 @@ const safeName = (s, max = 80) => String(s || '')
   .replace(/https?:\/\/\S+/g, '').replace(/#\S+/g, '').replace(/[\\/:*?"<>|%\x00-\x1f]/g, ' ')
   .replace(/\s+/g, ' ').trim().slice(0, max).trim()
 
-export function buildItemNotes(post, finalUrl, n, total) {
-  const ts = Date.parse(post.date || '')
-  const base = buildNotesFromInfo({
-    uploader: post.author, uploader_url: post.author_url, webpage_url: post.source || finalUrl,
-    extractor_key: 'LinkedIn', timestamp: Number.isNaN(ts) ? undefined : ts / 1000, description: post.description,
-  })
-  return total > 1 ? `${base}${base ? '\n\n' : ''}Item ${n} of ${total} in this post` : base
-}
-
 export async function fetchPage(url, fetchImpl, signal) {
   const timeout = AbortSignal.timeout(30000)
   const { res, finalUrl } = await importFetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en' }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, fetchImpl)
@@ -113,7 +103,7 @@ function convertGifToMp4(src, dest) {
 /**
  * Download every video / animated GIF of a LinkedIn post into mediaDir. GIFs become MP4 so they get a
  * thumbnail, duration and frame stepping like any other clip (the GIF is kept if ffmpeg is unavailable).
- * Keep a standalone image but skip stills in multi-item posts. Returns [{ filename, notes }] for the files written.
+ * Keep a standalone image but skip stills in multi-item posts. Returns [{ filename }] for the files written.
  */
 export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, tmpDir, send = () => {}, fetchImpl, signal, convert = convertGifToMp4 }) {
   await fs.mkdir(tmpDir, { recursive: true })
@@ -164,7 +154,7 @@ export async function downloadLinkedInItems({ items, post, finalUrl, mediaDir, t
       await fs.rename(tmp, path.join(mediaDir, finalName)).catch(async () => {
         await fs.copyFile(tmp, path.join(mediaDir, finalName)); await fs.rm(tmp, { force: true })
       })
-      out.push({ filename: finalName, notes: buildItemNotes(post, finalUrl, n, total) })
+      out.push({ filename: finalName })
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {})
       signal?.throwIfAborted()

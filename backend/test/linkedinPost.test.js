@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { isLinkedInUrl, extractLinkedInPost, downloadLinkedInItems, buildItemNotes } from '../src/services/import/linkedinPost.js'
+import { isLinkedInUrl, extractLinkedInPost, downloadLinkedInItems } from '../src/services/import/linkedinPost.js'
 
 const ld = {
   '@type': 'SocialMediaPosting', '@id': 'https://www.linkedin.com/posts/jane-example_demo-activity-7530619949187248128-AbCd',
@@ -62,8 +62,5 @@ test('downloads GIFs (converted) and videos, skips stills, writes per-item notes
   assert.match(files[0].filename, /^\[7530619949187248128-1\] Behind the scenes of our new reel\. Full project \(1 of 3\)\.mp4$/)
   assert.equal(readFileSync(path.join(media, files[0].filename), 'utf8'), 'CONVERTED')
   assert.equal(readFileSync(path.join(media, files[1].filename), 'utf8'), 'MP4-two')
-  assert.match(files[0].notes, /^Author: Jane Example \(https:\/\/www\.linkedin\.com\/in\/jane-example\)\nSource: .*\nPlatform: LinkedIn\nPosted: 2026-11-23\n\nBehind the scenes/)
-  assert.match(files[0].notes, /Item 1 of 3 in this post$/)
   assert.ok(logs.some((l) => /still image/.test(l)))
-  assert.equal(buildItemNotes({ author: 'A' }, 'https://x/', 1, 1).includes('Item'), false)
 })
