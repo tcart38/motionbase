@@ -115,7 +115,7 @@ class Telemetry:
         self.duration = milliseconds(duration)
         self.tool_duration = self.has_audio = None
         self.sources = set()
-        self.windows, self.cursors, self.audio_samples, self.requests = [], {}, [], []
+        self.windows, self.cursors, self.audio_samples, self.requests, self.used = [], {}, [], [], {}
         self.failures, self.turns = [], []
         self.viewed = self.opaque = self.invalid = False
         self.provider_error = self.reset_at = self.thread_id = None
@@ -195,9 +195,15 @@ class Telemetry:
             self.invalid = True
             self.failures.append("Window outside original")
             return
-        key = json.dumps({k: v for k, v in args.items() if k != "cursor"}, sort_keys=True)
+        # Compare the window, not raw JSON: 0 vs 0.0 or an omitted default is the same request.
+        key = (ref, start, end, float(fps), tuple(sorted(modes)),
+               json.dumps({k: v for k, v in args.items()
+                           if k not in ("cursor", "source_ref", "start", "end", "fps", "modalities")
+                           and v is not None}, sort_keys=True))
         if args.get("cursor"):
-            previous = self.cursors.pop(args["cursor"], None)
+            # A retried page reuses a cursor that was already consumed.
+            previous = self.cursors.pop(args["cursor"], None) or self.used.get(args["cursor"])
+            self.used[args["cursor"]] = previous
             if not previous or key != previous[0]:
                 self.invalid = True
                 self.failures.append("Cursor chain mismatch")

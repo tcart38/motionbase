@@ -120,6 +120,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(c["uncovered"], [dict(start_ms=100, end_ms=800)])
         self.assertEqual(c["audio_uncovered"], c["uncovered"])
 
+    def test_cursor_continuation_tolerates_number_format_omitted_defaults_and_retry(self):
+        t = meta()
+        t.event(page(0, 1, "next", max_resolution=None))
+        t.event(page(0.0, 1.0, cursor="next", fps=4.0))
+        t.event(page(0, 1, cursor="next"))
+        c = t.coverage(report())
+        self.assertNotIn("Cursor chain mismatch", c["failures"])
+        self.assertEqual(c["status"], "complete")
+
     def test_cursor_leak_or_changed_fps_or_wrong_source(self):
         for events in ([page(next_cursor="next")], [page(next_cursor="next"), page(cursor="next", fps=5)],
                        [page(source_ref="other")], []):
