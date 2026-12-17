@@ -8,7 +8,7 @@ import { coverageRecord } from './catalogCoverage.js'
 import { runUsage, usageRecord, retryable, retryFailures, budgetStop } from './catalogUsage.js'
 import { proposeCatalogMoments, refreshCatalogMomentTags } from './catalogMoments.js'
 import { undoPlan } from './catalogUndo.js'
-import { requireMoments } from '../moments.js'
+import { momentsEnabled, requireMoments } from '../moments.js'
 import { actorFromAgent, recordEvent } from '../history.js'
 import { logActivity } from '../activity.js'
 import { mimeFor } from '../downloadLinks.js'
@@ -28,6 +28,19 @@ const runById = (db, id) => {
   const run = db.prepare('SELECT * FROM catalog_runs WHERE id=?').get(id)
   check(run, 'Unknown run', 404)
   return run
+}
+
+// Review rules for agent-made runs (NewRun.jsx sends the same). Callers can override require_coverage.
+const RUN_DEFAULTS = {
+  require_coverage: true,
+  quality: {
+    approve_new: true,
+    require_attribution: true,
+    min_tags: 2,
+    max_tags: 18,
+    min_description: 50,
+    min_evidence: 40,
+  },
 }
 
 export function startRun(db, options) {
@@ -58,9 +71,18 @@ export function openDraft(db) {
 }
 
 // Queue a run for an administrator to approve. It never starts: claims need state 'active'.
-export function draftRun(db, options = {}, agent = {}) {
+function checkOptions(options) {
   check(options && typeof options === 'object' && !Array.isArray(options), 'Expected an object')
-  for (const k of Object.keys(options)) check(DRAFT_OPTIONS.includes(k), 'Unsupported draft option: ' + k)
+  for (const k of Object.keys(options)) check(DRAFT_OPTIONS.includes(k), 'Unsupported run option: ' + k)
+}
+
+const agentRun = (db, options) => {
+  const { name = 'Uncataloged videos ' + new Date().toISOString().slice(0, 10), ...rest } = options
+  return insertRun(db, { exclude_completed: true, ...RUN_DEFAULTS, ...rest }, clean(name, 120))
+}
+
+export function draftRun(db, options = {}, agent = {}) {
+  checkOptions(options)
   return db.transaction(() => {
     const open = openDraft(db)
     check(
@@ -68,13 +90,38 @@ export function draftRun(db, options = {}, agent = {}) {
       'Draft run #' + open?.id + ' already awaits approval. Ask the human to approve or undo it in AI Catalog first.',
       409,
     )
-    const { name = 'Uncataloged videos ' + new Date().toISOString().slice(0, 10), ...rest } = options
-    const id = insertRun(db, { exclude_completed: true, ...rest }, clean(name, 120))
+    const id = agentRun(db, options)
     db.prepare("UPDATE catalog_runs SET state='paused',pause_reason=? WHERE id=?").run(
       DRAFT + 'created by ' + (agent.name || 'an agent') + '. Review the selection, then Resume to approve inference.',
       id,
     )
     logActivity(db, { agent, action: 'catalog.draft', detail: { run_id: id } })
+    return summary(db, id)
+  })()
+}
+
+// The user asked their agent to analyze now. Approves a draft or creates an active run. A run paused by a
+// quality or budget checkpoint, or by an administrator, is never resumed here.
+export function agentStart(db, options = {}, agent = {}) {
+  check(options && typeof options === 'object' && !Array.isArray(options), 'Expected an object')
+  const { run_id, ...rest } = options
+  return db.transaction(() => {
+    if (run_id != null) {
+      check(!Object.keys(rest).length, 'Send either run_id or selection options')
+      const run = runById(db, run_id)
+      if (run.state === 'active') return summary(db, run.id)
+      check(
+        run.state === 'paused' && run.pause_reason?.startsWith(DRAFT),
+        'Run #' + run.id + ' is ' + run.state + '. Only an administrator can resume it in AI Catalog.',
+        409,
+      )
+      return control(db, run.id, 'resume', { label: agent.name || 'an agent' })
+    }
+    checkOptions(rest)
+    const open = openDraft(db)
+    check(!open, 'Draft run #' + open?.id + ' is waiting. Start it with run_id first.', 409)
+    const id = agentRun(db, { generate_moments: momentsEnabled(db), ...rest })
+    logActivity(db, { agent, action: 'catalog.start', detail: { run_id: id } })
     return summary(db, id)
   })()
 }
@@ -111,6 +158,14 @@ export function momentCounts(db, id) {
   return counts
 }
 
+// Plain text so any chat window can show it.
+function progressBar({ pending, watching, done, review, failed }) {
+  const total = pending + watching + done + review + failed
+  const processed = done + review + failed
+  const filled = total ? Math.floor((20 * processed) / total) : 0
+  return `[${'█'.repeat(filled)}${'░'.repeat(20 - filled)}] ${processed}/${total} videos · ${review} to review · ${failed} failed`
+}
+
 export function summary(db, id) {
   const run = runById(db, id)
   const counts = { pending: 0, watching: 0, done: 0, review: 0, failed: 0 }
@@ -136,6 +191,7 @@ export function summary(db, id) {
     quality: JSON.parse(run.quality),
     total,
     counts,
+    progress_bar: progressBar(counts),
     applied,
     created,
     moments: momentCounts(db, id),
@@ -555,6 +611,7 @@ export function submit(db, body, agent) {
         })
       }
       logActivity(db, { agent, action: 'catalog.submit', fileIds: [item.file_id], detail: result })
+      result.progress_bar = summary(db, item.run_id).progress_bar
     })()
   } catch (e) {
     if (e !== rollback) throw e

@@ -13,43 +13,25 @@ async function api(path, body, token, method = 'POST') {
   return result
 }
 
-test('selection preview includes filters, exact clips and reproducible pilot options', async ({ page }) => {
+test('a Library selection needs only one step to become a run', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
+  const preview = () => page.waitForResponse('**/api/catalog/preview').then((r) => r.request().postDataJSON())
+  let body = preview()
   await page.goto('/library?search=bravo&duration_max=10')
   await page.getByRole('button', { name: 'Catalog filtered videos' }).click()
-  const preview = async () => {
-    const response = page.waitForResponse('**/api/catalog/preview')
-    await page.getByRole('button', { name: 'Preview selection' }).click()
-    return (await response).request().postDataJSON()
-  }
-  expect(await preview()).toMatchObject({ scope: 'filtered', filters: { search: 'bravo', durationMax: '10' } })
-  await expect(page.getByText(/1 selected · 1 matching/)).toBeVisible()
-  await page.goBack()
-  await page.getByRole('button', { name: 'View', exact: true }).click()
-  await page.getByRole('button', { name: 'Selection mode' }).click()
-  await page.getByRole('checkbox', { name: /Select bravo/ }).click()
-  await page.getByRole('button', { name: 'Catalog selected videos' }).click()
-  const selected = await preview()
-  expect(selected.exclude_completed).toBe(true)
-  await expect(page.getByText(/style guide is empty/)).toBeVisible()
-  await page.getByText('Additional filters').click()
-  await expect(page.getByText(/whole-library snapshot/)).toBeVisible()
-  await page.getByText('Cost and budget checkpoints').click()
-  await expect(page.getByText(/Codex subscription/)).toBeVisible()
-  expect(selected.scope).toBe('ids')
-  expect(selected.file_ids).toHaveLength(1)
-  await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'New run' }).click()
-  expect(await preview()).toMatchObject({
-    seed: 'pilot-20',
-    limit: 20,
-    stratify: ['duration', 'aspect', 'source', 'category'],
+  expect(await body).toMatchObject({
+    scope: 'filtered',
+    filters: { search: 'bravo', durationMax: '10' },
     exclude_completed: true,
     quality: { approve_new: true, require_attribution: true },
   })
-  await page.getByLabel('Seed for repeatable sampling').fill('another-seed')
-  await expect(page.getByRole('button', { name: 'Create run' })).toHaveCount(0)
-  expect((await preview()).seed).toBe('another-seed')
+  await expect(page.getByText('1 video', { exact: true })).toBeVisible()
+  await page.getByText(/Check before analyzing/).click()
+  await expect(page.getByText(/style guide is empty/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create run' })).toBeEnabled()
+  body = preview()
+  await page.getByLabel('Re-analyze videos').check()
+  expect((await body).exclude_completed).toBe(false)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
@@ -59,7 +41,6 @@ test('catalog review unifies Moment audition, description editing, reconciliatio
   await api('/settings', { moments_enabled: true }, null, 'PUT')
   await page.goto('/library?search=bravo')
   await page.getByRole('button', { name: 'Catalog filtered videos' }).click()
-  await page.getByRole('button', { name: 'Preview selection' }).click()
   const creation = page.waitForResponse((r) => r.url().endsWith('/api/catalog') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Create run' }).click()
   const run = await (await creation).json()
@@ -137,6 +118,7 @@ test('catalog review unifies Moment audition, description editing, reconciliatio
   await panel.getByRole('button', { name: /Accept selected/ }).click()
   await expect(page.getByText('No pending decisions for this clip.')).toBeVisible()
   await page.keyboard.press('Escape')
+  await page.getByText('Run details', { exact: true }).click()
   await page.getByText('Completion report', { exact: true }).click()
   await expect(page.getByText(/Snapshot reconciled/)).toBeVisible()
   await expect(page.getByRole('link', { name: /Export full report/ })).toHaveAttribute(
@@ -175,6 +157,7 @@ test('bulk approval previews names and remaining hours before publishing descrip
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/catalog')
+  await page.getByText('Run details', { exact: true }).click()
   await expect(page.getByText(/About 2.0 hours/)).toBeVisible()
   await page.getByText(/Bulk approval ·/).click()
   await page.getByRole('button', { name: 'Preview approval' }).click()

@@ -88,6 +88,29 @@ test('an administrator Resume approves a draft and clears the draft marker', asy
   assert.equal(empty.status, 400)
 })
 
+test('an agent can start new videos or a draft when asked, but never resumes a paused run', async (t) => {
+  const { ctx, only } = await boot(t)
+  const { db } = ctx
+  const ids = [addFile(ctx, 'a.mp4'), addFile(ctx, 'b.mp4')]
+
+  const draft = (await ctx.post(A + '/catalog/draft', { limit: 1 }, only)).data
+  assert.equal((await ctx.post(A + '/catalog/start', {}, only)).status, 409)
+  const approved = (await ctx.post(A + '/catalog/start', { run_id: draft.id }, only)).data
+  assert.equal(approved.state, 'active')
+  assert.equal(approved.progress_bar, '[' + '░'.repeat(20) + '] 0/1 videos · 0 to review · 0 failed')
+
+  const rest = (await ctx.post(A + '/catalog/start', {}, only)).data
+  assert.equal(rest.state, 'active')
+  assert.equal(rest.total, ids.length - 1)
+  assert.equal(rest.quality.approve_new, true)
+  assert.equal(rest.require_coverage, 1)
+  assert.equal((await ctx.post(A + '/catalog/start', { run_id: rest.id }, only)).status, 200)
+
+  control(db, rest.id, 'pause', { label: 'admin' })
+  assert.equal((await ctx.post(A + '/catalog/start', { run_id: rest.id }, only)).status, 409)
+  assert.equal((await ctx.post(A + '/catalog/start', { run_id: rest.id, limit: 1 }, only)).status, 400)
+})
+
 test('auto draft is off by default and drafts once when the backlog reaches the threshold', async (t) => {
   const { ctx } = await boot(t)
   const { db } = ctx

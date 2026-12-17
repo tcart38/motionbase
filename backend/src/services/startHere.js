@@ -38,7 +38,7 @@ export function startHere(db, agent) {
   for (const r of drafts)
     add(
       'human',
-      `Draft run #${r.id} "${r.name}" (${plural(r.remaining, 'video')}) awaits approval. Ask the human to open AI Catalog and press Resume. Nothing runs until they do.`,
+      `Draft run #${r.id} "${r.name}" (${plural(r.remaining, 'video')}) awaits approval. Ask the human. If they say to run it, call motionbase_catalog_start with run_id ${r.id}, or they can press Resume in AI Catalog. Nothing runs until then.`,
     )
   for (const r of runs.filter((r) => r.state === 'paused' && !r.draft))
     add('human', `Run #${r.id} "${r.name}" is paused${r.pause_reason ? ': ' + r.pause_reason : ''}. Ask the human to check it in AI Catalog and Resume.`, 'motionbase_catalog_report')
@@ -48,7 +48,7 @@ export function startHere(db, agent) {
     const names = b.sample.map((f) => f.filename).join(', ')
     add(
       'agent',
-      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. Queue them as a draft; the human approves before any model runs.`,
+      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. If the user asked you to analyze them, call motionbase_catalog_start; otherwise queue a draft for them to approve.`,
       'motionbase_catalog_draft_run',
     )
   }

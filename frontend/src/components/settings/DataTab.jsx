@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { copyText } from '@/lib/copy.js'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
@@ -41,17 +42,6 @@ function SwitchRow({ id, label, hint, checked, onChange }) {
       </div>
     </div>
   )
-}
-
-function copyText(text) {
-  if (navigator.clipboard?.writeText && window.isSecureContext) return navigator.clipboard.writeText(text)
-  return new Promise((resolve, reject) => {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'; ta.style.opacity = '0'
-    document.body.appendChild(ta); ta.select()
-    try { document.execCommand('copy') ? resolve() : reject(new Error('copy failed')) } catch (e) { reject(e) } finally { ta.remove() }
-  })
 }
 
 function jobTitle(j) {
