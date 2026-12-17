@@ -1126,6 +1126,86 @@
         }
       }
     },
+    "/catalog/start": {
+      "post": {
+        "summary": "Start analysis because the user asked for it: pass run_id to approve a draft, or selection options to create an active run (new videos only unless exclude_completed is false). Never resumes a run paused by a checkpoint or an administrator",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "run_id": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "all",
+                      "untagged",
+                      "folder",
+                      "ids"
+                    ]
+                  },
+                  "folder": {
+                    "type": "integer"
+                  },
+                  "file_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "limit": {
+                    "type": "integer"
+                  },
+                  "exclude_completed": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "min_duration": {
+                    "type": "number"
+                  },
+                  "max_duration": {
+                    "type": "number"
+                  },
+                  "max_bytes": {
+                    "type": "integer"
+                  },
+                  "generate_moments": {
+                    "type": "boolean"
+                  },
+                  "require_coverage": {
+                    "type": "boolean"
+                  },
+                  "token_budget": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Catalog result"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Run, lease or source changed"
+          }
+        }
+      }
+    },
     "/catalog": {
       "get": {
         "summary": "List catalog runs and progress",

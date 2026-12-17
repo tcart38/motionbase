@@ -10,6 +10,7 @@ import { actorFromReq } from '../services/history.js'
 import {
   startRun,
   draftRun,
+  agentStart,
   control,
   editDescription,
   summary,
@@ -94,6 +95,7 @@ agentCatalog.get('/', (req, res) => {
 })
 agentCatalog.get('/backlog', (req, res) => res.json(backlog(getDb())))
 agentCatalog.post('/draft', (req, res) => res.json(draftRun(getDb(), req.body, req.agent)))
+agentCatalog.post('/start', (req, res) => res.json(agentStart(getDb(), req.body, req.agent)))
 agentCatalog.get('/:id/report', (req, res) => res.json(report(getDb(), req.params.id, req.query, { agent: true })))
 agentCatalog.post('/next', (req, res) =>
   res.json(

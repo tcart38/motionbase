@@ -17,6 +17,30 @@ export const labels = {
   failed: 'Failed',
 }
 
+// Starts open when it needs a person, then stays however they leave it.
+function VideoRow({ item, children }) {
+  const [open, setOpen] = useState(() => ['review', 'failed'].includes(item.status) || !!item.changed)
+  return (
+    <li className="py-2 [overflow-wrap:anywhere]">
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer">
+          <span className="font-medium">{item.filename}</span>
+          <span className={'ml-2 ' + (item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
+            {labels[item.status]}
+          </span>
+        </summary>
+        <div className="mt-2 space-y-2 pl-4">
+          <Link className="inline-flex items-center gap-1 underline" to={'/player/' + item.file_id}>
+            Open video #{item.file_id}
+            <RiArrowRightUpLine className="size-3 shrink-0" />
+          </Link>
+          {children}
+        </div>
+      </details>
+    </li>
+  )
+}
+
 function ReviewOptions({ suggestions, review, busy, initial }) {
   const [description, setDescription] = useState(initial ?? '')
   const [actions, setActions] = useState({})
@@ -157,20 +181,7 @@ export default function Results({ run, send, busy, momentsEnabled }) {
           const review = (choices, ai_description) =>
             send('/' + run.id + '/review/' + item.file_id, { approve: true, choices, ai_description })
           return (
-            <li key={item.file_id} className="space-y-2 py-3 [overflow-wrap:anywhere]">
-              <div className="flex items-center justify-between gap-4">
-                <Link className="flex min-w-0 items-center gap-1 hover:underline" to={'/player/' + item.file_id}>
-                  <span className="truncate">
-                    #{item.file_id} · {item.filename}
-                  </span>
-                  <RiArrowRightUpLine className="size-3 shrink-0" />
-                </Link>
-                <span
-                  className={'shrink-0 ' + (item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}
-                >
-                  {labels[item.status]}
-                </span>
-              </div>
+            <VideoRow key={item.file_id} item={item}>
               {!!item.changed && (
                 <p className="text-destructive">
                   Original media changed or unavailable. Results refer to the earlier revision.
@@ -253,7 +264,7 @@ export default function Results({ run, send, busy, momentsEnabled }) {
                     )}
                 </div>
               )}
-            </li>
+            </VideoRow>
           )
         })}
       </ul>
