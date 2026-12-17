@@ -90,7 +90,7 @@ export function createGroup(db, fileIds, { title, by, userId = null } = {}) {
   const ids = parseIds(fileIds, { min: 2, what: 'file_ids' })
   const rows = requireFiles(db, ids)
   detach(db, rows.filter((r) => r.group_id), by, 'moved')
-  const t = clean(title) || captionSnippet(rows[0].notes) || rows[0].filename
+  const t = clean(title) || captionSnippet(rows[0].notes) || captionSnippet(rows[0].description) || rows[0].filename
   const gid = Number(db.prepare('INSERT INTO media_groups (title, created_by) VALUES (?, ?)').run(t, userId).lastInsertRowid)
   const set = db.prepare('UPDATE files SET group_id = ?, group_position = ? WHERE id = ?')
   ids.forEach((id, i) => { set.run(gid, i, id); recordEvent(db, id, by, 'grouped', { group_id: gid, title: t }) })

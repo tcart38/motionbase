@@ -77,8 +77,8 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
     }
 
     // 3. Files.
-    const byPath = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE filepath = ?')
-    const byId = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE id = ?')
+    const byPath = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, source_posted_at, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE filepath = ?')
+    const byId = db.prepare('SELECT id, notes, source_url, uploader_name, description, source_post_id, source_posted_at, folder_id, is_favorite, reviewed_at, group_id FROM files WHERE id = ?')
     let nameSize = null // lazily built: "filename\0size" -> [ids]
     const lookupNameSize = (filename, size) => {
       if (!nameSize) {
@@ -161,6 +161,7 @@ export function importMetadata(db, doc, { dryRun = false, overwriteNotes = false
       const src = {
         source_url: str(rec.source_url)?.trim(), uploader_name: str(rec.author)?.trim(),
         description: str(rec.description)?.trim(), source_post_id: str(rec.source_post_id)?.trim(),
+        source_posted_at: str(rec.source_posted_at)?.trim(),
       }
       const fill = Object.keys(src).filter((k) => src[k] && !row[k]?.trim())
       if (fill.length) {

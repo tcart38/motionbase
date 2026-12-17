@@ -83,7 +83,7 @@ test('long titles import with a short, valid file name and metadata from yt-dlp'
     assert.ok(existsSync(row.filepath) && path.dirname(row.filepath) === ctx.mediaDir)
     assert.equal(row.uploader_name, 'Zapier'); assert.equal(row.description, 'The caption text')
     assert.equal(row.source_post_id, ID); assert.equal(row.source_url, URL1)
-    assert.match(row.notes, /Author: Zapier/)
+    assert.equal(row.notes, null)
 
     // a second copy (import_anyway) gets a suffix instead of colliding; explicit values beat the metadata
     j = await waitJob((await ctx.post(`${A}/import/urls`, { items: [{ url: URL1, uploader: 'Explicit Name' }], on_duplicate: 'import_anyway' }, H)).data.id)

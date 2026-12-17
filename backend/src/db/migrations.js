@@ -21,10 +21,11 @@ import * as m017 from './migrations/017-insights.js'
 import * as m018 from './migrations/018-catalog-moments.js'
 import * as m019 from './migrations/019-catalog-audit.js'
 import * as m020 from './migrations/020-catalog-hardening.js'
+import * as sourcePosted from './migrations/021-source-posted.js'
 
 // Ordered, additive-only migrations. Each runs in its own transaction and bumps
 // PRAGMA user_version. Never edit a released migration; append a new one.
-export const migrations = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017, m018, m019, m020]
+export const migrations = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017, m018, m019, m020, sourcePosted]
 
 export function runMigrations(db, { dbPath, backup = true } = {}) {
   const hadSchema = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'").get()

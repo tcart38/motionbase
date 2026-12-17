@@ -5,6 +5,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 ### Changed
+- Importing from a URL no longer writes the author, link and caption into a video's notes. They appear in the player's **Info** tab as **Source URL**, **Author**, **Posted** and an expandable **Post description**. Notes already on existing videos are left as they are.
 - **Moments from agents are now accepted automatically** and searchable at once, instead of waiting for approval. Turn off **Settings → General → Add agent moments without asking me to approve them** to review them as before. Drafts already waiting stay in the Inbox. Undoing a catalog run still removes its untouched moments.
 
 ### Added
