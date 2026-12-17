@@ -4,6 +4,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+- **Moments from agents are now accepted automatically** and searchable at once, instead of waiting for approval. Turn off **Settings → General → Add agent moments without asking me to approve them** to review them as before. Drafts already waiting stay in the Inbox. Undoing a catalog run still removes its untouched moments.
+
 ### Added
 - You can run cataloging entirely from your agent's chat: `motionbase_catalog_start` (`POST /api/agent/v1/catalog/start`) analyzes new videos, re-analyzes the whole library, or starts a draft when you ask. **This means an agent token can now start a run without an administrator pressing anything.** Runs paused by a checkpoint or an administrator still need an administrator.
 - Runs and each committed submission report a text `progress_bar` that agents show in chat.

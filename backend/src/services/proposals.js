@@ -12,7 +12,7 @@ import { HttpError } from './errors.js'
 import { Journal } from './journal.js'
 import { logActivity } from './activity.js'
 import { recordEvent, truncate } from './history.js'
-import { getFile, checkRange, checkTags, int, text, getMoment, serializeMoment, MAX_TITLE, MAX_TEXT, MAX_TAGS } from './moments.js'
+import { getFile, checkRange, checkTags, int, text, getMoment, serializeMoment, MAX_TITLE, MAX_TEXT, MAX_TAGS, momentsAutoAccept } from './moments.js'
 import { resolveName } from './catalog/catalogQuality.js'
 
 export const MAX_ITEMS = 50
@@ -62,13 +62,18 @@ function priorDecisions(db, fileId, revision) {
 }
 const SKIP = { rejected: 'previously_rejected', pending: 'already_proposed', accepted: 'already_accepted' }
 
-// Both initial proposals and later taxonomy approvals create draft tags, never accepted links.
-export function addProposedTag(db, runId, momentId, tagId, meta, journal) {
-  const tag = db.prepare("INSERT INTO moment_tags (moment_id, tag_id, provenance, confidence, evidence, review_state) VALUES (?, ?, 'agent', ?, ?, 'draft')")
-    .run(momentId, tagId, meta.confidence, meta.evidence)
+// Recorded as the decider when the moments_auto_accept setting accepts something without a person.
+export const AUTOMATIC = 'automatic'
+const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ')
+const decided = (auto) => (auto ? { decision: 'accepted', decided_by_label: AUTOMATIC, decided_at: stamp() } : {})
+
+// Both initial proposals and later taxonomy approvals create tags the same way as their moment.
+export function addProposedTag(db, runId, momentId, tagId, meta, journal, auto = false) {
+  const tag = db.prepare("INSERT INTO moment_tags (moment_id, tag_id, provenance, confidence, evidence, review_state) VALUES (?, ?, 'agent', ?, ?, ?)")
+    .run(momentId, tagId, meta.confidence, meta.evidence, auto ? 'accepted' : 'draft')
   journal?.created('moment_tags', Number(tag.lastInsertRowid))
-  const proposal = db.prepare("INSERT INTO analysis_proposals (run_id,moment_id,kind,tag_id,fingerprint) VALUES (?,?,'tag',?,?)")
-    .run(runId, momentId, tagId, fp(meta.fingerprint, 'tag', tagId))
+  const proposal = db.prepare("INSERT INTO analysis_proposals (run_id,moment_id,kind,tag_id,fingerprint,decision,decided_by_label,decided_at) VALUES (?,?,'tag',?,?,?,?,?)")
+    .run(runId, momentId, tagId, fp(meta.fingerprint, 'tag', tagId), auto ? 'accepted' : 'pending', auto ? AUTOMATIC : null, auto ? stamp() : null)
   journal?.created('analysis_proposals', Number(proposal.lastInsertRowid))
 }
 
@@ -169,6 +174,7 @@ export function submitProposals(db, fileId, body, by, { dryRun = false, catalogR
   }
 
   const label = by?.label ?? null
+  const auto = momentsAutoAccept(db)
   const txt = (v) => (v == null ? null : String(v))
   const result = db.transaction(() => {
     const journal = new Journal(db)
@@ -190,11 +196,12 @@ export function submitProposals(db, fileId, body, by, { dryRun = false, catalogR
     }
     for (const m of plan.moments) {
       const { lastInsertRowid } = db.prepare(`INSERT INTO moments (file_id, run_id, start_ms, end_ms, title, description, sound_cue, review_state, media_rev, created_by, created_by_label)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`).run(fileId, Number(runId), m.start_ms, m.end_ms, m.title, m.description, m.sound_cue, file.media_rev, by?.user_id ?? null, label)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(fileId, Number(runId), m.start_ms, m.end_ms, m.title, m.description, m.sound_cue, auto ? 'accepted' : 'draft', file.media_rev, by?.user_id ?? null, label)
+      if (auto) db.prepare("UPDATE moments SET reviewed_by_label = ?, reviewed_at = datetime('now') WHERE id = ?").run(AUTOMATIC, Number(lastInsertRowid))
       const momentId = Number(lastInsertRowid)
       journal.created('moments', momentId)
-      addProposal({ moment_id: momentId, kind: 'moment', value_json: JSON.stringify({ confidence: m.confidence, evidence: m.evidence, unresolved_tags: m.unresolved_tags }), evidence_start_ms: m.start_ms, evidence_end_ms: m.end_ms, fingerprint: m.fingerprint })
-      for (const tagId of m.tags) addProposedTag(db, runId, momentId, tagId, m, journal)
+      addProposal({ moment_id: momentId, kind: 'moment', value_json: JSON.stringify({ confidence: m.confidence, evidence: m.evidence, unresolved_tags: m.unresolved_tags }), evidence_start_ms: m.start_ms, evidence_end_ms: m.end_ms, fingerprint: m.fingerprint, ...decided(auto) })
+      for (const tagId of m.tags) addProposedTag(db, runId, momentId, tagId, m, journal, auto)
     }
     for (const f of plan.fields) {
       addProposal({ kind: 'field', field: f.field, value_json: JSON.stringify({ value: f.value, confidence: f.confidence, evidence: f.evidence }), fingerprint: f.fingerprint })
@@ -211,7 +218,9 @@ export function submitProposals(db, fileId, body, by, { dryRun = false, catalogR
     return { run_id: Number(runId), activity_id }
   })()
   return { applied: true, run_id: result.run_id, activity_id: result.activity_id, media_rev: file.media_rev, added: counts, skipped: plan.skipped,
-    note: 'Recorded as drafts. A person reviews them in the Inbox; the file is NOT marked reviewed.' }
+    note: auto && counts.moments
+      ? 'Moments were accepted automatically and are searchable now; the file is NOT marked reviewed.'
+      : 'Recorded as drafts. A person reviews them in the Inbox; the file is NOT marked reviewed.' }
 }
 
 function describeRun(db, runId) {

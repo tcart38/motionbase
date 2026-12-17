@@ -22,7 +22,7 @@ async function fixture(t) {
   const ctx = await startTestServer({ PUBLIC_URL: '' })
   t.after(() => ctx.close())
   const { db } = ctx
-  await ctx.api('PUT', '/api/settings', { moments_enabled: true })
+  await ctx.api('PUT', '/api/settings', { moments_enabled: true, moments_auto_accept: false })
   const file = addFile(ctx, 'sample.mp4', { description: 'Original caption' })
   const category_id = db.prepare("INSERT INTO tag_categories(name) VALUES('Technique')").run().lastInsertRowid
   const wipe = db.prepare("INSERT INTO tags(category_id,name) VALUES(?,'Wipe')").run(category_id).lastInsertRowid
@@ -31,6 +31,19 @@ async function fixture(t) {
   const propose = (moments) => db.transaction(() => proposeCatalogMoments(db, item, { moments }, agent))()
   return { ctx, db, file, category_id, wipe, run, item, propose }
 }
+
+test('by default agent moments are accepted on arrival, and run undo still removes untouched ones', async (t) => {
+  const { ctx, db, file, run, propose } = await fixture(t)
+  await ctx.api('PUT', '/api/settings', { moments_auto_accept: true })
+  propose([cue('Kept'), cue('Removed', { start_ms: 4000, end_ms: 5000 })])
+  const rows = db.prepare('SELECT id,title,review_state FROM moments WHERE file_id=? ORDER BY start_ms').all(file)
+  assert.deepEqual(rows.map((r) => r.review_state), ['accepted', 'accepted'])
+  assert.equal(db.prepare("SELECT count(*) n FROM analysis_proposals WHERE decision='pending'").get().n, 0)
+  assert.deepEqual(db.prepare('SELECT review_state FROM moment_tags WHERE moment_id=?').all(rows[0].id), [{ review_state: 'accepted' }])
+  updateMoment(db, rows[0].id, { title: 'Edited by a person', revision: 1 }, actor)
+  control(db, run.id, 'undo', actor)
+  assert.deepEqual(db.prepare('SELECT title FROM moments WHERE file_id=? AND deleted_at IS NULL').all(file), [{ title: 'Edited by a person' }])
+})
 
 test('v17 upgrade preserves standalone human decisions without backfilling Moment analysis', () => {
   const db = new Database(':memory:')

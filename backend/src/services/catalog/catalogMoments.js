@@ -1,7 +1,7 @@
 import { HttpError } from '../errors.js'
 import { actorFromAgent } from '../history.js'
 import { checkTags, requireMoments } from '../moments.js'
-import { addProposedTag, resolveTag, submitProposals } from '../proposals.js'
+import { AUTOMATIC, addProposedTag, resolveTag, submitProposals } from '../proposals.js'
 
 // Called only from the lease-bound catalog submission transaction, including its
 // rollback-only preview. Never forward arbitrary fields or measurements to the proposal API.
@@ -26,8 +26,8 @@ export function proposeCatalogMoments(db, item, body, agent) {
   return { proposed: result.added.moments, skipped: result.skipped }
 }
 
-// After a whole-video taxonomy decision, approved names and remembered aliases can
-// become checkboxes. Never change an accepted, rejected, edited or stale Moment.
+// After a whole-video taxonomy decision, approved names and remembered aliases are added
+// to undecided or automatically accepted Moments. Never change a human-decided, edited or stale Moment.
 export function refreshCatalogMomentTags(db, fileId) {
   const pending = db
     .prepare(
@@ -35,10 +35,10 @@ export function refreshCatalogMomentTags(db, fileId) {
     SELECT p.* FROM catalog_moment_decisions d
     JOIN analysis_proposals p ON p.id=d.proposal_id
     JOIN files f ON f.id=d.file_id AND f.media_rev=d.media_rev
-    WHERE d.file_id=? AND d.decision='pending' AND d.deleted_at IS NULL AND d.revision=1
+    WHERE d.file_id=? AND (d.decision='pending' OR p.decided_by_label=?) AND d.deleted_at IS NULL AND d.revision=1
   `,
     )
-    .all(fileId)
+    .all(fileId, AUTOMATIC)
   for (const p of pending) {
     const meta = JSON.parse(p.value_json)
     if (!meta.unresolved_tags?.length) continue
@@ -59,7 +59,7 @@ export function refreshCatalogMomentTags(db, fileId) {
       }
       if (!id) waiting.push(label)
       else if (!ids.includes(id)) {
-        addProposedTag(db, p.run_id, p.moment_id, id, { ...meta, fingerprint: p.fingerprint })
+        addProposedTag(db, p.run_id, p.moment_id, id, { ...meta, fingerprint: p.fingerprint }, undefined, p.decided_by_label === AUTOMATIC)
         ids.push(id)
       }
     }
@@ -78,19 +78,20 @@ export function previewMomentUndo(db, runId) {
   const rows = db
     .prepare(
       `
-    SELECT d.*, m.review_state,
+    SELECT d.*, m.review_state, p.decided_by_label IS @auto AS automatic,
       EXISTS (SELECT 1 FROM analysis_proposals a WHERE a.moment_id=m.id
-              AND (a.run_id!=m.run_id OR a.decision!='pending')) AS decided,
-      EXISTS (SELECT 1 FROM moment_tags t WHERE t.moment_id=m.id
-              AND (t.provenance!='agent' OR t.review_state!='draft')) AS edited_tags
+              AND (a.run_id!=m.run_id OR (a.decision!='pending' AND a.decided_by_label IS NOT @auto))) AS decided,
+      EXISTS (SELECT 1 FROM moment_tags t WHERE t.moment_id=m.id AND (t.provenance!='agent'
+              OR t.review_state!=CASE WHEN m.review_state='accepted' THEN 'accepted' ELSE 'draft' END)) AS edited_tags
     FROM catalog_moment_decisions d JOIN moments m ON m.id=d.moment_id
-    WHERE d.catalog_run=? ORDER BY d.file_id, d.proposal_id
+    JOIN analysis_proposals p ON p.id=d.proposal_id
+    WHERE d.catalog_run=@run ORDER BY d.file_id, d.proposal_id
   `,
     )
-    .all(runId)
-  for (const { decided, edited_tags, review_state, ...row } of rows) {
-    if (row.decision !== 'pending') preserve.push({ ...row, reason: row.decision })
-    else if (row.deleted_at || row.revision !== 1 || review_state !== 'draft' || decided || edited_tags) {
+    .all({ run: runId, auto: AUTOMATIC })
+  for (const { decided, edited_tags, review_state, automatic, ...row } of rows) {
+    if (row.decision !== 'pending' && !automatic) preserve.push({ ...row, reason: row.decision })
+    else if (row.deleted_at || row.revision !== 1 || review_state !== (automatic ? 'accepted' : 'draft') || decided || edited_tags) {
       preserve.push({ ...row, reason: 'Edited or reviewed separately' })
     } else remove.push(row)
   }
@@ -126,11 +127,11 @@ export function undoCatalogMoments(db, runId) {
     const records = history(fileId).filter((d) => ids.has(d.moment_id))
     archive.run(JSON.stringify(records), runId, fileId)
   }
-  const withdraw = db.prepare(`DELETE FROM analysis_proposals WHERE moment_id=? AND decision='pending'
+  const withdraw = db.prepare(`DELETE FROM analysis_proposals WHERE moment_id=? AND (decision='pending' OR decided_by_label=?)
     AND run_id IN (SELECT id FROM media_analysis_runs WHERE catalog_run=?)`)
-  const remove = db.prepare("DELETE FROM moments WHERE id=? AND review_state='draft' AND revision=1")
+  const remove = db.prepare('DELETE FROM moments WHERE id=? AND revision=1') // the plan already excluded human-touched rows
   for (const row of plan.remove) {
-    withdraw.run(row.moment_id, runId)
+    withdraw.run(row.moment_id, AUTOMATIC, runId)
     remove.run(row.moment_id)
   }
   return plan

@@ -63,7 +63,7 @@ test('settings API only exposes the allowlist and never the signing key', async 
   assert.equal(ctx.db.prepare("SELECT 1 FROM settings WHERE key = 'download_link_secret'").get(), undefined)
   ctx.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('style_guide', 'private text')").run()
   const got = await ctx.get('/api/settings')
-  assert.deepEqual(Object.keys(got.data).sort(), ['agent_requires_confirmation', 'moments_enabled', 'scan_interval', 'signups_enabled', 'signups_require_approval', 'version'])
+  assert.deepEqual(Object.keys(got.data).sort(), ['agent_requires_confirmation', 'moments_auto_accept', 'moments_enabled', 'scan_interval', 'signups_enabled', 'signups_require_approval', 'version'])
   assert.ok(!JSON.stringify(got.data).includes(secret))
   const put = await ctx.api('PUT', '/api/settings', { scan_interval: 45, download_link_secret: 'x', style_guide: 'y' })
   assert.equal(put.status, 200)
