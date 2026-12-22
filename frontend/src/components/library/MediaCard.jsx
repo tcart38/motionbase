@@ -18,6 +18,15 @@ import { useAuth } from '@/context/AuthContext.jsx'
 import UserAvatar from '@/components/UserAvatar.jsx'
 import { uploaderLabel } from '@/lib/people.js'
 
+// Tags shown beside "+N", by the width of the card's text block, so badges never wrap or shrink to stubs.
+const TAG_FITS = [
+  '@min-[7rem]:hidden',
+  '@max-[7rem]:hidden @min-[11rem]:hidden',
+  '@max-[11rem]:hidden @min-[17rem]:hidden',
+  '@max-[17rem]:hidden',
+]
+const TAG_SLOTS = ['@max-[7rem]:hidden', '@max-[11rem]:hidden', '@max-[17rem]:hidden']
+
 /**
  * One library tile. An <article> whose controls (select, favorite, play) are siblings of the
  * link to the player, so there are no nested interactive elements.
@@ -205,7 +214,7 @@ function MediaCard({
           ) : null}
         </div>
 
-        <div className="space-y-1.5 p-2.5">
+        <div className="@container space-y-1.5 p-2.5">
           <div className="flex items-center gap-1">
             {recent && <span className="size-1.5 shrink-0 rounded-full bg-primary" role="img" aria-label="Added in the last week" title="Added in the last week" />}
             <p className="min-w-0 flex-1 truncate text-xs font-medium" title={grouped ? `${label} (${file.group_size} clips)` : file.filename}>{label}</p>
@@ -216,28 +225,34 @@ function MediaCard({
               <DropdownMenuContent align="end">{actions(DropdownMenuItem, DropdownMenuSeparator)}</DropdownMenuContent>
             </DropdownMenu>
           </div>
-          {(loginOn || file.uploader) && (
-            <p className="flex items-center gap-1 truncate text-[0.6875rem] text-muted-foreground" data-testid="uploader"
+          {loginOn || file.uploader ? (
+            <p className="flex h-5 items-center gap-1 truncate text-[0.6875rem] text-muted-foreground" data-testid="uploader"
               title={file.uploader ? `Added by ${file.uploader.display_name}` : uploaderLabel(file) ?? 'Uploader unknown'}>
               {file.uploader ? <UserAvatar name={file.uploader.display_name} size="sm" /> : null}
               <span className="truncate">{uploaderLabel(file) ?? 'Unknown'}</span>
             </p>
+          ) : (
+            // Login off: keep the line's height only if some other card in the grid names an uploader.
+            <div aria-hidden className="hidden h-5 [.grid:has([data-testid=uploader])_&]:block" />
           )}
-          {(visibleTags.length > 0 || aiTagged) && (
-            <div className="flex flex-wrap gap-1">
-              {aiTagged && (
-                <Badge variant="secondary" title="Tagged by an AI agent" className="text-primary">
-                  <RiSparklingLine /> AI
-                </Badge>
-              )}
-              {visibleTags.slice(0, 3).map((t) => (
-                <Badge key={t.id} className="max-w-full" variant={t.source === 'agent' ? 'outline' : 'secondary'}>
-                  <span className="truncate" title={t.name}>{t.name}</span>
-                </Badge>
-              ))}
-              {visibleTags.length > 3 && <Badge variant="ghost" className="text-muted-foreground">+{visibleTags.length - 3}</Badge>}
-            </div>
-          )}
+          {/* Always one line, even with no tags, so every card is the same height. */}
+          <div className="flex h-5 gap-1 overflow-hidden" data-testid="card-tags">
+            {aiTagged && (
+              <Badge variant="secondary" title="Tagged by an AI agent" className="text-primary">
+                <RiSparklingLine /> <span className="@max-[7rem]:sr-only">AI</span>
+              </Badge>
+            )}
+            {visibleTags.slice(0, 3).map((t, i) => (
+              <Badge key={t.id} className={cn('min-w-0 max-w-max flex-1', TAG_SLOTS[i])} variant={t.source === 'agent' ? 'outline' : 'secondary'}>
+                <span className="truncate" title={t.name}>{t.name}</span>
+              </Badge>
+            ))}
+            {TAG_FITS.map((fit, shown) => visibleTags.length > shown && (
+              <Badge key={fit} variant="ghost" className={cn('text-muted-foreground', fit)} title={visibleTags.slice(shown).map((t) => t.name).join(', ')}>
+                +{visibleTags.length - shown}
+              </Badge>
+            ))}
+          </div>
         </div>
       </ContextMenuTrigger>
 
@@ -250,11 +265,11 @@ function MediaCard({
   // Off-screen cards skip layout and paint but stay in the DOM (selection, drag and keys are unaffected). The padding keeps rings from being clipped.
   const lazy = '-m-1 p-1 [content-visibility:auto] [contain-intrinsic-block-size:auto_var(--card-h,14rem)]'
   if (!grouped) return <div className={lazy}>{card}</div>
-  // Stacked-card look: two offset layers peek out below and beside the card.
+  // Stacked-card look: two offset layers peek out below and beside the card, into the grid gap (-mb-3) so rows stay even.
   return (
-    <div className={`relative pb-3 ${lazy}`} data-group={file.group_id}>
-      <div aria-hidden className="absolute inset-x-4 bottom-0 top-4 rounded-xl bg-muted ring-1 ring-foreground/15" />
-      <div aria-hidden className="absolute inset-x-2 bottom-1.5 top-2 rounded-xl bg-card ring-1 ring-foreground/20" />
+    <div className={`relative ${lazy} -mb-3 pb-3`} data-group={file.group_id}>
+      <div aria-hidden className="absolute inset-x-4 bottom-1 top-4 rounded-xl bg-muted ring-1 ring-foreground/15" />
+      <div aria-hidden className="absolute inset-x-2 bottom-2 top-2 rounded-xl bg-card ring-1 ring-foreground/20" />
       <div className="relative">{card}</div>
     </div>
   )

@@ -22,10 +22,10 @@ export const UPLOADER_SORT = { value: 'uploader', label: 'Uploader' }
 
 export const GRID_SIZES = [
   { label: 'XS', cols: 'grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10', card: '8rem' },
-  { label: 'S', cols: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7', card: '11rem' },
-  { label: 'M', cols: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5', card: '13rem' },
-  { label: 'L', cols: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4', card: '16rem' },
-  { label: 'XL', cols: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3', card: '19rem' },
+  { label: 'S', cols: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7', card: '9.5rem' },
+  { label: 'M', cols: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5', card: '11.5rem' },
+  { label: 'L', cols: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4', card: '14rem' },
+  { label: 'XL', cols: 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3', card: '17rem' },
 ]
 
 export default function LibraryToolbar({
