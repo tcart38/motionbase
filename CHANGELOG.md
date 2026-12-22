@@ -6,6 +6,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 - The Library filter bar shows only the filters you choose; every other filter is under **More filters**, where **Always show** pins or unpins it. A filter in use stays in the bar.
 - The catalog worker no longer fails a video's coverage check when Video Understanding pages are continued with equivalent arguments (such as `0` vs `0.0`) or a page is retried.
+- You can play videos in the Trash without restoring them.
 
 ### Fixed
 - Going back from a video returns the Library to the same spot, including several pages deep, after a long watch and in the Moments view. A position from one folder or filter is no longer applied to another.

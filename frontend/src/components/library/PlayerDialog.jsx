@@ -17,9 +17,11 @@ export default function PlayerDialog({ file, onOpenChange }) {
             <DialogTitle className="truncate">{file?.filename}</DialogTitle>
             <DialogDescription className="sr-only">Video preview</DialogDescription>
           </div>
-          <Button variant="outline" onClick={() => navigate(`/player/${file.id}?${params.toString()}`)}>
-            <RiExternalLinkLine data-icon="inline-start" /> Open page
-          </Button>
+          {file && !file.deleted_at && (
+            <Button variant="outline" onClick={() => navigate(`/player/${file.id}?${params.toString()}`)}>
+              <RiExternalLinkLine data-icon="inline-start" /> Open page
+            </Button>
+          )}
         </DialogHeader>
         <div className="min-h-0 flex-1">{file && <VideoPlayer file={file} />}</div>
       </DialogContent>
