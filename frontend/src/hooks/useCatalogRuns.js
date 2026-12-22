@@ -16,7 +16,7 @@ export function useCatalogRuns({ enabled, creating, onCreated, onDone }) {
     onSuccess: (result, { path }) => {
       if (!path) onCreated(result.id)
       onDone()
-      for (const key of ['catalog', 'file', 'files', 'tags', 'categories', 'proposals', 'moments', 'pending-proposals'])
+      for (const key of ['catalog', 'file', 'files', 'counts', 'tags', 'categories', 'proposals', 'moments', 'pending-proposals'])
         qc.invalidateQueries({ queryKey: [key] })
     },
     onError: (e) => {

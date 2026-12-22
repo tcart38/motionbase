@@ -359,6 +359,7 @@ export function UndoPreview({ run, close, undo, busy }) {
     'Remove unused names': data.remove_tags,
     'Hide AI descriptions': data.hide_descriptions,
     'Withdraw pending Moments': data.moments.remove,
+    'Reset review state': data.reset_reviews,
     'Keep names': data.preserve_tags,
     'Keep AI descriptions': data.preserve_descriptions,
     'Keep Moments and decisions': data.moments.preserve,
