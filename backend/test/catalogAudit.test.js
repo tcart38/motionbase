@@ -119,6 +119,12 @@ test('coverage requires contiguous windows, audio when available and all pages, 
     sampleGap,
   )
   assert.throws(() => record({ duration_ms: 11000 }), /Incomplete/)
+  // A short undecodable tail (container longer than last frame/sample) is tolerated; a longer one is not.
+  const tail = (end, v = {}) => coverageRecord({ ...coverage, windows: [window(0, end)], ...v }, 10, false, true)
+  assert.equal(tail(9959).status, 'complete')
+  assert.equal(tail(9900, { uncovered: [{ start_ms: 9900, end_ms: 10000 }] }).status, 'complete')
+  assert.throws(() => tail(9899), /Incomplete/)
+  assert.throws(() => record({ windows: [window(0, 4000), window(4050, 10000)] }), /Incomplete/)
   assert.throws(() => coverageRecord(null, 10, false, true), /required/)
   assert.equal(record({ source: 'model' }).status, 'unverifiable')
   assert.equal(

@@ -28,8 +28,12 @@ function gaps(windows, duration, modality, reported = []) {
     if (prev && prev.end_ms >= gap.start_ms) prev.end_ms = Math.max(prev.end_ms, gap.end_ms)
     else merged.push(gap)
   }
+  // Container duration often runs a frame or two past the last decodable frame/audio sample.
+  const tail = merged.at(-1)
+  if (tail && tail.end_ms === duration && tail.end_ms - tail.start_ms <= TAIL_TOLERANCE_MS) merged.pop()
   return merged
 }
+export const TAIL_TOLERANCE_MS = 100
 const assert = (ok, message = 'Invalid coverage record') => {
   if (!ok) throw new HttpError(400, message)
 }
