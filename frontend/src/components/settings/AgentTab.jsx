@@ -40,8 +40,8 @@ function ConfirmationCard() {
         <div className="grid gap-1">
           <Label htmlFor="agent-confirm" className="text-sm">Require my confirmation</Label>
           <p className="text-xs text-muted-foreground">
-            When on, catalog runs send all tag additions to AI Catalog for approval. Other agent reviews stay in your Inbox.
-            Catalog runs always preserve your Inbox decisions.
+            When on, catalog runs send all tag additions to AI Catalog for approval, and AI-reviewed videos stay in your
+            Inbox until you confirm them. When off, videos a catalog run finishes leave the Inbox.
             {!isAdmin && ' Only an administrator can change this.'}
           </p>
         </div>
