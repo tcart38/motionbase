@@ -67,6 +67,9 @@ ENV NODE_ENV=production \
 
 EXPOSE 3001
 
+# Unraid shows this in its Docker tab when the container has no Icon URL of its own
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/tcart38/motionbase/main/frontend/public/icon.png"
+
 # No USER line on purpose: existing Unraid volumes are root-owned, a non-root user would lose write access to them.
 # yt-dlp is upgraded in the background by the app (YTDLP_AUTO_UPDATE), at most once a day.
 # Ensure data directory exists at runtime (volumes may not pre-create it)

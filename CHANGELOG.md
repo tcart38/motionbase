@@ -8,6 +8,9 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - The catalog worker no longer fails a video's coverage check when Video Understanding pages are continued with equivalent arguments (such as `0` vs `0.0`) or a page is retried.
 - You can play videos in the Trash without restoring them.
 
+### Added
+- MotionBase has an app icon, shown in the browser tab and in Unraid's Docker tab.
+
 ### Fixed
 - Going back from a video returns the Library to the same spot, including several pages deep, after a long watch and in the Moments view. A position from one folder or filter is no longer applied to another.
 - Library cards are all the same height: tags stay on one line, with the rest counted in "+N".
