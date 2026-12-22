@@ -69,6 +69,7 @@ The recommended way is to pull the prebuilt image from GHCR using Unraid's built
    - **Path**: your inspo folder (e.g. `/mnt/user/swipe`) → container `/media` (read-only is fine — MotionBase reads your files but writes new downloads/uploads/renames here if you use those)
    - **Path**: an appdata folder (e.g. `/mnt/user/appdata/motionbase`) → container `/data` (read/write — holds the SQLite DB and thumbnails)
    - **Environment**: see variables below (all optional; the defaults match the container)
+   - **Icon URL** (turn on **Advanced View**): `https://raw.githubusercontent.com/tcart38/motionbase/main/frontend/public/icon.png`
 2. Apply, then visit `http://<your-unraid-ip>:<host-port>`.
 
 On start MotionBase scans `/media` (unless auto-scan is `0`), then keeps rescanning on the interval configured in Settings (or `SCAN_INTERVAL`).
