@@ -11,6 +11,7 @@ import { undoPlan } from './catalogUndo.js'
 import { momentsEnabled, requireMoments } from '../moments.js'
 import { actorFromAgent, recordEvent } from '../history.js'
 import { logActivity } from '../activity.js'
+import { applyFileUpdate } from '../fileMutations.js'
 import { mimeFor } from '../downloadLinks.js'
 import { sendFile } from '../rangeStream.js'
 
@@ -251,7 +252,7 @@ export function control(db, id, action, actor, options = {}) {
     if (action === 'retry') {
       retryFailures(db, id)
     } else {
-      if (action === 'undo') undoPlan(db, id, true, options.undo_hash)
+      if (action === 'undo') undoPlan(db, id, true, options.undo_hash, actor)
       if (action !== 'resume')
         db.prepare(
           "UPDATE catalog_items SET state='pending',lease=NULL,expires=NULL WHERE run_id=? AND state='watching'",
@@ -515,6 +516,34 @@ function classify(db, item, tags, approve = false) {
   return { added, suggestions, existing, conflicts, scores, created, warnings }
 }
 
+// A finished result counts as the agent's review, so the file leaves the Inbox (or waits as needs_review
+// when the user wants to confirm). review_set records what changed so that undoing the run can reverse it.
+function markCataloged(db, runId, fileId, result, by) {
+  if (![result.added, result.existing, result.accepted].some((tags) => tags?.length)) return
+  const read = db.prepare('SELECT * FROM files WHERE id=?')
+  const before = read.get(fileId)
+  if (before.reviewed_at || before.flagged_at) return
+  const { name } = db
+    .prepare(
+      `SELECT coalesce(t.name,i.owner,'catalog') name FROM catalog_items i LEFT JOIN api_tokens t ON t.id=i.token_id
+      WHERE i.run_id=? AND i.file_id=?`,
+    )
+    .get(runId, fileId)
+  applyFileUpdate(db, before, { mark_reviewed: true }, { actor: 'agent:' + name, by, requireConfirmation: requiresConfirmation(db) })
+  const after = read.get(fileId)
+  db.prepare('UPDATE catalog_items SET review_set=? WHERE run_id=? AND file_id=?').run(
+    JSON.stringify({
+      reviewed_at: after.reviewed_at,
+      reviewed_by: after.reviewed_by,
+      agent_reviewed_at: after.agent_reviewed_at,
+      prior_agent_reviewed_at: before.agent_reviewed_at,
+      prior_needs_tagging: before.needs_tagging,
+    }),
+    runId,
+    fileId,
+  )
+}
+
 export function submit(db, body, agent) {
   const rollback = Symbol()
   let result
@@ -610,6 +639,7 @@ export function submit(db, body, agent) {
           added: details.added,
         })
       }
+      if (state === 'done') markCataloged(db, item.run_id, item.file_id, result, actorFromAgent(agent))
       logActivity(db, { agent, action: 'catalog.submit', fileIds: [item.file_id], detail: result })
       result.progress_bar = summary(db, item.run_id).progress_bar
     })()
@@ -662,12 +692,14 @@ export function resolveReview(db, runId, fileId, approve, actor, choices, descri
     const accepted = classify(db, item, selected, true)
     refreshCatalogMomentTags(db, item.file_id)
     check(!accepted.conflicts.length, 'Single-select conflict. Edit the video first.', 409)
+    const result = { ...JSON.parse(item.result), accepted: accepted.added, approved_names: accepted.created }
     db.prepare("UPDATE catalog_items SET state='done',proposals='[]',result=? WHERE run_id=? AND file_id=?").run(
-      JSON.stringify({ ...JSON.parse(item.result), accepted: accepted.added, approved_names: accepted.created }),
+      JSON.stringify(result),
       runId,
       fileId,
     )
     recordEvent(db, fileId, actor, 'catalog_review', { run_id: runId, added: accepted.added })
+    markCataloged(db, runId, fileId, result, actor)
     return accepted
   })()
 }

@@ -2,7 +2,8 @@ import LibraryHeader from '@/components/library/LibraryHeader.jsx'
 import LibraryEmpty from '@/components/library/LibraryEmpty.jsx'
 import { useLibraryFilters } from '@/hooks/useLibraryFilters.js'
 import { useLibrarySelection } from '@/hooks/useLibrarySelection.js'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useReturnScroll } from '@/hooks/useReturnScroll.js'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -14,7 +15,7 @@ import {
 } from '@/components/ui/empty.jsx'
 import MediaCard from '@/components/library/MediaCard.jsx'
 import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
-import MomentResults from '@/components/library/MomentResults.jsx'
+import MomentResults, { useMomentSearch } from '@/components/library/MomentResults.jsx'
 import { TagPicker } from '@/components/player/MomentsPanel.jsx'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group.jsx'
 import LibraryToolbar, { GRID_SIZES } from '@/components/library/LibraryToolbar.jsx'
@@ -32,7 +33,6 @@ import { setDragFiles } from '@/lib/dnd.js'
 import { folderPath } from '@/lib/folders.js'
 
 const PAGE_SIZE = 100
-const SCROLL_KEY = 'library:scrollTop'
 
 export default function Library() {
   const navigate = useNavigate()
@@ -82,15 +82,15 @@ export default function Library() {
   // ----- Scrolling: infinite load + restore position after coming back from the player
   const scrollRef = useRef(null)
   const sentinelRef = useRef(null)
-  const restoredRef = useRef(false)
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query
-
-  useLayoutEffect(() => {
-    if (restoredRef.current || !query.data) return
-    restoredRef.current = true
-    const saved = sessionStorage.getItem(SCROLL_KEY)
-    if (saved && scrollRef.current) scrollRef.current.scrollTop = parseInt(saved, 10)
-  }, [query.data])
+  const momentParams = {
+    q: search || undefined, moment_tags: momentTagIds.join(',') || undefined,
+    tags: [...selectedTags].join(',') || undefined, favorites: favorites ? '1' : undefined, untagged: untagged ? '1' : undefined,
+    source: ai ? 'agent' : undefined, uploader: uploader || undefined, duration_min: durationMin || undefined, duration_max: durationMax || undefined,
+    folder: folder || undefined, subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
+  }
+  const momentQuery = useMomentSearch(momentParams, momentView)
+  useReturnScroll(scrollRef, { view: searchParams.toString(), moments: momentView, query: momentView ? momentQuery : query })
 
   useEffect(() => {
     const el = sentinelRef.current
@@ -206,19 +206,10 @@ export default function Library() {
 
       <div
         ref={scrollRef}
-        onScroll={(e) => { try { sessionStorage.setItem(SCROLL_KEY, String(e.currentTarget.scrollTop)) } catch { /* ignore */ } }}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4"
       >
         {momentView ? (
-          <MomentResults
-            libraryQuery={searchParams.toString()}
-            params={{
-              q: search || undefined, moment_tags: momentTagIds.join(',') || undefined,
-              tags: [...selectedTags].join(',') || undefined, favorites: favorites ? '1' : undefined, untagged: untagged ? '1' : undefined,
-              source: ai ? 'agent' : undefined, uploader: uploader || undefined, duration_min: durationMin || undefined, duration_max: durationMax || undefined,
-              folder: folder || undefined, subfolders: folder && folder !== 'none' ? (subfolders ? '1' : '0') : undefined,
-            }}
-          />
+          <MomentResults libraryQuery={searchParams.toString()} params={momentParams} query={momentQuery} />
         ) : query.isLoading ? (
           <div className={`grid ${gridCols} gap-3 pb-4`} aria-busy="true">
             {Array.from({ length: 12 }).map((_, i) => <Skeleton key={i} className="aspect-[4/3] rounded-xl" />)}
