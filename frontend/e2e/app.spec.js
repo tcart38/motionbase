@@ -48,7 +48,7 @@ test.describe('theme defaults to System', () => {
 test.describe('filter dropdown', () => {
   test('long tag names are truncated inside an opaque panel', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
-    // The Library only lists reviewed files; the filter bar shows every category regardless.
+    // The Library only lists reviewed files; this category is among the filters shown by default.
     await page.goto('/library')
     const trigger = page.getByRole('button', { name: /Filter by Technique/ })
     await trigger.click()
