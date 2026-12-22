@@ -1,10 +1,53 @@
 import { digest } from './catalogSelection.js'
 import { undoCatalogMoments } from './catalogMoments.js'
 import { HttpError } from '../errors.js'
+import { recordEvent } from '../history.js'
+
+// Reverse the review state this run set. A review made since then (different time or reviewer) is kept.
+// If another run also finished the file, it takes over the record, as it does for tag ownership.
+function undoReviews(db, runId, by) {
+  const reset = []
+  const items = db
+    .prepare('SELECT file_id,review_set FROM catalog_items WHERE run_id=? AND review_set IS NOT NULL ORDER BY file_id')
+    .all(runId)
+  for (const { file_id, review_set } of items) {
+    const f = db.prepare('SELECT * FROM files WHERE id=?').get(file_id)
+    if (!f) continue
+    const set = JSON.parse(review_set)
+    const ours = !!f.reviewed_at && f.reviewed_at === set.reviewed_at && f.reviewed_by === set.reviewed_by
+    if (f.reviewed_at && !ours) continue
+    const heir = db
+      .prepare(
+        `SELECT i.run_id FROM catalog_items i JOIN catalog_runs r ON r.id=i.run_id
+        WHERE i.file_id=? AND i.run_id!=? AND i.revision=? AND i.state='done' AND r.state!='undone'
+        AND i.review_set IS NULL AND (json_array_length(i.result,'$.added')>0
+          OR json_array_length(i.result,'$.existing')>0 OR json_array_length(i.result,'$.accepted')>0)
+        ORDER BY i.run_id DESC`,
+      )
+      .get(file_id, runId, f.media_rev)
+    if (heir) {
+      db.prepare('UPDATE catalog_items SET review_set=? WHERE run_id=? AND file_id=?').run(review_set, heir.run_id, file_id)
+      continue
+    }
+    const stamped = !!f.agent_reviewed_at && f.agent_reviewed_at === set.agent_reviewed_at
+    if (!ours && !stamped) continue
+    if (ours) {
+      db.prepare('UPDATE files SET reviewed_at=NULL,reviewed_by=NULL,needs_tagging=? WHERE id=?').run(
+        set.prior_needs_tagging,
+        file_id,
+      )
+      recordEvent(db, file_id, by, 'unreviewed')
+    }
+    if (stamped)
+      db.prepare('UPDATE files SET agent_reviewed_at=? WHERE id=?').run(set.prior_agent_reviewed_at, file_id)
+    reset.push({ file_id })
+  }
+  return reset
+}
 
 // Execute exactly the same plan for preview and commit. A rollback-only savepoint
 // lets SQLite account for dependencies after withdrawing untouched drafts.
-export function undoPlan(db, id, commit = false, hash) {
+export function undoPlan(db, id, commit = false, hash, by) {
   const rollback = Symbol()
   let plan
   try {
@@ -46,6 +89,7 @@ export function undoPlan(db, id, commit = false, hash) {
         moments,
         remove_links,
         remove_tags,
+        reset_reviews: undoReviews(db, id, by),
         preserve_tags: candidates.filter((t) => !remove_tags.some((r) => r.id === t.id)),
         hide_descriptions: descriptions.filter((d) => !d.description_edited),
         preserve_descriptions: descriptions.filter((d) => d.description_edited),
