@@ -5,6 +5,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 ## [Unreleased]
 
 - The catalog worker no longer fails a video's coverage check when Video Understanding pages are continued with equivalent arguments (such as `0` vs `0.0`) or a page is retried.
+- You can play videos in the Trash without restoring them.
 
 ### Fixed
 - An agent asked to run cataloging starts a waiting draft instead of telling you to approve it first.

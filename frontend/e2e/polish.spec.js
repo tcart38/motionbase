@@ -197,3 +197,23 @@ test.describe('keyboard shortcuts', () => {
     await expect(page.getByText('3 of 4')).toBeVisible()
   })
 })
+
+test('a video in the Trash plays without being restored', async ({ page, request }) => {
+  const { files: [file] } = await (await request.get('/api/files?limit=1')).json()
+  const trash = (deleted) => request.post('/api/files/trash', { data: { file_ids: [file.id], deleted } })
+  expect((await trash(true)).ok()).toBe(true)
+  try {
+    await page.goto('/trash')
+    const card = page.getByRole('main').getByRole('listitem').filter({ hasText: file.filename })
+    await card.getByRole('button', { name: `Play ${file.filename}` }).click()
+    const dialog = page.getByRole('dialog')
+    await expect.poll(() => dialog.locator('video').evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2)
+    await expect(dialog.getByRole('button', { name: 'Open page' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('checkbox')).not.toBeChecked()
+  } finally {
+    await trash(false)
+  }
+})

@@ -3,12 +3,13 @@ import PageHeader from '@/components/PageHeader.jsx'
 import React, { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { RiDeleteBinLine, RiArrowGoBackLine, RiCloseLine, RiFilmLine } from '@remixicon/react'
+import { RiDeleteBinLine, RiArrowGoBackLine, RiCloseLine, RiFilmLine, RiPlayFill } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Checkbox } from '@/components/ui/checkbox.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty.jsx'
 import ConfirmAction from '@/components/ConfirmAction.jsx'
+import PlayerDialog from '@/components/library/PlayerDialog.jsx'
 import { getFiles, purgeFiles, thumbnailUrl } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
@@ -22,6 +23,7 @@ export default function Trash() {
   const { isAdmin } = useAuth()
   const [selected, setSelected] = useState(() => new Set())
   const [confirm, setConfirm] = useState(null)
+  const [playing, setPlaying] = useState(null)
 
   const [busy, setBusy] = useState(false)
   const load = (page) => getFiles({ trash: '1', sort: 'date_added', order: 'desc', limit: PAGE_SIZE, page })
@@ -118,12 +120,17 @@ export default function Trash() {
           {files.map((f) => {
             const thumb = thumbnailUrl(f)
             return (
-              <li key={f.id} className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+              <li key={f.id} className="relative overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
                 <label className="relative block w-full aspect-video cursor-pointer bg-muted">
                   {thumb ? <img src={thumb} alt="" loading="lazy" className="absolute inset-0 size-full object-cover opacity-80" /> : <RiFilmLine className="absolute inset-0 m-auto size-6 text-muted-foreground" />}
                   <Checkbox className="absolute left-2 top-2" checked={selected.has(f.id)} onCheckedChange={() => toggle(f.id)} aria-label={`Select ${f.filename}`} />
                   <DurationBadge seconds={f.duration} />
                 </label>
+                {f.file_type === 'video' && (
+                  <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-video items-center justify-center">
+                    <Button size="icon-lg" variant="ghost" className="pointer-events-auto rounded-full bg-black/55 text-white hover:bg-black/75 hover:text-white" aria-label={`Play ${f.filename}`} title="Play" onClick={() => setPlaying(f)}><RiPlayFill /></Button>
+                  </div>
+                )}
                 <div className="flex items-center gap-1 p-2">
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-xs" title={f.filename}>{f.filename}</span>
                   <Button disabled={busy} size="icon-lg" variant="ghost" aria-label={`Restore ${f.filename}`} title="Restore" onClick={() => apply([f], false)}><RiArrowGoBackLine /></Button>
@@ -144,6 +151,7 @@ export default function Trash() {
           )}
         </ul>
       )}
+      <PlayerDialog file={playing} onOpenChange={(o) => !o && setPlaying(null)} />
       <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
     </div>
   )
