@@ -14,22 +14,28 @@ function why(m) {
   return bits.join(' · ')
 }
 
+const isReady = (params) => !!(params.q || params.moment_tags)
+
+/** The Moments search, run by the Library so it can restore the scroll position across its pages. */
+export function useMomentSearch(params, enabled) {
+  return useInfiniteQuery({
+    queryKey: ['moments', 'search', params],
+    queryFn: ({ pageParam }) => searchMomentsApi({ ...params, limit: 20, cursor: pageParam }),
+    initialPageParam: undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: enabled && isReady(params),
+  })
+}
+
 /**
  * The Library's "Moments" view: files with the moments that match, grouped under each file with time chips.
  * Words and tags must all match the same moment; the Library's other filters (the whole-clip ones) only narrow the files.
  * `params` = the Library's query params (already URL-driven); `libraryQuery` is carried into the player link so
  * Back returns to this search.
  */
-export default function MomentResults({ params, libraryQuery }) {
+export default function MomentResults({ params, libraryQuery, query }) {
   const navigate = useNavigate()
-  const ready = !!(params.q || params.moment_tags)
-  const query = useInfiniteQuery({
-    queryKey: ['moments', 'search', params],
-    queryFn: ({ pageParam }) => searchMomentsApi({ ...params, limit: 20, cursor: pageParam }),
-    initialPageParam: undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    enabled: ready,
-  })
+  const ready = isReady(params)
   const files = useMemo(() => (query.data?.pages ?? []).flatMap((p) => p.files), [query.data])
   const first = query.data?.pages[0]
 
@@ -48,7 +54,7 @@ export default function MomentResults({ params, libraryQuery }) {
     <div className="grid gap-3 pb-4">
       <p className="text-xs text-muted-foreground" aria-live="polite">{first.total_moments} moment{first.total_moments === 1 ? '' : 's'} in {first.total_files} clip{first.total_files === 1 ? '' : 's'}</p>
       {files.map((f) => (
-        <section key={f.file_id} className="rounded-xl border p-3" aria-label={f.filename}>
+        <section key={f.file_id} data-anchor={`moment-${f.file_id}`} className="rounded-xl border p-3" aria-label={f.filename}>
           <div className="flex items-center gap-3">
             {f.moments[0] && <img src={momentFrameUrl(f.moments[0])} alt="" loading="lazy" className="h-16 w-28 shrink-0 rounded-md bg-muted object-cover" />}
             <div className="min-w-0 flex-1">

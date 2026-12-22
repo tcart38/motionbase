@@ -8,6 +8,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 - The catalog worker no longer fails a video's coverage check when Video Understanding pages are continued with equivalent arguments (such as `0` vs `0.0`) or a page is retried.
 
 ### Fixed
+- Going back from a video returns the Library to the same spot, including several pages deep, after a long watch and in the Moments view. A position from one folder or filter is no longer applied to another.
 - Library cards are all the same height: tags stay on one line, with the rest counted in "+N".
 - Videos that AI Catalog finishes are now marked reviewed and leave the Inbox, including ones cataloged earlier; undoing a run restores this.
 - An agent asked to run cataloging starts a waiting draft instead of telling you to approve it first.
