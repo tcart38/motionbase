@@ -454,7 +454,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
             max={1}
             step={0.05}
             aria-label="Volume"
-            className="mx-1 shrink-0 data-horizontal:w-20"
+            className="mx-1 shrink-0 data-horizontal:w-20 @max-lg:hidden"
             onValueChange={(v) => {
               const val = Array.isArray(v) ? v[0] : v
               const nowMuted = val === 0

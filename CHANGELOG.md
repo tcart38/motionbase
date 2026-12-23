@@ -23,6 +23,7 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ### Fixed
 - The sign-in page shows the MotionBase icon.
+- The player's fullscreen button no longer drops to a second line in narrow players.
 - Times such as "0 minutes ago" now read "1 minute ago".
 
 - The Library filter bar shows only the filters you choose; every other filter is under **More filters**, where **Always show** pins or unpins it. A filter in use stays in the bar.
