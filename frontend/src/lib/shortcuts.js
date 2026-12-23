@@ -15,11 +15,10 @@ export const SHORTCUT_SECTIONS = [
       { keys: ['mod', 'k'], label: 'Open the command palette' },
       { keys: ['?'], label: 'Show keyboard shortcuts' },
       { keys: ['g', 'l'], label: 'Go to Library' },
-      { keys: ['g', 'i'], label: 'Go to Inbox' },
+      { keys: ['g', 'r'], label: 'Go to Review' },
       { keys: ['g', 'a'], label: 'Go to Add Media' },
       { keys: ['g', 't'], label: 'Go to Trash' },
       { keys: ['g', 's'], label: 'Go to Settings' },
-      { keys: ['g', 'c'], label: 'Go to AI Catalog (admins)' },
     ],
   },
   {
@@ -31,11 +30,11 @@ export const SHORTCUT_SECTIONS = [
     ],
   },
   {
-    title: 'Inbox',
+    title: 'Review',
     items: [
       { keys: ['j'], label: 'Next file' },
       { keys: ['k'], label: 'Previous file' },
-      { keys: ['e'], label: 'Confirm and go to the next (also a)' },
+      { keys: ['e'], label: 'Confirm, with the AI suggestions you left checked, and go to the next (also a)' },
       { keys: ['s'], label: 'Skip' },
       { keys: ['z'], label: 'Undo' },
       { keys: ['t'], label: 'Quick tag' },

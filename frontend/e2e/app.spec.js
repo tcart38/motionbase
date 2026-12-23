@@ -85,7 +85,7 @@ test.describe('filter dropdown', () => {
 
 test.describe('notes drafts', () => {
   test('switching files saves the edit to the file it was typed on', async ({ page }) => {
-    await page.goto('/inbox')
+    await page.goto('/review')
     const items = page.getByRole('list', { name: 'Files to review' }).getByRole('button')
     await expect(items).toHaveCount(2)
     const notes = page.getByRole('textbox', { name: 'Notes' })

@@ -12,15 +12,15 @@ import DataTab from '@/components/settings/DataTab.jsx'
 import { getUsers } from '@/api/client.js'
 import { Badge } from '@/components/ui/badge.jsx'
 import { useAuth } from '@/context/AuthContext.jsx'
-import AgentTab from '@/components/settings/AgentTab.jsx'
+import AiTab from '@/components/settings/AiTab.jsx'
 
 const ALL_TABS = [
   { value: 'general', label: 'General', Component: GeneralTab },
+  { value: 'ai', label: 'AI', Component: AiTab },
   { value: 'appearance', label: 'Appearance', Component: AppearanceTab },
   { value: 'taxonomy', label: 'Taxonomy', Component: TaxonomyTab },
   { value: 'folders', label: 'Folders', Component: FoldersTab },
   { value: 'data', label: 'Data', Component: DataTab, adminOnly: true },
-  { value: 'agent', label: 'Agent API', Component: AgentTab },
   { value: 'accounts', label: 'Accounts', Component: AccountsTab },
 ]
 
@@ -30,7 +30,8 @@ export default function Settings() {
   const { data: usersData } = useQuery({ queryKey: ['users'], queryFn: getUsers, enabled: enabled && isAdmin, refetchInterval: 60_000 })
   const pending = enabled && isAdmin ? usersData?.pending_count ?? 0 : 0
   const TABS = ALL_TABS.filter((t) => !t.adminOnly || isAdmin)
-  const current = TABS.some((t) => t.value === params.get('tab')) ? params.get('tab') : 'general'
+  const wanted = params.get('tab') === 'agent' ? 'ai' : params.get('tab') // older links
+  const current = TABS.some((t) => t.value === wanted) ? wanted : 'general'
   const activeTab = React.useRef(null)
   React.useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })

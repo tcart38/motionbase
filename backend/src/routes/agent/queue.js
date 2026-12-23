@@ -60,11 +60,11 @@ router.post('/queue/next-batch', (req, res) => {
     style_guide: getStyleGuide(db),
     examples,
     workflow: [
-      'Look at each file (motionbase_view_contact_sheet; motionbase_get_transcript when someone talks).',
+      'Look at each file (contact sheet; transcript when someone talks).',
       'Prefer existing tags; follow the style guide when creating new ones.',
-      'motionbase_update_files with dry_run:true, then for real; mark_reviewed only when confident.',
+      'POST /files/bulk with dry_run:true, then for real; mark_reviewed only when confident.',
       'When unsure, do NOT guess: set flag {reason, confidence} so a human reviews it.',
-      'Release files you do not finish (motionbase_release_files), then call next_batch again.',
+      'Release files you do not finish (POST /queue/release), then call next_batch again.',
     ],
   })
 })

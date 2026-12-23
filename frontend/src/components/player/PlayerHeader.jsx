@@ -1,22 +1,28 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  RiArrowLeftLine, RiCheckLine, RiCloseLine, RiDownloadLine, RiPencilLine, RiStarFill, RiStarLine, RiDeleteBinLine, RiSparklingLine, RiMoreLine,
+  RiArrowLeftLine, RiCheckLine, RiCloseLine, RiDownloadLine, RiPencilLine, RiStarFill, RiStarLine, RiDeleteBinLine, RiSparklingLine, RiMoreLine, RiProhibitedLine,
 } from '@remixicon/react'
 import { toast } from 'sonner'
 import PageHeader from '@/components/PageHeader.jsx'
 import { Button } from '@/components/ui/button.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
+import { Spinner } from '@/components/ui/spinner.jsx'
 import { Input } from '@/components/ui/input.jsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx'
+import AiMenuItems from '@/components/review/AiMenuItems.jsx'
+import { useAiActions, useFileAi } from '@/hooks/useAi.js'
 import { patchFile, downloadUrl } from '@/api/client.js'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { cn } from '@/lib/utils.js'
 
-/** Player page header: back link, rename, favorite, Catalog shortcut, file actions. */
+/** Player page header: back link, rename, favorite, Tag with AI, file actions. */
 export default function PlayerHeader({ file, aiTagged, navParams, applyUpdate, onDelete }) {
   const { isAdmin } = useAuth()
   const navigate = useNavigate()
+  const ai = useAiActions()
+  const { data: aiState } = useFileAi(file)
+  const queued = ['waiting', 'tagging'].includes(aiState?.status)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState('')
   const [nameSaving, setNameSaving] = useState(false)
@@ -71,14 +77,16 @@ export default function PlayerHeader({ file, aiTagged, navParams, applyUpdate, o
       <div className="flex min-w-0 items-center gap-1">
         <Button size="icon-sm" variant="ghost" onClick={startEditName} aria-label="Rename file"><RiPencilLine /></Button>
         {aiTagged && <Badge variant="secondary" className="text-primary"><RiSparklingLine /> AI</Badge>}
+        {!!file.no_ai && <Badge variant="secondary"><RiProhibitedLine /> No AI</Badge>}
       </div>
     )}
     {nameError && <p role="alert" className="text-xs text-destructive">{nameError}</p>}
 
     <div className="ml-auto flex items-center gap-1.5">
-      {isAdmin && file.file_type === 'video' && (
-        <Button variant="outline" aria-label="Catalog this clip" onClick={() => navigate('/catalog', { state: { selection: { scope: 'ids', file_ids: [file.id] } } })}>
-          <RiSparklingLine data-icon="inline-start" /> <span className="max-sm:sr-only">Catalog</span>
+      {isAdmin && file.file_type === 'video' && !file.no_ai && (
+        <Button variant="outline" disabled={queued} onClick={() => ai.tag({ file_ids: [file.id] })}>
+          {aiState?.status === 'tagging' ? <Spinner data-icon="inline-start" /> : <RiSparklingLine data-icon="inline-start" />}
+          <span className="max-sm:sr-only">{{ waiting: 'Waiting for AI', tagging: 'Tagging…' }[aiState?.status] ?? 'Tag with AI'}</span>
         </Button>
       )}
       <Button variant="outline" onClick={toggleFavorite} aria-pressed={!!file.is_favorite}>
@@ -93,6 +101,7 @@ export default function PlayerHeader({ file, aiTagged, navParams, applyUpdate, o
           <DropdownMenuItem render={<a href={downloadUrl(file.id)} download={file.filename} />}>
             <RiDownloadLine /> Download
           </DropdownMenuItem>
+          {file.file_type === 'video' && <AiMenuItems file={file} />}
           <DropdownMenuItem variant="destructive" onClick={onDelete}>
             <RiDeleteBinLine /> Move to Trash
           </DropdownMenuItem>

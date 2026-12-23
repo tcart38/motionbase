@@ -56,10 +56,10 @@ export default function CommandPalette({ open, onOpenChange, onScan, onShowShort
         <CommandEmpty>No results.</CommandEmpty>
         <CommandGroup heading="Go to">
           <CommandItem onSelect={go('/library')}><RiFilmLine /> Library <CommandShortcut><Keys keys={['g', 'l']} /></CommandShortcut></CommandItem>
-          <CommandItem onSelect={go('/inbox')}><RiInboxLine /> Inbox <CommandShortcut><Keys keys={['g', 'i']} /></CommandShortcut></CommandItem>
+          <CommandItem onSelect={go('/review')}><RiInboxLine /> Review <CommandShortcut><Keys keys={['g', 'r']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/add-media')}><RiAddCircleLine /> Add Media <CommandShortcut><Keys keys={['g', 'a']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/trash')}><RiDeleteBinLine /> Trash <CommandShortcut><Keys keys={['g', 't']} /></CommandShortcut></CommandItem>
-          {isAdmin && <CommandItem onSelect={go('/catalog')}><RiSparklingLine /> AI Catalog</CommandItem>}
+          {isAdmin && <CommandItem onSelect={go('/settings?tab=ai')}><RiSparklingLine /> AI settings</CommandItem>}
           <CommandItem onSelect={go('/settings')}><RiSettings3Line /> Settings <CommandShortcut><Keys keys={['g', 's']} /></CommandShortcut></CommandItem>
           <CommandItem onSelect={go('/library?favorites=1')}><RiHeartLine /> Favorites</CommandItem>
         </CommandGroup>

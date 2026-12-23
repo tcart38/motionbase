@@ -4,6 +4,27 @@ All notable changes to MotionBase are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+- **MotionBase can tag videos by itself.** Under **Settings → AI**, use a Gemini, OpenAI or Claude API key, your own AI server (Ollama, LM Studio and others), or the new worker container with your Codex, Claude or Gemini subscription. It adds tags, a description and Moments. It is off until you set it up.
+- **Sign the worker in from Settings → AI.** Pick Codex or Claude, follow the link and code on the page, and switch between them without restarting anything.
+- Choose the model and effort the worker uses under **Settings → AI**, separately for Codex, Claude and Gemini (model only).
+- Turn on **Tag new videos automatically**, or choose **Tag with AI** on a video, a selection or a filtered view.
+- **Clear file names while tagging.** The file on disk is renamed by your naming rule. Names you typed stay, and undo brings the old name back. Turn it off under **Settings → AI**.
+- **Never tag with AI** keeps AI away from a video.
+- **Transcripts.** The player has a Transcript tab: click a line to jump there, copy it, or save it as a Moment. Library search finds what is said. Transcripts are made on your own server in the background.
+- **See one person's videos.** With accounts on, **Uploaded by** is in the Library filter bar from the start, and the uploader is listed with a video's tags. Click the name to see everything they added.
+- Rows under the seek bar show scenes, speech and Moments. Turn each on or off with the player's **Layers** button. The AI description is above the player's tabs.
+
+### Changed
+- **Inbox and AI Catalog are now one page, Review**, which also shows what is being tagged, what could not be tagged and why, and what was tagged, with undo. Old links still work. The form for creating a run and editing a published description are gone; the API still has both.
+- All AI settings are on one page. The API instructions moved from Settings to the docs.
+- The player's History is now at the bottom of Info, says what AI did in plain words, and shows "You" when accounts are off.
+- **The MCP server has 18 tools instead of 44.** Agents see the new list when they reconnect. If you saved prompts that name tools, compare them with the [tool list](docs/MCP.md#tools).
+
+### Fixed
+- The sign-in page shows the MotionBase icon.
+- Times such as "0 minutes ago" now read "1 minute ago".
+
 - The Library filter bar shows only the filters you choose; every other filter is under **More filters**, where **Always show** pins or unpins it. A filter in use stays in the bar.
 - The catalog worker no longer fails a video's coverage check when Video Understanding pages are continued with equivalent arguments (such as `0` vs `0.0`) or a page is retried.
 - You can play videos in the Trash without restoring them.

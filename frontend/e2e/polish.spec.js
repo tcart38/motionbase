@@ -3,15 +3,15 @@ import { test, expect } from '@playwright/test'
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
 for (const [route, request, recovered] of [
-  ['inbox', /\/api\/files\?.*view=inbox/, 'Queue'],
+  ['review', /\/api\/files\?.*view=inbox/, 'Queue'],
   ['trash', /\/api\/files\?.*trash=1/, 'Trash is empty'],
-  ['catalog', '**/api/catalog', 'New run'],
+  ['review?tab=tagging', '**/api/ai/queue', 'Let AI tag your videos'],
 ]) {
   test(`${route} retries a failed load`, async ({ page }) => {
     await page.route(request, (r) => r.fulfill({ status: 503, json: { error: 'Service unavailable' } }))
     await page.goto('/' + route)
     await expect(page.getByRole('alert')).toContainText('Service unavailable')
-    await expect(page.getByText(/Inbox zero|Trash is empty|No matching videos/)).toHaveCount(0)
+    await expect(page.getByText(/All caught up|Trash is empty|No matching videos/)).toHaveCount(0)
     await page.unroute(request)
     await page.getByRole('button', { name: 'Retry' }).click()
     await expect(page.getByText(recovered, { exact: true }).first()).toBeVisible()
@@ -50,7 +50,7 @@ test('Trash pages and both bulk actions cover the same 501 files', async ({ page
   await expect.poll(() => purged).toEqual(restored)
 })
 
-test('Inbox prefetches with the queue closed and labels single-choice tags', async ({ page }) => {
+test('Review prefetches with the queue closed and labels single-choice tags', async ({ page }) => {
   const files = Array.from({ length: 7 }, (_, i) => ({ id: i + 1, filename: 'image-' + i, file_type: 'image', tags: [] }))
   await page.route(/\/api\/files\?.*view=inbox/, (r) => r.fulfill({
     json: r.request().url().includes('cursor=more')
@@ -58,8 +58,8 @@ test('Inbox prefetches with the queue closed and labels single-choice tags', asy
   }))
   await page.route('**/api/categories', (r) => r.fulfill({ json: [{ id: 1, name: 'Mood', selection: 'single' }] }))
   await page.route('**/api/tags', (r) => r.fulfill({ json: [{ id: 1, category_id: 1, name: 'Happy' }] }))
-  await page.goto('/inbox')
-  await expect(page.getByText('AI suggestions')).toBeVisible()
+  await page.goto('/review')
+  await expect(page.getByText('Seen by AI')).toBeVisible()
   await expect(page.getByRole('group', { name: 'Mood' }).getByRole('button', { name: /Happy/, pressed: false })).toBeVisible()
   await page.getByLabel('Next file').click()
   await expect(page.getByText('2 of 7')).toBeVisible()
@@ -132,13 +132,13 @@ test('sidebar keeps counts clear and focuses the destination heading', async ({ 
   await expect(page.locator('h1')).toBeFocused()
 })
 
-test('Agent API tabs fit above the instructions', async ({ page }) => {
+test('old links lead to the pages that replaced them', async ({ page }) => {
   await page.goto('/settings?tab=agent')
-  await expect(page.getByRole('tab', { name: 'Agent API' })).toBeInViewport({ ratio: 1 })
-  const prompt = page.getByRole('tab', { name: 'Prompt' })
-  await prompt.click()
-  const box = await prompt.boundingBox()
-  expect(box.y + box.height).toBeLessThanOrEqual((await page.getByRole('tabpanel').last().boundingBox()).y)
+  await expect(page.getByRole('tab', { name: 'AI', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.goto('/catalog')
+  await expect(page).toHaveURL(/\/review\?tab=tagging$/)
+  await page.goto('/inbox')
+  await expect(page).toHaveURL(/\/review$/)
 })
 
 test('palette keeps server-only matches and admin destinations', async ({ page }) => {
@@ -146,37 +146,37 @@ test('palette keeps server-only matches and admin destinations', async ({ page }
   await page.goto('/library')
   await expect(page.locator('h1')).toBeVisible()
   await page.keyboard.press('Control+k')
-  for (const name of [/Trash/, /AI Catalog/]) await expect(page.getByRole('option', { name })).toBeVisible()
+  for (const name of [/Trash/, /AI settings/]) await expect(page.getByRole('option', { name })).toBeVisible()
   await page.getByPlaceholder('Type a command or search…').fill('Waterfall')
   await page.getByText('notes-match.mp4').click()
   await expect(page).toHaveURL(/player\/1/)
 })
 
-test('non-admin palette omits AI Catalog', async ({ page }) => {
+test('non-admin palette omits AI settings', async ({ page }) => {
   await page.route('**/api/auth/status', (r) => r.fulfill({ json: { enabled: true, user: { id: 1, display_name: 'Reviewer', role: 'user' } } }))
   await page.goto('/library')
   await expect(page.locator('h1')).toBeVisible()
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('option', { name: /Trash/ })).toBeVisible()
-  await expect(page.getByRole('option', { name: /AI Catalog/ })).toHaveCount(0)
+  await expect(page.getByRole('option', { name: /AI settings/ })).toHaveCount(0)
 })
 
 test.describe('keyboard shortcuts', () => {
   test.use({ viewport: { width: 1400, height: 900 }, hasTouch: false })
 
-  test('g c opens the AI Catalog', async ({ page }) => {
+  test('g r opens Review', async ({ page }) => {
     await page.goto('/library')
     await expect(page.getByRole('link', { name: 'Library' }).first()).toBeVisible()
     await page.keyboard.press('g')
-    await page.keyboard.press('c')
-    await expect(page).toHaveURL(/\/catalog$/)
+    await page.keyboard.press('r')
+    await expect(page).toHaveURL(/\/review$/)
   })
 
-  test('Inbox keys work on the page but not while typing in Notes', async ({ page }) => {
+  test('Review keys work on the page but not while typing in Notes', async ({ page }) => {
     const files = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, filename: 'image-' + i, file_type: 'image', tags: [] }))
     await page.route(/\/api\/files\?.*view=inbox/, (r) => r.fulfill({ json: { files, total: 3 } }))
     await page.route(/\/api\/files\/\d+$/, (r) => r.request().method() === 'PATCH' ? r.fulfill({ json: files[1] }) : r.continue())
-    await page.goto('/inbox')
+    await page.goto('/review')
     await expect(page.getByText('1 of 3')).toBeVisible()
     await page.keyboard.press('j')
     await expect(page.getByText('2 of 3')).toBeVisible()
@@ -186,10 +186,10 @@ test.describe('keyboard shortcuts', () => {
     await expect(page.getByText('2 of 3')).toBeVisible()
   })
 
-  test('holding j keeps stepping through the Inbox queue', async ({ page }) => {
+  test('holding j keeps stepping through the review queue', async ({ page }) => {
     const files = Array.from({ length: 4 }, (_, i) => ({ id: i + 1, filename: 'image-' + i, file_type: 'image', tags: [] }))
     await page.route(/\/api\/files\?.*view=inbox/, (r) => r.fulfill({ json: { files, total: 4 } }))
-    await page.goto('/inbox')
+    await page.goto('/review')
     await expect(page.getByText('1 of 4')).toBeVisible()
     for (let i = 0; i < 2; i++) {
       await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', repeat: true, bubbles: true })))

@@ -13,7 +13,7 @@ router.get('/:id/:filename?', (req, res) => {
   const db = getDb()
   const id = Number(req.params.id)
   const state = Number.isInteger(id) ? verifyDownload(db, id, req.query.exp, req.query.sig) : 'invalid'
-  if (state === 'expired') return res.status(410).json({ error: 'This download link has expired. Request a new one (motionbase_get_file_url).' })
+  if (state === 'expired') return res.status(410).json({ error: 'This download link has expired. Request a new one (motionbase_get_file with include url).' })
   if (state !== 'ok') return res.status(403).json({ error: 'Invalid download link' })
 
   const file = db.prepare('SELECT filepath, filename, file_size, file_mtime_ms FROM files WHERE id = ? AND deleted_at IS NULL AND is_missing = 0').get(id)

@@ -7,12 +7,14 @@ import sys
 import subprocess
 import json
 import io
+import shutil
 import tempfile
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from catalog_worker import (supervise, Lease, Stop, ToolError, inspect_preview, parse_args,
-                            review, failure, mcp, Rejected, limit_time, prompt, follow)
+                            review, failure, mcp, Rejected, limit_time, prompt, follow, read_answer, run_sampled, shrink,
+                            analyze_video, runner_command)
 from catalog_telemetry import Telemetry, price, token_usage
 
 
@@ -96,6 +98,23 @@ def report(duration=1, audio=True):
 
 
 class Coverage(unittest.TestCase):
+    def test_replies_shortened_by_codex_are_followed_but_not_verified(self):
+        def shortened(e):
+            inner = json.dumps(dict(content=e["item"]["result"]["content"], isError=False))
+            e["item"]["result"] = dict(content=[dict(type="text", text=inner[:-40] + "…9 chars truncated…" + inner[-12:])])
+            return e
+        t = meta(2)
+        t.event(shortened(page(0, 2, "next")))
+        t.event(shortened(page(0, 2, cursor="next")))
+        c = t.coverage(report(2))
+        self.assertEqual((c["status"], c["failures"]), ("unverifiable", []))
+        t = meta(2)
+        t.event(shortened(page(0, 2, "next")))  # last page never requested
+        self.assertEqual(t.coverage(report(2))["status"], "incomplete")
+        t = meta(2)
+        t.event(shortened(page(0, 1)))  # second half never requested
+        self.assertEqual(t.coverage(report(2))["status"], "incomplete")
+
     def test_exhaustive_paginated_long_video_with_followup(self):
         duration = 66*60
         t = meta(duration)
@@ -570,3 +589,120 @@ class Follow(unittest.TestCase):
             self.assertEqual(follow(options, call, sleeps.append, work), "Session video limit")
         self.assertEqual(sleeps, [300])
         self.assertEqual(len(results), 1)
+
+
+class AnyProvider(unittest.TestCase):
+    video = dict(file_id=1, filename="a.mp4", duration=2, naming_rule="Short", generate_moments=False,
+                 transcript=dict(language="en", segments=[dict(start=0, end=1, text="hello springboard")]))
+    answer = dict(outcome="done", evidence="At 0.5 s a circle", ai_description="A circle", title="Circle",
+                  tags=[dict(category_id=1, name="Circle", confidence=.9, evidence="0.5 s")], moments=[])
+
+    def clip(self, folder):
+        clip = Path(folder) / "original.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=2",
+                        "-pix_fmt", "yuv420p", str(clip)], check=True)
+        return clip
+
+    def sample(self, script):
+        options = parse_args(["--follow", "--runner", "command", "--max-frames", "3",
+                              "--command", f"{sys.executable} tool.py {{model}}", "--model", "m1"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            clip = self.clip(folder)
+            (folder / "tool.py").write_text(script)
+            rules = dict(categories=[dict(id=1, name="Shape", is_system=False), dict(id=9, name="Aspect Ratio", is_system=True)])
+            return run_sampled(folder, clip, self.video, rules, options, lambda: None, 60)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_command_gets_frames_and_transcript_and_never_claims_a_full_viewing(self):
+        script = ("import sys, os, json\np = sys.stdin.read()\n"
+                  "shots = [f for f in os.listdir('.') if f.endswith('.jpg')]\n"
+                  "assert len(shots) == 3 and all('@' + f in p for f in shots) and 'hello springboard' in p\n"
+                  "assert sys.argv[1] == 'm1' and not os.path.exists('original.mp4')\n"
+                  "assert not any(k.startswith('MOTIONBASE_') for k in os.environ)\n"
+                  "assert 'Aspect Ratio' not in p\n"
+                  f"print('Sure:', json.dumps({dict(self.answer, tags=self.answer['tags'] + [dict(self.answer['tags'][0], category_id=9)])!r}))")
+        with patch.dict(os.environ, MOTIONBASE_TOKEN="secret"):
+            result = self.sample(script)
+        self.assertEqual((result["outcome"], result.get("filename")), ("done", "Circle"), result)
+        self.assertIs(result["watched_full_video"], False)
+        self.assertEqual([t["category_id"] for t in result["tags"]], [1])
+        self.assertEqual((result["coverage"]["source"], result["coverage"]["frame_count"]), ("sampled", 3))
+        self.assertEqual(result["coverage"]["audio_status"], "transcript")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_failures_are_explained(self):
+        self.assertEqual(self.sample("print('no idea')")["failure_code"], "schema")
+        limited = self.sample("import sys; sys.exit('429 usage limit reached, try again in 5 m')")
+        self.assertEqual(limited["failure_code"], "rate_limit")
+        self.assertGreater(limited["reset_at"], 0)
+        self.assertEqual(self.sample("import sys; sys.exit('boom')")["failure_code"], "provider")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_large_files_get_a_smaller_copy_of_the_same_length(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            small = shrink(self.clip(tmp), 10**9, 60)
+            length = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(small)],
+                                    capture_output=True, text=True, check=True).stdout
+            self.assertAlmostEqual(float(length), 2, places=1)
+            with self.assertRaises(ValueError):
+                shrink(small.with_name("original.mp4"), 10, 60)
+
+    def test_reads_wrapped_answers(self):
+        wrapped = json.dumps(dict(type="result", is_error=False, result="", structured_output=self.answer, total_cost_usd=.02,
+                                  usage=dict(input_tokens=5, cache_read_input_tokens=10, output_tokens=2)))
+        answer, usage = read_answer(wrapped)
+        self.assertEqual(answer, self.answer)
+        self.assertEqual((usage["total_tokens"], usage["cost_usd"]), (17, .02))
+        self.assertEqual(read_answer(json.dumps(dict(response="```json\n" + json.dumps(self.answer) + "\n```")))[0], self.answer)
+        with self.assertRaises(ValueError):
+            read_answer("nothing here")
+
+    def test_frames_runner_only_takes_app_videos_and_priority_wins(self):
+        runs = [dict(id=1, state="active", app=0, priority=0), dict(id=2, state="active", app=1, priority=0),
+                dict(id=3, state="active", app=1, priority=4), dict(id=4, state="paused", app=1, priority=9)]
+        for extra in (["--runner", "command", "--command", "x"], []):
+            options = parse_args(["--follow", *extra])
+            work = Mock(side_effect=lambda *a, **k: options.shutdown.set() or "finished")
+            follow(options, lambda name: runs, lambda _: None, work)
+            self.assertEqual(work.call_args.args[0], 3)
+        options = parse_args(["--follow", "--runner", "claude"])
+        waits, work = [], Mock()
+        follow(options, lambda name: runs[:1], lambda s: (waits.append(s), options.shutdown.set()), work)
+        self.assertEqual(len(waits), 1)
+        work.assert_not_called()
+
+    def test_model_and_effort_chosen_in_the_app_apply_to_one_video(self):
+        options = parse_args(["--follow", "--runner", "claude"])
+        self.assertEqual((options.model, options.reasoning_effort), ("sonnet", "high"))
+        journal, decision = Mock(), dict(outcome="review", evidence="x", watched_full_video=False, tags=[])
+        journal.pending.return_value = None
+
+        def run(video):
+            seen = []
+            r = analyze_video(dict(file_id=1, lease="x", **video), {}, options, Mock(), lambda v, t, m: seen.append(m) or dict(decision),
+                              lambda _: None, Mock(), Mock(limit=None), float("inf"), journal)
+            return seen[0], r["model"], r["reasoning_effort"]
+        chosen = dict(worker_ai=dict(claude=dict(model="opus", effort="low"), codex=dict(model="other")))
+        self.assertEqual(run(chosen), ("opus", "opus", "low"))
+        self.assertEqual(run(dict(worker_ai=dict(codex=dict(model="other")))), ("sonnet", "sonnet", "high"))
+        self.assertEqual(run({}), ("sonnet", "sonnet", "high"))
+        cmd = runner_command(options, {})
+        self.assertEqual(cmd[-4:], ["--effort", "high", "--model", "sonnet"])
+
+    def test_switches_to_an_urgent_video_and_survives_a_cancelled_one(self):
+        options = parse_args(["--follow"])
+        options.state_dir = None
+        runs = [dict(id=1, state="active", app=1, priority=0)]
+
+        def call(name, **args):
+            if name == "catalog_runs":
+                return runs
+            if name == "catalog_next":
+                return dict(lease="x", status="watch", file_id=1, filename="a.mp4")
+            if name == "catalog_submit":
+                runs.append(dict(id=2, state="active", app=1, priority=1))
+                raise ToolError("MotionBase returned 409: Lease expired or already submitted")
+            return {}
+        decision = dict(outcome="review", evidence="x", watched_full_video=True, tags=[])
+        self.assertEqual(supervise(1, "o", "m", call, lambda *a: dict(decision), lambda _: None, options), "priority")

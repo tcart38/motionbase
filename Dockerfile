@@ -7,7 +7,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# ── Stage 2: whisper.cpp (local speech-to-text for motionbase_get_transcript) ────
+# ── Stage 2: whisper.cpp (local speech-to-text) ────
 # whisper.cpp instead of faster-whisper because the runtime image is Alpine (musl) and faster-whisper's
 # ctranslate2 only ships glibc wheels. CPU only, no Python dependencies, a few MB of binary.
 # Build with --build-arg WHISPER_MODEL=none to leave transcription out (or mount your own model, see docs/MCP.md).
@@ -26,7 +26,25 @@ RUN mkdir -p /out && cp build/bin/whisper-cli /out/ && \
       curl -fL --retry 3 -o /out/model.bin "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${WHISPER_MODEL}.bin"; \
     fi
 
-# ── Stage 3: runtime ──────────────────────────────────────────────────────────
+# ── Worker (separate image: docker build --target worker) ────────────────────
+# Tags videos with an AI command line tool and the owner's own subscription. Debian, because the Codex, Claude and
+# Gemini tools ship glibc binaries. See docs/CATALOG_WORKER.md.
+FROM node:22-bookworm-slim AS worker
+ARG CODEX_VERSION=0.179.0
+ARG CLAUDE_VERSION=2.1.356
+ARG GEMINI_VERSION=0.74.1
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ffmpeg ca-certificates bubblewrap && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @openai/codex@${CODEX_VERSION} @anthropic-ai/claude-code@${CLAUDE_VERSION} @google/gemini-cli@${GEMINI_VERSION} && npm cache clean --force
+COPY worker/catalog_worker.py worker/catalog_telemetry.py worker/worker_service.py /app/
+COPY worker/login.sh /usr/local/bin/login
+RUN chmod +x /usr/local/bin/login
+# Sign-ins and unfinished answers live here: keep it on a persistent folder
+ENV HOME=/config WORKER_AI=codex PYTHONUNBUFFERED=1
+VOLUME /config
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/tcart38/motionbase/main/frontend/public/icon.png"
+CMD ["python3", "/app/worker_service.py"]
+
+# ── Stage 3: runtime (last, so a plain docker build makes the app) ─────────────────────────────────────────────────────────────
 FROM node:22-alpine AS runtime
 
 # Install ffmpeg, Python, and yt-dlp

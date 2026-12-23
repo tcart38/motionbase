@@ -17,14 +17,14 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog.jsx'
 import { useAuth } from '@/context/AuthContext.jsx'
-import AgentDocs from '@/components/settings/AgentDocs.jsx'
 import ConfirmAction from '@/components/ConfirmAction.jsx'
 
+export const DOCS = 'https://github.com/tcart38/motionbase/blob/main/docs'
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 // SQLite datetime('now') is UTC without a zone marker
 const when = (s) => (s ? new Date(s.replace(' ', 'T') + 'Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never')
 
-function ConfirmationCard() {
+export function ConfirmationCard() {
   const { isAdmin } = useAuth()
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['settings'], queryFn: getSettings })
@@ -38,10 +38,10 @@ function ConfirmationCard() {
     <Card>
       <CardContent className="flex items-start justify-between gap-4">
         <div className="grid gap-1">
-          <Label htmlFor="agent-confirm" className="text-sm">Require my confirmation</Label>
+          <Label htmlFor="agent-confirm" className="text-sm">Ask me before anything is added</Label>
           <p className="text-xs text-muted-foreground">
-            When on, catalog runs send all tag additions to AI Catalog for approval, and AI-reviewed videos stay in your
-            Inbox until you confirm them. When off, videos a catalog run finishes leave the Inbox.
+            On: tags and names from AI wait under Review until you accept them. Off: AI adds what it is sure about and only
+            asks about the rest.
             {!isAdmin && ' Only an administrator can change this.'}
           </p>
         </div>
@@ -51,7 +51,7 @@ function ConfirmationCard() {
   )
 }
 
-function TokenCard() {
+export function TokenCard() {
   const { enabled, isAdmin } = useAuth()
   const qc = useQueryClient()
   const { data: tokens, isLoading } = useQuery({ queryKey: ['tokens'], queryFn: getTokens })
@@ -76,25 +76,29 @@ function TokenCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>API tokens</CardTitle>
+        <CardTitle>Connected apps</CardTitle>
         <CardDescription>
-          Agents send a token as <code>Authorization: Bearer mb_…</code> to <code>/api/agent/v1</code>.
-          See docs/AGENT_API.md. Tokens are shown once and stored hashed.
+          The worker container and AI apps such as Claude or ChatGPT sign in with a token. You see each token once.
           {enabled && (isAdmin
             ? ' Each token belongs to the person who created it; as an administrator you see everyone\'s.'
             : ' Tokens belong to you and show only to you. Changes an agent makes are credited to you.')}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
+        <p className="text-xs">
+          Address for AI apps (MCP): <code className="select-all rounded bg-muted px-1 py-0.5 [overflow-wrap:anywhere]">{window.location.origin}/mcp</code>{' '}
+          <a className="underline underline-offset-2" href={`${DOCS}/MCP.md`} target="_blank" rel="noreferrer">How to connect one</a>{' · '}
+          <a className="underline underline-offset-2" href={`${DOCS}/AGENT_API.md`} target="_blank" rel="noreferrer">API reference</a>
+        </p>
         <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate() }} className="flex flex-wrap items-end gap-2">
           <div className="grid gap-1.5">
             <Label htmlFor="token-name">Token name</Label>
-            <Input id="token-name" placeholder="e.g. triage agent" className="w-56" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="token-name" placeholder="e.g. worker" className="w-56" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <label className="grid gap-1.5 text-xs">Access
             <select className="h-8 rounded-md border bg-background px-2" value={catalogOnly ? 'catalog' : 'full'} onChange={e => setCatalogOnly(e.target.value === 'catalog')}>
-              <option value="catalog">Video cataloging only</option>
-              <option value="full">Full agent access</option>
+              <option value="catalog">Tagging only (worker)</option>
+              <option value="full">Whole library</option>
             </select>
           </label>
           <Button type="submit" disabled={!name.trim() || create.isPending}><RiAddLine /> Create token</Button>
@@ -106,7 +110,7 @@ function TokenCard() {
             <EmptyHeader>
               <EmptyMedia variant="icon"><RiKey2Line /></EmptyMedia>
               <EmptyTitle>No tokens yet</EmptyTitle>
-              <EmptyDescription>Create one to let an agent connect.</EmptyDescription>
+              <EmptyDescription>Create one for the worker or an AI app.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         )}
@@ -116,7 +120,7 @@ function TokenCard() {
               <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 truncate text-sm font-medium">
-                    {t.name} <Badge variant="secondary">{t.catalog_only ? "Catalog only" : "Full access"}</Badge> {t.revoked_at && <Badge variant="secondary">revoked</Badge>}
+                    {t.name} <Badge variant="secondary">{t.catalog_only ? "Tagging only" : "Whole library"}</Badge> {t.revoked_at && <Badge variant="secondary">revoked</Badge>}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     <code>{t.token_prefix}…</code> · created {when(t.created_at)} · last used {when(t.last_used_at)}
@@ -161,7 +165,7 @@ function TokenCard() {
   )
 }
 
-function ActivityCard() {
+export function ActivityCard() {
   const { isAdmin } = useAuth()
   const qc = useQueryClient()
   const { data, isLoading } = useQuery({ queryKey: ['activity'], queryFn: () => getActivity({ limit: 50 }) })
@@ -178,8 +182,8 @@ function ActivityCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Agent activity</CardTitle>
-        <CardDescription>Recent changes made through the Agent API. Reverting restores the affected files to how they were before.</CardDescription>
+        <CardTitle>What connected apps changed</CardTitle>
+        <CardDescription>Reverting puts the files back to how they were before. To undo tagging, use Review, Tagged.</CardDescription>
       </CardHeader>
       <CardContent>
         {isLoading && <Skeleton className="h-12 w-full" />}
@@ -187,7 +191,7 @@ function ActivityCard() {
           <Empty className="border">
             <EmptyHeader>
               <EmptyMedia variant="icon"><RiHistoryLine /></EmptyMedia>
-              <EmptyTitle>No agent activity yet</EmptyTitle>
+              <EmptyTitle>Nothing yet</EmptyTitle>
             </EmptyHeader>
           </Empty>
         )}
@@ -197,8 +201,8 @@ function ActivityCard() {
               <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm">
-                    <span className="font-medium">{a.agent_name || 'agent'}</span>{' '}
-                    <code className="text-xs">{a.action}</code>{' '}
+                    <span className="font-medium">{a.agent_name || 'An app'}</span>{' '}
+                    {a.action === 'catalog.submit' ? 'tagged' : <code className="text-xs">{a.action}</code>}{' '}
                     {a.file_count > 0 && <span className="text-muted-foreground">· {plural(a.file_count, 'file')}</span>}
                   </p>
                   <p className="text-xs text-muted-foreground">{when(a.created_at)}</p>
@@ -221,16 +225,5 @@ function ActivityCard() {
       </CardContent>
       <ConfirmAction request={confirm} onClose={() => setConfirm(null)} />
     </Card>
-  )
-}
-
-export default function AgentTab() {
-  return (
-    <div className="grid gap-4">
-      <AgentDocs />
-      <ConfirmationCard />
-      <TokenCard />
-      <ActivityCard />
-    </div>
   )
 }

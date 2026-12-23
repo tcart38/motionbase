@@ -304,7 +304,7 @@ export default function FilterBar({ groups, tags, filters, onToggleTag, onToggle
 
   const [saved, setSaved] = usePinned()
   // Never chosen: a set that fits one desktop row.
-  const pinned = saved ?? [...visibleGroups.slice(0, 4).map((g) => g.id), 'duration', 'favorites']
+  const pinned = saved ?? [...(showUploader ? ['uploader'] : []), ...visibleGroups.slice(0, showUploader ? 3 : 4).map((g) => g.id), 'duration', 'favorites']
   const pin = (key, on) => setSaved(on ? [...pinned, key] : pinned.filter((k) => k !== key))
 
   return (

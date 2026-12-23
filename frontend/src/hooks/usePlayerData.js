@@ -1,8 +1,9 @@
 import { useCallback } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getFile, getGroup, getSettings, getMoments, getProposals, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup } from '@/api/client.js'
+import { getFile, getGroup, getSettings, getMoments, getProposals, getScenes, getTranscript, removeFromGroup, ungroupGroup, updateGroup, createGroup, addToGroup } from '@/api/client.js'
 import { momentsKey } from '@/components/player/MomentsPanel.jsx'
 import { proposalsKey } from '@/components/player/SuggestionsPanel.jsx'
+import { transcriptKey } from '@/components/player/TranscriptPanel.jsx'
 import { clipsOf } from '@/components/player/GroupPanels.jsx'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
 
@@ -25,6 +26,14 @@ export function usePlayerData(id) {
   const momentsOn = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
   const { data: momentData } = useQuery({ queryKey: momentsKey(id), queryFn: () => getMoments(id), enabled: momentsOn && file?.file_type === 'video' })
   const { data: proposalData } = useQuery({ queryKey: proposalsKey(id), queryFn: () => getProposals(id), enabled: momentsOn && file?.file_type === 'video' })
+  const isVideo = file?.file_type === 'video'
+  const { data: transcript } = useQuery({
+    queryKey: transcriptKey(id),
+    queryFn: () => getTranscript(id),
+    enabled: isVideo,
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 2500 : false),
+  })
+  const { data: scenes } = useQuery({ queryKey: ['file', String(id), 'scenes'], queryFn: () => getScenes(id), enabled: isVideo, staleTime: 60_000, retry: false })
   const suggestionCount = proposalData?.pending_count ?? 0
   const { data: group } = useQuery({
     queryKey: ['group', file?.group_id],
@@ -65,5 +74,5 @@ export function usePlayerData(id) {
     },
   }
 
-  return { file, isLoading, isError, momentsOn, momentData, suggestionCount, group, applyUpdate, groupActions }
+  return { file, isLoading, isError, momentsOn, momentData, transcript, scenes, suggestionCount, group, applyUpdate, groupActions }
 }

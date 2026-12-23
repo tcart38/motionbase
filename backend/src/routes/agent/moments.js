@@ -23,7 +23,7 @@ router.get('/files/:id/moments', (req, res) => {
   })) })
 })
 
-// Agents PROPOSE moments, tags, a description and measurements; a person reviews them in the Inbox. Drafts only:
+// Agents PROPOSE moments, tags, a description and measurements; a person reviews them on the Review page. Drafts only:
 // nothing is searchable until accepted and the file is never marked reviewed. dry_run:true validates and previews.
 router.post('/files/:id/analysis-proposals', (req, res) => {
   const db = getDb()

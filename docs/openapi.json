@@ -1051,7 +1051,7 @@
     },
     "/catalog/draft": {
       "post": {
-        "summary": "Queue uncataloged videos as a DRAFT run (paused, never starts inference) that an administrator approves with Resume in AI Catalog. One open draft at a time. exclude_completed defaults to true",
+        "summary": "Queue uncataloged videos as a DRAFT run (paused, never starts inference) that an administrator approves with Resume under To review. One open draft at a time. exclude_completed defaults to true",
         "requestBody": {
           "required": true,
           "content": {
@@ -2004,7 +2004,7 @@
         }
       ],
       "post": {
-        "summary": "PROPOSE moments (and tags on them), a suggested description and measurements for one video. Everything is recorded as a DRAFT for a person to review in the Inbox: drafts are not searchable, and the file is never marked reviewed. Send idempotency_key (resending returns the first result). dry_run:true validates and previews without writing. Identical proposals a person already rejected are skipped (skipped[].reason previously_rejected). Pass media_rev from the file so a changed file answers 409 stale_media_rev. At most 50 moments, 50 measurements, 50 fields per request. Unknown tags are skipped, never created. 404 moments_disabled while Moments is off",
+        "summary": "PROPOSE moments (and tags on them), a suggested description and measurements for one video. Everything is recorded as a DRAFT for a person to review on the Review page: drafts are not searchable, and the file is never marked reviewed. Send idempotency_key (resending returns the first result). dry_run:true validates and previews without writing. Identical proposals a person already rejected are skipped (skipped[].reason previously_rejected). Pass media_rev from the file so a changed file answers 409 stale_media_rev. At most 50 moments, 50 measurements, 50 fields per request. Unknown tags are skipped, never created. 404 moments_disabled while Moments is off",
         "requestBody": {
           "required": true,
           "content": {
@@ -3381,7 +3381,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Token created in Settings > Agent API (mb_...), or AGENT_API_TOKEN."
+        "description": "Token created in Settings > AI (mb_...), or AGENT_API_TOKEN."
       }
     },
     "responses": {

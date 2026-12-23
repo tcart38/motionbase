@@ -372,7 +372,7 @@ test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simula
     if (cmd === '/usr/local/bin/whisper-cli') {
       if (args.includes('-oj')) {
         called = args
-        writeFileSync(args[args.indexOf('-of') + 1] + '.json', JSON.stringify({ result: { language: 'en' }, transcription: [{ offsets: { from: 0, to: 1500 }, text: ' Hello world.' }, { offsets: { from: 1500, to: 2800 }, text: ' Second part.' }] }))
+        writeFileSync(args[args.indexOf('-of') + 1] + '.json', JSON.stringify({ result: { language: 'en' }, transcription: [{ offsets: { from: 0, to: 1500 }, text: ' Hello world.' }, { offsets: { from: 1500, to: 2800 }, text: ' Second part.' }, { offsets: { from: 2800, to: 9000 }, text: ' [MUSIC]' }, { offsets: { from: 9000, to: 9500 }, text: ' ♪ (upbeat music) ♪' }] }))
       }
       return { stdout: '' }
     }
@@ -384,6 +384,7 @@ test('whisper.cpp backend: runs the CLI and reads its JSON (CLI output is simula
     const r = (await ctx.get(`${A}/files/${id}/transcript`, H)).data
     assert.equal(r.status, 'ok'); assert.equal(r.text, 'Hello world. Second part.'); assert.equal(r.language, 'en')
     assert.deepEqual(r.segments[1], { start: 1.5, end: 2.8, text: 'Second part.' })
+    assert.equal(r.segments.length, 2, 'sound labels such as [MUSIC] are not speech')
     assert.match(r.model, /^whisper\.cpp:/)
     assert.deepEqual(called.slice(0, 4), ['-m', process.env.WHISPER_MODEL, '-f', called[3]])
     assert.match(called[3], /audio\.wav$/)

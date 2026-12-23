@@ -7,8 +7,7 @@ import { Spinner } from './components/ui/spinner.jsx'
 
 // Pages load on demand so the first paint only ships the shell.
 const Library = lazy(() => import('./pages/Library.jsx'))
-const Catalog = lazy(() => import('./pages/Catalog.jsx'))
-const Inbox = lazy(() => import('./pages/Inbox.jsx'))
+const Review = lazy(() => import('./pages/Review.jsx'))
 const AddMedia = lazy(() => import('./pages/AddMedia.jsx'))
 const Player = lazy(() => import('./pages/Player.jsx'))
 const Trash = lazy(() => import('./pages/Trash.jsx'))
@@ -47,8 +46,9 @@ export default function App() {
             <Route path="/" element={<Layout />}>
               <Route index element={<Navigate to="/library" replace />} />
               <Route path="library" element={<Library />} />
-              <Route path="inbox" element={<Inbox />} />
-              <Route path="catalog" element={<Catalog />} />
+              <Route path="review" element={<Review />} />
+              <Route path="inbox" element={<Navigate to="/review" replace />} />
+              <Route path="catalog" element={<Navigate to="/review?tab=tagging" replace />} />
               <Route path="add-media" element={<AddMedia />} />
               <Route path="player/:id" element={<Player />} />
               <Route path="trash" element={<Trash />} />

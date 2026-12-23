@@ -1,6 +1,6 @@
 import { HttpError } from '../errors.js'
 
-export const retryable = "coalesce(failure_code,'') NOT IN ('media_changed','overlap')"
+export const retryable = "coalesce(failure_code,'') NOT IN ('media_changed','overlap','excluded','cancelled','superseded')"
 
 const fields = [
   'input_tokens',

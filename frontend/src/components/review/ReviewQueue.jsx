@@ -1,12 +1,11 @@
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet.jsx'
 import LoadError from '@/components/LoadError.jsx'
-import PageHeader from '@/components/PageHeader.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   RiInboxLine, RiCheckDoubleLine, RiSkipForwardLine, RiArrowGoBackLine, RiFolderTransferLine, RiFolderLine,
-  RiImageLine, RiArrowUpSLine, RiArrowDownSLine, RiSparklingLine,
+  RiImageLine, RiArrowUpSLine, RiArrowDownSLine, RiMoreLine, RiSparklingLine,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
@@ -19,15 +18,17 @@ import VideoPlayer from '@/components/player/VideoPlayer.jsx'
 import TagEditor from '@/components/tags/TagEditor.jsx'
 import NotesEditor, { SaveIndicator } from '@/components/player/NotesEditor.jsx'
 import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
-import QueueList from '@/components/inbox/QueueList.jsx'
-import QuickTagDialog from '@/components/inbox/QuickTagDialog.jsx'
+import QueueList from '@/components/review/QueueList.jsx'
+import QuickTagDialog from '@/components/review/QuickTagDialog.jsx'
+import AiSuggestions from '@/components/review/AiSuggestions.jsx'
+import AiMenuItems from '@/components/review/AiMenuItems.jsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.jsx'
 import SuggestionsPanel from '@/components/player/SuggestionsPanel.jsx'
-import { getFiles, streamUrl, thumbnailUrl, getSettings, getPendingProposals } from '@/api/client.js'
+import { getFile, getFiles, streamUrl, thumbnailUrl, getSettings, getPendingProposals, patchFile } from '@/api/client.js'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useHotkeys } from '@/hooks/useHotkeys.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
-import { useFileCounts } from '@/hooks/useInboxCount.js'
 import { folderPath } from '@/lib/folders.js'
 import { uploaderLabel } from '@/lib/people.js'
 import { useAuth } from '@/context/AuthContext.jsx'
@@ -35,19 +36,19 @@ import { useAuth } from '@/context/AuthContext.jsx'
 const PAGE_SIZE = 50
 const FILTERS = [
   { value: 'all', label: 'All', status: undefined },
-  { value: 'ai', label: 'AI suggestions', status: 'needs_review' },
-  { value: 'new', label: 'Awaiting AI', status: 'pending' },
+  { value: 'ai', label: 'Seen by AI', status: 'ai_suggestions' },
+  { value: 'new', label: 'Not tagged', status: 'untagged' },
 ]
-// Keys the Inbox binds; the video player must leave these alone.
+// Keys this page binds; the video player must leave these alone.
 const RESERVED = ['k', 'm', 'l']
 
-export default function Inbox() {
+/** Files waiting for a person: watch, fix the tags, confirm, next. */
+export default function ReviewQueue() {
   const qc = useQueryClient()
   const bulk = useBulkActions()
   const { enabled: loginOn } = useAuth()
   const { groups } = useTaxonomy()
   const { data: folderData } = useFolders()
-  const { data: counts } = useFileCounts()
 
   const [filter, setFilter] = useState('all')
   const status = FILTERS.find((f) => f.value === filter).status
@@ -104,14 +105,35 @@ export default function Inbox() {
   const { data: pendingProposals } = useQuery({ queryKey: ['pending-proposals'], queryFn: getPendingProposals, enabled: momentsOn, staleTime: 15_000 })
   const lastReviewed = useRef(null)
 
+  const acceptRef = useRef(null)
+  const flushRef = useRef(null)
+  const confirming = useRef(false)
+
   const confirm = useCallback(async () => {
-    if (!current) return
+    if (!current || confirming.current) return
+    confirming.current = true
     const nextId = (files[idx + 1] ?? files[idx - 1])?.id ?? null
-    const reviewed = current.id
-    if (await bulk.markReviewed([current])) {
-      lastReviewed.current = reviewed
-      setCurrentId(nextId)
-    }
+    const { id, filename } = current
+    try {
+      await flushRef.current?.() // a tag toggled a moment ago must be saved before AI tags are added to it
+      const accept = acceptRef.current
+      let before, after
+      const ok = accept
+        ? await bulk.run(
+            'Suggestions accepted',
+            async () => {
+              before = (await getFile(id)).tags.map((t) => t.id)
+              after = (await accept()).file
+              await patchFile(id, { mark_reviewed: true })
+            },
+            () => patchFile(id, { needs_tagging: true, tag_ids: before, ...(after.filename !== filename && { filename }) }),
+          )
+        : await bulk.markReviewed([current])
+      if (ok) {
+        lastReviewed.current = id
+        setCurrentId(nextId)
+      }
+    } finally { confirming.current = false }
   }, [current, files, idx, bulk])
 
   const undo = useCallback(async () => {
@@ -151,12 +173,11 @@ export default function Inbox() {
       onValueChange={(v) => v[0] && setFilter(v[0])}
       variant="outline"
       spacing={0}
-      aria-label="Filter the inbox"
+      aria-label="Filter the files to review"
     >
       {FILTERS.map((f) => (
         <ToggleGroupItem key={f.value} value={f.value} size="sm">
           {f.label}
-          {f.value === 'ai' && counts?.needs_review > 0 ? <Badge className="ml-1 h-4 px-1">{counts.needs_review}</Badge> : null}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
@@ -164,22 +185,22 @@ export default function Inbox() {
 
   if (query.isError) return (
     <div className="space-y-4 p-4">
-      <PageHeader title="Inbox">{filterBar}</PageHeader>
-      <LoadError title="Could not load Inbox" error={query.error} retry={query.isFetchNextPageError ? query.fetchNextPage : query.refetch} />
+      {filterBar}
+      <LoadError title="Could not load the files to review" error={query.error} retry={query.isFetchNextPageError ? query.fetchNextPage : query.refetch} />
     </div>
   )
 
   if (!query.isLoading && files.length === 0) {
     return (
       <div className="flex h-full flex-col">
-        <PageHeader title="Inbox" className="px-4 pt-4">{filterBar}</PageHeader>
+        <div className="flex px-4 pt-3">{filterBar}</div>
         <Empty className="flex-1">
           <EmptyHeader>
             <EmptyMedia variant="icon"><RiInboxLine /></EmptyMedia>
-            <EmptyTitle>{filter === 'all' ? 'Inbox zero' : 'Nothing in this view'}</EmptyTitle>
+            <EmptyTitle>{filter === 'all' ? 'All caught up' : 'Nothing in this view'}</EmptyTitle>
             <EmptyDescription>
               {filter === 'all'
-                ? 'Everything has been reviewed. New uploads and scanned files will show up here.'
+                ? 'New videos show up here until you confirm their tags.'
                 : 'No files match this filter. Try All.'}
             </EmptyDescription>
           </EmptyHeader>
@@ -207,10 +228,10 @@ export default function Inbox() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Inbox" className="border-b px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
         <p className="text-xs text-muted-foreground" aria-live="polite">{query.isLoading ? 'Loading…' : `${total} to review`}</p>
         {momentsOn && pendingProposals?.files?.length > 0 && (
-          <Badge variant="outline" className="gap-1" title="Clips with moment suggestions from an agent"><RiSparklingLine className="size-3 text-primary" />{pendingProposals.files.length} with suggestions</Badge>
+          <Badge variant="outline" className="gap-1" title="Videos with suggested moments"><RiSparklingLine className="size-3 text-primary" />{pendingProposals.files.length} with suggested moments</Badge>
         )}
         <Sheet open={queueOpen} onOpenChange={setQueueOpen}>
           <SheetTrigger render={<Button variant="outline" className="ml-auto lg:hidden" />}>Queue</SheetTrigger>
@@ -220,7 +241,7 @@ export default function Inbox() {
           </SheetContent>
         </Sheet>
         <div className="max-w-full overflow-x-auto lg:ml-auto">{filterBar}</div>
-      </PageHeader>
+      </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(23rem,3fr)_minmax(12rem,2fr)] xl:grid-rows-1 lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[17rem_minmax(0,1fr)_21rem]">
         {/* Queue (desktop) */}
@@ -265,7 +286,7 @@ export default function Inbox() {
 
               <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2.5">
                 <Button onClick={confirm}>
-                  <RiCheckDoubleLine data-icon="inline-start" /> {current.agent_reviewed_at ? 'Confirm' : 'Mark reviewed'} <Kbd className="max-md:hidden ml-1 bg-primary-foreground/10 text-primary-foreground">E</Kbd>
+                  <RiCheckDoubleLine data-icon="inline-start" /> {current.ai_waiting ? 'Accept' : current.agent_reviewed_at ? 'Confirm' : 'Mark reviewed'} <Kbd className="max-md:hidden ml-1 bg-primary-foreground/10 text-primary-foreground">E</Kbd>
                 </Button>
                 <Button variant="outline" onClick={() => go(1)} disabled={idx >= files.length - 1}>
                   <RiSkipForwardLine data-icon="inline-start" /> Skip <Kbd className="max-md:hidden ml-1">S</Kbd>
@@ -273,6 +294,12 @@ export default function Inbox() {
                 <Button variant="outline" onClick={() => setMoving(true)}>
                   <RiFolderTransferLine data-icon="inline-start" /> Move <Kbd className="max-md:hidden ml-1">M</Kbd>
                 </Button>
+                {isVideo && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More actions" />}><RiMoreLine /></DropdownMenuTrigger>
+                    <DropdownMenuContent align="start"><AiMenuItems file={current} /></DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <Button variant="ghost" onClick={undo}><RiArrowGoBackLine data-icon="inline-start" /> Undo <Kbd className="max-md:hidden ml-1">Z</Kbd></Button>
                 <span className="ml-auto flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                   <RiFolderLine className="size-3.5 shrink-0" /><span className="truncate">{folderLabel}</span>
@@ -287,6 +314,7 @@ export default function Inbox() {
           <ScrollArea className="h-full">
             {current && (
               <div className="space-y-5 p-4">
+                {isVideo && <AiSuggestions file={current} acceptRef={acceptRef} />}
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tags</h2>
@@ -298,6 +326,7 @@ export default function Inbox() {
                     onSaveStateChange={setSaveState}
                     hotkeys={hotkeys}
                     toggleRef={toggleRef}
+                    flushRef={flushRef}
                     showNewCategory={false}
                   />
                 </div>

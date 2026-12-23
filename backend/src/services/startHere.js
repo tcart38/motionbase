@@ -42,15 +42,15 @@ export function startHere(db, agent) {
       'motionbase_catalog_start',
     )
   for (const r of runs.filter((r) => r.state === 'paused' && !r.draft))
-    add('human', `Run #${r.id} "${r.name}" is paused${r.pause_reason ? ': ' + r.pause_reason : ''}. Ask the human to check it in AI Catalog and Resume.`, 'motionbase_catalog_report')
+    add('human', `Run #${r.id} "${r.name}" is paused${r.pause_reason ? ': ' + r.pause_reason : ''}. Ask the human to open To review and press Resume.`, 'motionbase_catalog_runs')
   if (b.unqueued && drafts.length)
     add('agent', `${plural(b.unqueued, 'more video')} arrived since the draft. If the user asked you to analyze everything, start the draft, then call motionbase_catalog_start again for these. Otherwise leave them.`, 'motionbase_catalog_start')
   else if (b.unqueued) {
     const names = b.sample.map((f) => f.filename).join(', ')
     add(
       'agent',
-      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. If the user asked you to analyze them, call motionbase_catalog_start; otherwise queue a draft for later.`,
-      'motionbase_catalog_draft_run',
+      `${plural(b.unqueued, 'video')} (${hours(b.total_duration)}) are not cataloged or queued, e.g. ${names}. If the user asked you to analyze them, call motionbase_catalog_start. Otherwise leave them.`,
+      'motionbase_catalog_start',
     )
   }
   const review = db
@@ -60,7 +60,7 @@ export function startHere(db, agent) {
     )
     .get()
   if (review.n)
-    add('human', `${plural(review.n, 'cataloged video')} await human review. Ask the human to review them in AI Catalog (bulk approve is available).`, 'motionbase_catalog_report')
+    add('human', `${plural(review.n, 'cataloged video')} await human review. Ask the human to open To review in MotionBase.`, 'motionbase_catalog_runs')
   const failed = db
     .prepare(
       `SELECT count(*) n FROM catalog_items i JOIN catalog_runs r ON r.id=i.run_id
@@ -68,14 +68,14 @@ export function startHere(db, agent) {
     )
     .get()
   if (failed.n)
-    add('human', `${plural(failed.n, 'failed video')} can be retried. Read why with motionbase_catalog_report (state failed), and if the cause is fixed ask the human to press Retry failures.`, 'motionbase_catalog_report')
+    add('human', `${plural(failed.n, 'failed video')} can be retried. Read why with motionbase_catalog_runs (run_id, state failed), and if the cause is fixed ask the human to press Try again under To review.`, 'motionbase_catalog_runs')
   if (!agent.catalogOnly) {
     const since = Date.now() - WEEK
     const jobs = listJobs()
       .filter((j) => j.done && (j.counts.failed || j.counts.interrupted) && Date.parse(j.finished_at || j.created_at) > since)
       .map((j) => j.id)
     if (jobs.length)
-      add('agent', `${plural(jobs.length, 'import job')} in the last 7 days had failed items (${jobs.slice(0, 3).join(', ')}). Inspect, then retry what is interrupted.`, 'motionbase_import_job')
+      add('agent', `${plural(jobs.length, 'import job')} in the last 7 days had failed items (${jobs.slice(0, 3).join(', ')}). Inspect, then retry what is interrupted.`, 'motionbase_import')
   }
   const numbered = steps.map((s, i) => ({ n: i + 1, ...s }))
   return {

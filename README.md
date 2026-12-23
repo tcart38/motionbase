@@ -5,18 +5,19 @@ A self-hosted library for motion and graphic design inspiration. MotionBase watc
 ## Features
 
 - **Auto-scanning**: point it at a media folder and it indexes new files on a schedule (or on demand), extracting duration, resolution, fps, aspect ratio and file size via `ffprobe`, and generating a thumbnail for each file.
-- **Inbox triage**: new files land in the Inbox, where you work through a queue with a large preview, tags, folder and notes, driven by the keyboard (`j`/`k` to move, `e` to confirm, `1`-`9` to toggle tags, `z` to undo). Videos that AI Catalog finishes leave the Inbox. With "Require my confirmation" on, AI-reviewed files show up under "Needs review" for you to confirm instead.
-- **Library**: a fast, infinite-scrolling grid with a filter bar (choose which filters are always shown; the rest are under **More filters**) and filter chips (tags, favorites, untagged, AI-tagged, folder), search over filenames and notes, sorting, multi-select with Shift-click ranges, and bulk actions (tag, move, favorite, mark reviewed, delete) that all come with an Undo toast. Deleting moves videos to a **Trash** (restore, or delete forever from there); nothing leaves the disk until you purge. Hover a card to scrub it, or play it in place.
-- **Media groups**: several clips (for example the six GIFs of one LinkedIn post) form ONE grouped entry in the Library: a stacked card with a "6 clips" badge. Select cards and click Group (or Ungroup), rename from the card menu, and in the Player switch between the items with a thumbnail strip (Alt+Left / Alt+Right). Each clip keeps its own tags, notes, frames and history. LinkedIn posts with several items are grouped on import; existing imports named `[<post id>-<n>] ... (<n> of <total>)` are grouped by the upgrade. Group actions (delete, move, favorite, tag, review) on a card apply to the whole group; the Inbox, Trash, agent API and exports keep showing individual files.
+- **Review**: one page from "a video arrived" to "its tags are right". Work through new files with a large preview, driven by the keyboard (`j`/`k` to move, `e` to accept and confirm, `1`-`9` to toggle tags, `z` to undo), and see what AI is tagging, what it could not tag and why, and what it tagged, with undo.
+- **Library**: a fast, infinite-scrolling grid with a filter bar (choose which filters are always shown; the rest are under **More filters**) and filter chips (tags, favorites, untagged, AI-tagged, folder), search over filenames, notes, AI descriptions and what is said, sorting, multi-select with Shift-click ranges, and bulk actions (tag, move, favorite, mark reviewed, delete) that all come with an Undo toast. Deleting moves videos to a **Trash** (restore, or delete forever from there); nothing leaves the disk until you purge. Hover a card to scrub it, or play it in place.
+- **Media groups**: several clips (for example the six GIFs of one LinkedIn post) form ONE grouped entry in the Library: a stacked card with a "6 clips" badge. Select cards and click Group (or Ungroup), rename from the card menu, and in the Player switch between the items with a thumbnail strip (Alt+Left / Alt+Right). Each clip keeps its own tags, notes, frames and history. LinkedIn posts with several items are grouped on import; existing imports named `[<post id>-<n>] ... (<n> of <total>)` are grouped by the upgrade. Group actions (delete, move, favorite, tag, review) on a card apply to the whole group; Review, Trash, the agent API and exports keep showing individual files.
 - **Tags with categories**: organise tags into categories (Brand, Video Type, 2D/3D, ...). Each category has a description (shown to agents) and a selection mode, single or multiple tags. Filtering is AND across categories, OR within one. An "Aspect Ratio" category is maintained automatically.
 - **Virtual folders**: nested folders that live only in the database; your media directory is never rearranged. Manage them from the sidebar (drag media onto a folder) or Settings > Folders, and optionally mirror the on-disk layout with "Import from disk structure".
 - **Player**: range-request streaming with keyboard control (space, `m`, `f`, `,`/`.` or PgUp/PgDn frame step, `[`/`]` speed, Shift+M folder), a resizable side panel with Tags, Notes (autosaved) and Info tabs, favorites and download.
 - **Add media**: drag-and-drop upload, or paste a video URL and MotionBase downloads it with `yt-dlp` (optionally using a `cookies.txt` you paste in Settings) and scans it in.
-- **[AI Catalog](docs/MCP.md#full-video-cataloging)** runs from your agent's chat or the web UI, with original-video review with timestamped Moment drafts, searchable AI descriptions, audit reports and selective undo. See the [optional supervisor guide](docs/CATALOG_WORKER.md) before running a worker.
-- **Agent API**: let an AI agent (or script) triage the Inbox: view frames and contact sheets, apply tags, notes and folders in atomic, dry-runnable batches, with an undoable activity log. Manage tokens, the "require my confirmation" switch and the activity log under Settings > Agent API. See [docs/AGENT_API.md](docs/AGENT_API.md). Any MCP-capable AI tool (Claude, Cursor, VS Code, Gemini CLI, ...) can connect natively: MotionBase serves **MCP at `/mcp`** (just a URL and your token), with a local stdio option too ([docs/MCP.md](docs/MCP.md)).
+- **[AI tagging](docs/CATALOG_WORKER.md)**: tags, descriptions, Moments and clear file names, with any AI: a Gemini, OpenAI or Claude API key, your own AI server (Ollama, LM Studio, ...), or a worker container that uses your Codex, Claude or Gemini subscription. New videos automatically or only when you ask; mark a video **Never tag with AI** to leave it alone. Off until you set it up under Settings > AI.
+- **Transcripts and scenes**: what is said is written down on your own server, searchable from the Library and shown next to the video; click a line to jump there. Rows under the seek bar show scenes, speech and Moments.
+- **Agent API**: let an AI agent (or script) organize new files: view frames and contact sheets, apply tags, notes and folders in atomic, dry-runnable batches, with an undoable activity log. Manage tokens and the activity log under Settings > AI. See [docs/AGENT_API.md](docs/AGENT_API.md). Any MCP-capable AI tool (Claude, Cursor, VS Code, Gemini CLI, ...) can connect natively: MotionBase serves **MCP at `/mcp`** (just a URL and your token), with a local stdio option too ([docs/MCP.md](docs/MCP.md)).
 - **Export and restore**: download a full export (videos in your folder layout plus `metadata.csv` and `metadata.json`) as a streamed zip, run big exports as server-side jobs under `EXPORT_DIR`, and restore tags, folders, notes and review state from the JSON. Admin-only when login is on. See [docs/EXPORT.md](docs/EXPORT.md).
 - **Optional accounts**: off by default. Turn on login to give each person their own account (admin and user roles), see who uploaded each file, filter and sort by uploader, and read a per-file History of who changed what (agent changes are attributed to the token and its owner). Admins can optionally allow self sign-up (normal users only, with admin approval by default). See [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
-- **Command palette and shortcuts**: `Ctrl/Cmd+K` jumps to pages, folders, tags and files and runs actions; `?` lists every shortcut; `g l`, `g i`, `g a`, `g s` go to Library, Inbox, Add Media and Settings.
+- **Command palette and shortcuts**: `Ctrl/Cmd+K` jumps to pages, folders, tags and files and runs actions; `?` lists every shortcut; `g l`, `g r`, `g a`, `g s` go to Library, Review, Add Media and Settings.
 - **Light, dark or system theme**, keyboard-accessible UI, responsive down to phone widths.
 
 ## Tech stack
@@ -60,17 +61,18 @@ This builds the frontend, bundles it into the backend image, and serves everythi
 
 ## Installing on Unraid
 
-The recommended way is to pull the prebuilt image from GHCR using Unraid's built-in Docker manager — no Community Applications template or building from source needed. (You do **not** need docker-compose on Unraid; Compose only orchestrates multiple containers, and MotionBase is a single container. The Unraid Docker UI covers everything the compose file does.)
+The recommended way is to pull the prebuilt image from GHCR using Unraid's built-in Docker manager — no Community Applications template or building from source needed. (You do **not** need docker-compose on Unraid; the Docker tab covers everything the compose file does.)
 
 1. Docker tab → **Add Container**, then set:
    - **Repository**: `ghcr.io/tcart38/motionbase:latest`
    - **Network Type**: `Bridge`
    - **Port**: host port of your choice (e.g. `3006`) → container `3001`
-   - **Path**: your inspo folder (e.g. `/mnt/user/swipe`) → container `/media` (read-only is fine — MotionBase reads your files but writes new downloads/uploads/renames here if you use those)
+   - **Path**: your inspo folder (e.g. `/mnt/user/swipe`) → container `/media` (read/write, so downloads, uploads and clear file names work; read-only is fine without those)
    - **Path**: an appdata folder (e.g. `/mnt/user/appdata/motionbase`) → container `/data` (read/write — holds the SQLite DB and thumbnails)
    - **Environment**: see variables below (all optional; the defaults match the container)
    - **Icon URL** (turn on **Advanced View**): `https://raw.githubusercontent.com/tcart38/motionbase/main/frontend/public/icon.png`
 2. Apply, then visit `http://<your-unraid-ip>:<host-port>`.
+3. Optional: to tag videos with an AI subscription, add the [worker container](docs/CATALOG_WORKER.md#the-worker-container) the same way. With an API key or your own AI server you don't need it.
 
 On start MotionBase scans `/media` (unless auto-scan is `0`), then keeps rescanning on the interval configured in Settings (or `SCAN_INTERVAL`).
 
@@ -93,7 +95,7 @@ The current app version is shown in the app under **Settings**, sourced from `ba
 | `MAX_UPLOAD_BYTES` | `2147483648` | Largest single file the browser upload accepts (bytes); bigger uploads get HTTP 413. |
 | `ALLOW_PRIVATE_IMPORTS` | — | Set to `1` to let URL imports reach private, loopback and link-local addresses (e.g. a video server on your own LAN). Off by default: imports refuse those addresses, including after redirects. |
 | `TRUST_PROXY`   | `0`     | Number of trusted reverse proxies between every client and MotionBase. Set `1` for one proxy (`true` also means one), `2` for two. Block direct access when enabled. See [proxy setup](docs/ACCOUNTS.md#security-notes). |
-| `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file_url`; set this explicitly behind a proxy for a stable public address. |
+| `PUBLIC_URL`    | —       | Address clients outside the server use to reach MotionBase (e.g. `https://motionbase.example.com`). Used for signed file download links from the MCP tool `motionbase_get_file`; set this explicitly behind a proxy for a stable public address. |
 | `EXPORT_DIR`    | `$DATA_DIR/exports` | Where server-side [export jobs](docs/EXPORT.md) write. Must not be inside `MEDIA_DIR`. |
 | `FRAME_CONCURRENCY` | `2`   | Max simultaneous `ffmpeg` processes for agent frame/contact-sheet extraction. |
 | `CATALOG_AUTO_DRAFT_MIN` | `0` | After a scan, create a paused [catalog](docs/CATALOG_WORKER.md#keeping-up-with-new-videos) draft run once this many videos are uncataloged and no run is open. An administrator still approves it. `0` disables it. |
@@ -109,7 +111,7 @@ If you use URL import against sites that require a login (e.g. to download somet
 
 ## Agent API
 
-MotionBase exposes a token-authenticated API at `/api/agent/v1` for AI agents. Create a token under Settings > Agent API (shown once, stored hashed), then:
+MotionBase exposes a token-authenticated API at `/api/agent/v1` for AI agents. Create a token under Settings > AI (shown once, stored hashed), then:
 
 ```bash
 curl -H "Authorization: Bearer mb_..." http://localhost:3001/api/agent/v1/status

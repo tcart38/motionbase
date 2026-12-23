@@ -3,6 +3,8 @@ import { initDb, getDb } from './db/index.js'
 import { initScheduler } from './services/scheduler.js'
 import { runScan } from './services/scanner.js'
 import { createApp } from './app.js'
+import { startTagger } from './services/ai/tagger.js'
+import { startBackground } from './services/ai/background.js'
 import { updateYtdlpIfDue } from './services/housekeeping.js'
 
 initDb()
@@ -18,6 +20,8 @@ app.listen(config.port, () => {
   console.log(`  Media dir : ${config.mediaDir}`)
   console.log(`  Data dir  : ${config.dataDir}`)
   if (scanning) runScan().catch(console.error) // initial scan, not after the first interval
+  startTagger()
+  startBackground()
   if (process.env.YTDLP_AUTO_UPDATE === '1') {
     updateYtdlp()
     setInterval(updateYtdlp, 24 * 60 * 60 * 1000).unref()

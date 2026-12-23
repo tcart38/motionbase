@@ -23,7 +23,7 @@ function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, on
       <div className="flex items-start gap-2">
         {!rejected && <input type="checkbox" className="mt-1 size-4" checked={!unavailable && picked} disabled={unavailable} onChange={onPick} aria-label={`Select suggestion ${m.title}`} />}
         <div className="min-w-0 flex-1">
-          {s.run?.catalog_run != null && <p className="text-[0.6875rem] font-medium">Catalog run #{s.run.catalog_run}</p>}
+          {s.run?.catalog_run != null && <p className="text-[0.6875rem] font-medium">Found while tagging</p>}
           {edit ? (
             <div className="grid gap-1">
               <Input value={edit.title} aria-label="Suggestion title" maxLength={200} onChange={(e) => onEdit({ ...edit, title: e.target.value })} />
@@ -65,7 +65,7 @@ function SuggestionRow({ s, durationMs, picked, onPick, tagPicked, onTagPick, on
         </div>
       )}
       {s.unresolved_tags?.length > 0 && <p className="mt-1 text-xs text-muted-foreground">
-        Awaiting taxonomy approval · {s.unresolved_tags.join(', ')}. Resolve these names before acceptance to include them.
+        New tags that are not accepted yet: {s.unresolved_tags.join(', ')}. Accept them first to include them here.
       </p>}
       {unavailable ? <p className="mt-1 text-xs text-warning">Media changed. This suggestion can only be rejected.</p> : s.stale && <p className="mt-1 text-xs text-warning">The file changed after this was suggested. Audition it before accepting.</p>}
     </li>

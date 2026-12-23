@@ -7,8 +7,8 @@ services:
     ports:
       - "3001:3001"
     volumes:
-      # Mount your local test media folder here
-      - ./test-media:/media:ro
+      # Your media folder. Add :ro to make it read-only; clear file names, uploads and imports then stay off.
+      - ./test-media:/media
       # Persistent DB + thumbnails
       - motionbase-data:/data
     environment:
@@ -19,5 +19,22 @@ services:
       SCAN_INTERVAL: 30
     restart: unless-stopped
 
+  # Optional: tags videos with your Codex, Claude or Gemini subscription. Start it with: docker compose --profile worker up -d
+  # Then choose the AI and sign in under Settings → AI in MotionBase.
+  worker:
+    profiles: [worker]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: worker
+    environment:
+      MOTIONBASE_URL: http://backend:3001
+      MOTIONBASE_TOKEN: ${MOTIONBASE_TOKEN:-}
+      WORKER_AI: ${WORKER_AI:-codex}
+    volumes:
+      - motionbase-worker:/config
+    restart: unless-stopped
+
 volumes:
+  motionbase-worker:
   motionbase-data:

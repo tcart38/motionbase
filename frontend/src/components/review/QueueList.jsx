@@ -60,8 +60,8 @@ export default function QueueList({ files, currentId, onSelect, loading, hasMore
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-medium">{f.filename}</span>
                 <span className="mt-0.5 flex items-center gap-1">
-                  {ai ? (
-                    <Badge variant="secondary" className="text-primary"><RiSparklingLine /> Needs confirmation</Badge>
+                  {ai || f.ai_waiting ? (
+                    <Badge variant="secondary" className="text-primary"><RiSparklingLine /> {f.ai_waiting ? 'AI suggests tags' : 'Tagged by AI'}</Badge>
                   ) : (
                     <span className="text-[0.6875rem] text-muted-foreground">
                       {f.tags?.some((t) => t.category_name !== 'Aspect Ratio') ? 'Tagged' : 'No tags yet'}

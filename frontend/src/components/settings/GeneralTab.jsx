@@ -7,7 +7,6 @@ import { Input } from '@/components/ui/input.jsx'
 import { Label } from '@/components/ui/label.jsx'
 import { Textarea } from '@/components/ui/textarea.jsx'
 import { Badge } from '@/components/ui/badge.jsx'
-import { Switch } from '@/components/ui/switch.jsx'
 import { useAuth } from '@/context/AuthContext.jsx'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card.jsx'
 
@@ -36,36 +35,6 @@ function ScanCard({ settings }) {
           <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</Button>
           <p className="basis-full text-xs text-muted-foreground">0 disables automatic scanning.</p>
         </form>
-      </CardContent>
-    </Card>
-  )
-}
-
-function FeaturesCard({ settings }) {
-  const qc = useQueryClient()
-  const on = settings?.moments_enabled === 'true' || settings?.moments_enabled === true
-  const save = useMutation({
-    mutationFn: (changes) => updateSettings(changes),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['settings'] }) },
-    onError: (e) => toast.error(e.message),
-  })
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Moments (preview)</CardTitle>
-        <CardDescription>Name, tag and search time ranges inside a clip. Agents can add moments too. Turning this off hides moments and suggestions; nothing is deleted.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex items-center gap-3">
-          <Switch id="moments-enabled" checked={on} disabled={!settings || save.isPending} onCheckedChange={(v) => save.mutate({ moments_enabled: v })} />
-          <Label htmlFor="moments-enabled">Enable moments</Label>
-        </div>
-        {on && (
-          <div className="flex items-center gap-3">
-            <Switch id="moments-auto" checked={String(settings?.moments_auto_accept) !== 'false'} disabled={save.isPending} onCheckedChange={(v) => save.mutate({ moments_auto_accept: v })} />
-            <Label htmlFor="moments-auto">Add agent moments without asking me to approve them</Label>
-          </div>
-        )}
       </CardContent>
     </Card>
   )
@@ -117,7 +86,6 @@ export default function GeneralTab() {
       {isAdmin ? (
         <>
           <ScanCard settings={settings} />
-          <FeaturesCard settings={settings} />
           <CookiesCard />
         </>
       ) : (

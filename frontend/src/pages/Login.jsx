@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { RiAlertLine, RiCheckboxCircleLine, RiFilmLine, RiLoginBoxLine, RiTimeLine, RiUserAddLine } from '@remixicon/react'
+import { RiAlertLine, RiCheckboxCircleLine, RiLoginBoxLine, RiTimeLine, RiUserAddLine } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Input } from '@/components/ui/input.jsx'
 import { Label } from '@/components/ui/label.jsx'
@@ -72,9 +72,7 @@ export default function Login() {
     <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center gap-2 text-center">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <RiFilmLine className="size-5" aria-hidden />
-          </span>
+          <img src="/favicon.svg" alt="" className="size-10" />
           <h1 className="text-lg font-semibold tracking-tight">MotionBase</h1>
         </div>
         <Card>

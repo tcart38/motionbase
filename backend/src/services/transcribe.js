@@ -66,19 +66,42 @@ async function run(backend, wav, dir) {
   return { language: j.language ?? null, segments: (j.segments || []).map((s) => ({ start: s.start, end: s.end, text: String(s.text).trim() })) }
 }
 
+// Whisper marks sound without words as "[MUSIC]", "(upbeat music)", "*laughs*" or "♪". Nobody says those.
+export const spoken = (segments) => segments.filter((s) => /[\p{L}\p{N}]/u.test(s.text.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, '')))
+
 function shape(row, { start, end, cached }) {
-  let segments = row.segments_json ? JSON.parse(row.segments_json) : []
+  let segments = spoken(row.segments_json ? JSON.parse(row.segments_json) : [])
+  const text = segments.map((s) => s.text).join(' ').trim()
   if (start !== undefined || end !== undefined) segments = segments.filter((s) => s.end >= (start ?? 0) && s.start <= (end ?? Infinity))
   return {
-    available: true, status: row.has_speech ? (row.text.trim() ? 'ok' : 'no_speech_detected') : 'no_audio',
+    available: true, status: row.has_speech ? (text ? 'ok' : 'no_speech_detected') : 'no_audio',
     cached, language: row.language, model: row.model,
-    text: start !== undefined || end !== undefined ? segments.map((s) => s.text).join(' ') : row.text,
+    text: start !== undefined || end !== undefined ? segments.map((s) => s.text).join(' ') : text,
     segments: segments.map((s) => ({ start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text })),
   }
 }
 
+const inflight = new Map()
+
+// What the web player shows without starting anything: a cached transcript, or why there is none yet.
+export async function peekTranscript(db, file) {
+  const row = db.prepare('SELECT * FROM transcripts WHERE file_id = ? AND media_rev = ?').get(file.id, file.media_rev)
+  if (inflight.has(file.id)) return { status: 'running' }
+  if (row) return shape(row, { cached: true })
+  return (await detectBackend()) ? { status: 'none' } : { available: false, status: 'unavailable', reason: SETUP_HINT }
+}
+
+// The background job, the tagger and a person can all ask for the same clip at once; transcribe it one time.
+export async function getTranscript(db, file, options = {}) {
+  const key = file.id
+  while (inflight.has(key)) await inflight.get(key).catch(() => {})
+  const job = transcribe(db, file, options)
+  inflight.set(key, job)
+  try { return await job } finally { inflight.delete(key) }
+}
+
 // { start?, end? } filter the segments returned (the whole clip is always transcribed and cached).
-export async function getTranscript(db, file, { refresh = false, start, end } = {}) {
+async function transcribe(db, file, { refresh = false, start, end } = {}) {
   if (file.file_type !== 'video') throw new HttpError(400, 'Only videos have audio')
   const filter = { start, end }
   if (!refresh) {
@@ -97,9 +120,10 @@ export async function getTranscript(db, file, { refresh = false, start, end } = 
     const wav = path.join(dir, 'audio.wav')
     await hooks.run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', file.filepath, '-vn', '-ac', '1', '-ar', '16000', '-t', String(maxSeconds()), wav], { timeout: 600000 })
     const r = await run(backend, wav, dir)
-    const text = r.segments.map((s) => s.text).join(' ').trim()
+    const segments = spoken(r.segments)
+    const text = segments.map((s) => s.text).join(' ').trim()
     db.prepare('INSERT OR REPLACE INTO transcripts (file_id, text, segments_json, language, model, has_speech, media_rev) VALUES (?, ?, ?, ?, ?, 1, ?)')
-      .run(file.id, text, JSON.stringify(r.segments), r.language ?? null, `${backend}:${model()}`, file.media_rev ?? 1)
+      .run(file.id, text, JSON.stringify(segments), r.language ?? null, `${backend}:${model()}`, file.media_rev ?? 1)
   } catch (err) {
     throw new HttpError(502, `Transcription failed (${backend}): ${String(err.stderr || err.message).slice(0, 300)}`)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }

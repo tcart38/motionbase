@@ -40,10 +40,18 @@ const assert = (ok, message = 'Invalid coverage record') => {
 
 // The server checks internal consistency and original duration. Only a trusted
 // client can observe tool events. Even then, delivery cannot prove perception.
-export function coverageRecord(input, duration, failed, required) {
+export function coverageRecord(input, duration, failed, required, allowSampled = false) {
   if (input == null) {
     assert(!required || failed, 'A coverage record is required')
     return null
+  }
+  if (input.source === 'sampled') {
+    const { duration_ms, has_audio = null, audio_status = 'unknown', method, frame_count } = input
+    assert(allowSampled, 'Sampled frames are not accepted for this run')
+    assert(Number.isSafeInteger(duration_ms) && duration_ms > 0 && [true, false, null].includes(has_audio))
+    assert(['absent', 'transcript', 'reviewed', 'unknown'].includes(audio_status) && ['frames', 'video'].includes(method))
+    assert(Number.isSafeInteger(frame_count) && frame_count > 0)
+    return { duration_ms, has_audio, audio_status, source: 'sampled', method, frame_count, status: 'unverifiable', windows: [], failures: [], uncovered: [], audio_uncovered: [] }
   }
   const { duration_ms, has_audio, audio_status, source, windows, failures = [] } = input
   assert(Number.isSafeInteger(duration_ms) && duration_ms > 0 && [true, false, null].includes(has_audio))

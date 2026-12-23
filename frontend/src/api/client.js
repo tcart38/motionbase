@@ -168,6 +168,24 @@ export async function importMetadata(text, { dryRun, overwriteNotes }) {
   return res.json()
 }
 
-export const catalogBacklog = () => request('/catalog/backlog')
 export const catalog = (path = '', body) => request('/catalog' + path, body ? { method: 'POST', body } : {})
 export const similarVideos = (id, mode) => request(`/files/${id}/similar`, { method: 'POST', body: { mode } })
+
+// AI tagging
+export const getAiStatus = () => request('/ai/status')
+export const getAiConfig = () => request('/ai/config')
+export const updateAiConfig = (body) => request('/ai/config', { method: 'PUT', body })
+export const controlWorker = ({ name, action, ...body }) => request(`/ai/workers/${encodeURIComponent(name)}/${action}`, { method: 'POST', body })
+export const getAiModels = () => request('/ai/models')
+export const testAi = () => request('/ai/test', { method: 'POST' })
+export const getAiQueue = () => request('/ai/queue')
+export const getAiHistory = (before) => request(`/ai/history${before ? `?before=${before}` : ''}`)
+export const tagWithAi = (body) => request('/ai/tag', { method: 'POST', body })
+export const cancelTagging = (file_ids) => request('/ai/cancel', { method: 'POST', body: { file_ids } })
+export const getStyleGuide = () => request('/ai/style-guide')
+export const updateStyleGuide = (text) => request('/ai/style-guide', { method: 'PUT', body: { text } })
+export const getFileAi = (id) => request(`/files/${id}/ai`)
+export const reviewFileAi = (id, body) => request(`/files/${id}/ai-review`, { method: 'POST', body })
+export const getTranscript = (id) => request(`/files/${id}/transcript`)
+export const startTranscript = (id) => request(`/files/${id}/transcript`, { method: 'POST' })
+export const getScenes = (id) => request(`/files/${id}/scenes`)

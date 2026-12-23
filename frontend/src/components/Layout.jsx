@@ -1,8 +1,7 @@
-import { useAuth } from '@/context/AuthContext.jsx'
 import React, { Suspense, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  RiFilmLine, RiSparklingLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
+  RiFilmLine, RiInboxLine, RiAddCircleLine, RiSettings3Line, RiDeleteBinLine, RiRefreshLine, RiSearchLine, RiKeyboardLine,
 } from '@remixicon/react'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
@@ -17,14 +16,10 @@ import { useScan } from '@/hooks/useScan.js'
 import { Spinner } from '@/components/ui/spinner.jsx'
 import UserMenu from '@/components/account/UserMenu.jsx'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
-import { useQuery } from '@tanstack/react-query'
-import { catalog } from '@/api/client.js'
-import { isDraft } from '@/lib/catalogDraft.js'
 
 const navItems = [
   { to: '/library', icon: RiFilmLine, label: 'Library', total: true },
-  { to: '/inbox', icon: RiInboxLine, label: 'Inbox', badge: true },
-  { to: '/catalog', icon: RiSparklingLine, label: 'AI Catalog', admin: true, drafts: true },
+  { to: '/review', icon: RiInboxLine, label: 'Review', badge: true },
   { to: '/add-media', icon: RiAddCircleLine, label: 'Add Media' },
   { to: '/trash', icon: RiDeleteBinLine, label: 'Trash', trash: true },
   { to: '/settings', icon: RiSettings3Line, label: 'Settings' },
@@ -49,18 +44,9 @@ function PageContent({ focusHeading }) {
 
 export default function Layout() {
   const focusHeading = useRef(null)
-  const { isAdmin } = useAuth()
   const { scanning, scan } = useScan()
   const { data: counts } = useFileCounts()
   const inboxCount = counts?.inbox ?? 0
-  // Drafts awaiting approval. Shares the AI Catalog page's query, so it adds only a slow poll while elsewhere.
-  const { data: drafts = 0 } = useQuery({
-    queryKey: ['catalog'],
-    queryFn: () => catalog(),
-    enabled: isAdmin,
-    refetchInterval: 30_000,
-    select: (d) => d.runs.filter(isDraft).length,
-  })
   const { pathname } = useLocation()
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -70,11 +56,11 @@ export default function Layout() {
     'mod+k': () => setPaletteOpen((o) => !o),
     '?': () => setShortcutsOpen(true),
     'g l': () => navigate('/library'),
-    'g i': () => navigate('/inbox'),
+    'g r': () => navigate('/review'),
+    'g i': () => navigate('/review'), // the page was called Inbox before
     'g a': () => navigate('/add-media'),
     'g t': () => navigate('/trash'),
     'g s': () => navigate('/settings'),
-    ...(isAdmin && { 'g c': () => navigate('/catalog') }),
   })
   const inFolder = pathname === '/library' && params.has('folder')
 
@@ -101,7 +87,7 @@ export default function Layout() {
           <SidebarGroup>
             <SidebarGroupContent>
               <SidebarMenu>
-                {navItems.filter(item => !item.admin || isAdmin).map(({ to, icon: Icon, label, badge, total, trash, drafts: isDrafts }) => (
+                {navItems.map(({ to, icon: Icon, label, badge, total, trash }) => (
                   <SidebarMenuItem key={to}>
                     <SidebarMenuButton
                       tooltip={label}
@@ -116,11 +102,6 @@ export default function Layout() {
                     )}
                     {trash && counts?.trash > 0 && (
                       <SidebarMenuBadge aria-label={`${counts.trash} in trash`}>{counts.trash}</SidebarMenuBadge>
-                    )}
-                    {isDrafts && drafts > 0 && (
-                      <SidebarMenuBadge aria-label={`${drafts} ${drafts === 1 ? 'draft' : 'drafts'} to approve`}>
-                        {drafts}
-                      </SidebarMenuBadge>
                     )}
                     {badge && inboxCount > 0 && (
                       <SidebarMenuBadge aria-label={`${inboxCount} to review`}>
