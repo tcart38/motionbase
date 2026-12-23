@@ -160,6 +160,9 @@ test('jobs survive a restart (reloaded from EXPORT_DIR); interrupted jobs are ma
   const { writeFileSync } = await import('fs')
   const r = await t.post('/api/export/jobs', { mode: 'metadata' })
   const j = await waitState(r.data.id, ['done'])
+  // The API says done a moment before the record on disk does; a restart in between is not what this tests.
+  const saved = () => { try { return JSON.parse(readFileSync(path.join(exportDir, '.jobs', `${j.id}.json`), 'utf8')).state } catch { return null } }
+  for (let i = 0; i < 250 && saved() !== 'done'; i++) await new Promise((r) => setTimeout(r, 20))
   writeFileSync(path.join(exportDir, '.jobs', 'dead.json'), JSON.stringify({ id: 'dead', state: 'running', path: path.join(exportDir, 'x.zip') }))
   jobs._reset()
   const list = (await t.get('/api/export/jobs')).data.jobs
