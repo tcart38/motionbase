@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button.jsx'
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { getFileHistory } from '@/api/client.js'
 import { absoluteTime, relativeTime } from '@/lib/people.js'
+import { useAuth } from '@/context/AuthContext.jsx'
 
 const ICONS = {
   uploaded: RiUploadCloud2Line,
@@ -26,7 +27,16 @@ const ICONS = {
   grouped: RiStackLine,
   ungrouped: RiLayoutGridLine,
   group_renamed: RiEditLine,
+  cataloged: RiSparklingLine,
+  catalog_review: RiCheckDoubleLine,
+  catalog_description: RiEditLine,
+  analysis_proposed: RiSparklingLine,
+  analysis_reviewed: RiCheckDoubleLine,
 }
+
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+// The catalog stores tags as "Category / Name".
+const chips = (names) => names.map((n) => { const [category, ...rest] = n.split(' / '); return rest.length ? { category, name: rest.join(' / ') } : { name: n } })
 
 const folderName = (p) => (p ? p.replaceAll('/', ' / ') : 'Unfiled')
 
@@ -111,15 +121,30 @@ function summarize(e, uploaded) {
     case 'merged': return <>Merged in {d.merged?.length ?? 0} duplicate{d.merged?.length === 1 ? '' : 's'}: {(d.merged || []).map((m) => m.filename).join(', ')}</>
     case 'trashed': return <>Moved to Trash</>
     case 'restored': return <>Restored from Trash</>
-    case 'agent_update': return <>Reviewed by the agent{d.awaiting_confirmation ? ', waiting for your confirmation' : ''}</>
+    case 'cataloged':
+      if (d.state === 'failed') return <>Could not tag this video</>
+      return d.added?.length ? <><span className="mr-1">Tagged</span><TagChips tags={chips(d.added)} /></> : <>Looked at this video{d.state === 'review' ? ' and left suggestions' : ''}</>
+    case 'catalog_review':
+      return d.added?.length ? <><span className="mr-1">Accepted AI tags</span><TagChips tags={chips(d.added)} /></> : <>Reviewed the AI suggestions</>
+    case 'catalog_description': return <>Edited the AI description</>
+    case 'analysis_proposed': return d.moments ? <>Found {count(d.moments, 'moment')}</> : <>Added AI suggestions</>
+    case 'analysis_reviewed': return <>Reviewed AI suggestions</>
+    case 'file_replaced': return <>The file on disk was replaced</>
+    case 'metadata_imported': return <>Details restored from an export</>
+    case 'agent_update': return <>Reviewed by AI{d.awaiting_confirmation ? ', waiting for your confirmation' : ''}</>
     case 'reverted': return <>Agent change reverted{d.agent ? <> (from <b>{d.agent}</b>)</> : null}</>
+    case 'moment_created': return <>Saved a moment</>
+    case 'moment_updated': return <>Edited a moment</>
+    case 'moment_deleted': return <>Deleted a moment</>
+    case 'moment_restored': return <>Restored a moment</>
     default: return <>{e.action.replaceAll('_', ' ')}</>
   }
 }
 
 function Actor({ e }) {
+  const { enabled } = useAuth()
   const label = e.actor?.label
-  if (!label) return <span className="text-muted-foreground">Someone (no account)</span>
+  if (!label) return <span className="text-muted-foreground">{enabled ? 'Someone (before accounts)' : 'You'}</span>
   const agent = /\s\(agent\)$/.test(label)
   return (
     <span className="inline-flex items-center gap-1 font-medium">
@@ -146,7 +171,9 @@ export default function HistoryPanel({ fileId }) {
     )
   }
 
-  const events = [...(data?.events ?? [])]
+  // Accepting or finishing AI tags also marks the video reviewed. That is one step, so show one entry.
+  const tagged = new Set(data?.events?.filter((e) => ['cataloged', 'catalog_review'].includes(e.action)).map((e) => e.created_at))
+  const events = (data?.events ?? []).filter((e) => !(['reviewed', 'agent_update'].includes(e.action) && tagged.has(e.created_at)))
   // Make sure the upload entry is always last, even if the event list was cut short.
   if (!events.some((e) => e.action === 'uploaded') && data?.uploaded) {
     events.push({

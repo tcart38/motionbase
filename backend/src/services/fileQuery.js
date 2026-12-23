@@ -11,6 +11,11 @@ const UNTAGGED_SQL = `NOT EXISTS (
 
 export const SORT_COLUMNS = { date_added: 'f.date_added', filename: 'f.filename', duration: 'f.duration' }
 
+// An AI result at the current revision that waits for a person to accept or decline its suggestions.
+export const AI_REVIEW_SQL = `EXISTS (SELECT 1 FROM catalog_items i JOIN catalog_runs r ON r.id = i.run_id
+        WHERE i.state = 'review' AND i.file_id = f.id AND i.revision = f.media_rev AND r.state != 'undone')`
+export const TO_REVIEW_SQL = `(f.reviewed_at IS NULL OR ${AI_REVIEW_SQL})`
+
 const UPLOADER_NAME = '(SELECT u.display_name FROM users u WHERE u.id = f.uploaded_by)'
 
 // ---- deterministic ordering ---------------------------------------------------------------------------------
@@ -97,9 +102,10 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     const like = contains(search)
     const momentsOn = db.prepare("SELECT value FROM settings WHERE key = 'moments_enabled'").get()?.value === 'true'
     searchSql = `(f.filename LIKE ? ESCAPE '!' OR f.notes LIKE ? ESCAPE '!' OR f.description LIKE ? ESCAPE '!' OR f.uploader_name LIKE ? ESCAPE '!' OR
-      (SELECT ai_description FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev ORDER BY run_id DESC LIMIT 1) LIKE ? ESCAPE '!'${momentsOn
+      (SELECT ai_description FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev ORDER BY run_id DESC LIMIT 1) LIKE ? ESCAPE '!' OR
+      EXISTS (SELECT 1 FROM transcripts s WHERE s.file_id=f.id AND s.media_rev=f.media_rev AND s.text LIKE ? ESCAPE '!')${momentsOn
       ? " OR EXISTS (SELECT 1 FROM moments m WHERE m.file_id = f.id AND m.deleted_at IS NULL AND m.review_state = 'accepted' AND (m.title LIKE ? ESCAPE '!' OR m.description LIKE ? ESCAPE '!' OR m.sound_cue LIKE ? ESCAPE '!'))" : ''})`
-    preParams.push(like, like, like, like, like, ...(momentsOn ? [like, like, like] : []))
+    preParams.push(like, like, like, like, like, like, ...(momentsOn ? [like, like, like] : []))
   }
 
   // folder=none -> unfiled; folder=<id> -> that folder (plus descendants with subfolders=1)
@@ -160,6 +166,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     agent_reviewed: 'f.agent_reviewed_at IS NOT NULL',
     reviewed: 'f.reviewed_at IS NOT NULL',
     flagged: 'f.flagged_at IS NOT NULL',
+    ai_suggestions: `(${AI_REVIEW_SQL} OR (f.agent_reviewed_at IS NOT NULL AND f.reviewed_at IS NULL))`,
   }
   const statusCondition = STATUS[status] || null
 
@@ -170,7 +177,7 @@ export function buildFileFilter(db, { view = 'all', tags = '', search = '', favo
     'f.is_missing = 0',
     groupId != null ? 'f.group_id = ?' : null,
     trash === '1' || trash === 1 || trash === true ? 'f.deleted_at IS NOT NULL' : 'f.deleted_at IS NULL',
-    view === 'inbox' ? 'f.reviewed_at IS NULL' : null,
+    view === 'inbox' ? TO_REVIEW_SQL : null,
     favorites === '1' ? 'f.is_favorite = 1' : null,
     searchSql,
     folderCondition,

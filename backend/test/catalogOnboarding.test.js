@@ -155,14 +155,14 @@ test('start-here lists prioritised steps the token can perform', async (t) => {
   assert.equal(r.all_clear, false)
   assert.match(r.steps[0].say, /style guide is empty/)
   assert.equal(r.steps[0].who, 'human')
-  const backlogStep = r.steps.find((s) => s.tool === 'motionbase_catalog_draft_run')
+  const backlogStep = r.steps.find((s) => s.tool === 'motionbase_catalog_start')
   assert.match(backlogStep.say, /4 videos/)
   assert.deepEqual(r.steps.map((s) => s.n), r.steps.map((_, i) => i + 1))
 
   const draft = (await ctx.post(A + '/catalog/draft', { limit: 2 }, only)).data
   r = (await ctx.get(A + '/start-here', only)).data
   assert.ok(r.steps.some((s) => s.who === 'agent' && s.say.includes('Draft run #' + draft.id) && /do not ask them to approve/.test(s.say)))
-  assert.ok(!r.steps.some((s) => s.tool === 'motionbase_catalog_draft_run'))
+  assert.ok(!r.steps.some((s) => /are not cataloged or queued/.test(s.say)))
 
   control(db, draft.id, 'resume', { label: 'admin' })
   r = (await ctx.get(A + '/start-here', only)).data
@@ -200,7 +200,7 @@ test('start-here: draft plus new arrivals, unknown length, run id guidance', asy
   const { ctx, only } = await boot(t)
   addFile(ctx, 'a.mp4', { duration: null })
   let r = (await ctx.get(A + '/start-here', only)).data
-  assert.match(r.steps.find((s) => s.tool === 'motionbase_catalog_draft_run').say, /unknown length/)
+  assert.match(r.steps.find((s) => s.tool === 'motionbase_catalog_start').say, /unknown length/)
   const draft = (await ctx.post(A + '/catalog/draft', {}, only)).data
   addFile(ctx, 'b.mp4')
   r = (await ctx.get(A + '/start-here', only)).data
@@ -224,7 +224,7 @@ test('start-here counts only recent failed import jobs, and only for full tokens
   job('newjob', new Date().toISOString())
   reloadJobs()
   const step = (await ctx.get(A + '/start-here', full)).data.steps[0]
-  assert.equal(step.tool, 'motionbase_import_job')
+  assert.equal(step.tool, 'motionbase_import')
   assert.match(step.say, /1 import job .*newjob/)
   assert.doesNotMatch(step.say, /oldjob/)
   assert.equal((await ctx.get(A + '/start-here', only)).data.all_clear, true)

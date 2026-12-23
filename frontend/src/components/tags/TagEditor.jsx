@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { RiAddLine, RiCheckLine, RiCloseLine, RiSparklingLine, RiLockLine } from '@remixicon/react'
 import { toast } from 'sonner'
@@ -11,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Skeleton } from '@/components/ui/skeleton.jsx'
 import { cn } from '@/lib/utils.js'
 import { patchFile, createTag, createCategory } from '@/api/client.js'
+import { useAuth } from '@/context/AuthContext.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 
 // Once a category has more tags than this, only the most-used ones show inline and the rest
@@ -228,7 +230,8 @@ function TagPicker({ groups, category, selectedIds, onToggle, onCreate, onNewCat
   )
 }
 
-function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
+function AppliedTags({ uploader, groups, selectedIds, aiIds, ...actions }) {
+  const { enabled: loginOn } = useAuth()
   const picker = { groups, selectedIds, ...actions }
   return (
     <div className="flex flex-col gap-4">
@@ -263,6 +266,18 @@ function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
           </section>
         )
       })}
+      {loginOn && uploader && (
+        <section aria-label="Uploaded by">
+          <div className="mb-1 flex min-h-6 items-center justify-between text-muted-foreground">
+            <h2 className="text-xs font-medium">Uploaded by</h2>
+            <RiLockLine className="mx-1.5 size-3" aria-label="Set automatically" />
+          </div>
+          <Link to={`/library?uploader=${uploader.id}`} title={`Show every video from ${uploader.display_name}`}
+            className="inline-flex min-h-6 max-w-full items-center rounded-full border bg-muted px-2.5 text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="[overflow-wrap:anywhere]">{uploader.display_name}</span>
+          </Link>
+        </section>
+      )}
       <TagPicker {...picker} />
     </div>
   )
@@ -272,9 +287,10 @@ function AppliedTags({ groups, selectedIds, aiIds, ...actions }) {
  * Tag editor for one file. Changes autosave 600 ms after the last toggle.
  * Categories with selection "single" allow at most one pressed tag; system categories are read-only.
  * `toggleRef` receives the toggle function so a parent can bind keyboard shortcuts.
- * `hotkeys` (Map tagId -> key label) shows a key hint on a tag; the caller binds the keys (Inbox triage).
+ * `flushRef` receives a function that saves a pending change at once and resolves when it is stored.
+ * `hotkeys` (Map tagId -> key label) shows a key hint on a tag; the caller binds the keys (review triage).
  */
-export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCategory = true, appliedOnly = false, hotkeys, toggleRef }) {
+export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCategory = true, appliedOnly = false, hotkeys, toggleRef, flushRef }) {
   const { groups, isLoading } = useTaxonomy()
   const qc = useQueryClient()
   const [selectedIds, setSelectedIds] = useState(() => new Set((file?.tags ?? []).map((t) => t.id)))
@@ -289,11 +305,16 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
   useEffect(() => { stateCb.current = onSaveStateChange }, [onSaveStateChange])
   useEffect(() => { stateCb.current?.(saveState) }, [saveState])
 
-  const flush = useCallback(async () => {
+  const saving = useRef(null)
+  const flush = useCallback(() => {
     clearTimeout(timer.current)
     const pending = pendingRef.current
-    if (!pending) return
+    if (!pending) return saving.current
     pendingRef.current = null
+    saving.current = save(pending)
+    return saving.current
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async (pending) => {
     try {
       const updated = await patchFile(pending.fileId, { tag_ids: [...pending.ids] })
       onSavedRef.current?.(updated)
@@ -305,7 +326,7 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
       toast.error(`Could not save tags: ${err.message}`)
       setSaveState('idle')
     }
-  }, [qc])
+  }
 
   // New file: flush anything pending for the previous one, then adopt the new file's tags.
   useEffect(() => {
@@ -351,6 +372,11 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
     return () => { if (toggleRef) toggleRef.current = null }
   }, [toggleRef, toggle])
 
+  useEffect(() => {
+    if (flushRef) flushRef.current = flush
+    return () => { if (flushRef) flushRef.current = null }
+  }, [flushRef, flush])
+
   const addTag = async (cat, name) => {
     const tag = await createTag({ category_id: cat.id, name })
     qc.invalidateQueries({ queryKey: ['tags'] })
@@ -375,7 +401,7 @@ export default function TagEditor({ file, onSaved, onSaveStateChange, showNewCat
   const aiIds = new Set((file.tags ?? []).filter((t) => t.source === 'agent').map((t) => t.id))
 
   if (appliedOnly) {
-    return <AppliedTags key={file.id} groups={groups} selectedIds={selectedIds} aiIds={aiIds}
+    return <AppliedTags key={file.id} uploader={file.uploader} groups={groups} selectedIds={selectedIds} aiIds={aiIds}
       onToggle={toggle} onCreate={addTag} onNewCategory={addCategory} />
   }
 

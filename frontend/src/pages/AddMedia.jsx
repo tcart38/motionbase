@@ -62,7 +62,7 @@ function FileUpload({ onUploaded }) {
     <Card>
       <CardHeader>
         <CardTitle>Upload files</CardTitle>
-        <CardDescription>Videos and images are added to your media folder, then appear in the Inbox.</CardDescription>
+        <CardDescription>Videos and images are added to your media folder, then appear under Review.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <button
@@ -259,7 +259,7 @@ function RecentlyAdded({ inboxCount }) {
       <CardHeader>
         <CardTitle>Waiting for review</CardTitle>
         <CardDescription>
-          {inboxCount > 0 ? `${inboxCount} ${inboxCount === 1 ? 'file is' : 'files are'} in the Inbox.` : 'Nothing is waiting. New uploads will appear here.'}
+          {inboxCount > 0 ? `${inboxCount} ${inboxCount === 1 ? 'file is' : 'files are'} waiting for review.` : 'Nothing is waiting. New uploads will appear here.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -282,8 +282,8 @@ function RecentlyAdded({ inboxCount }) {
             })}
           </ul>
         )}
-        <Button render={<Link to="/inbox" />} variant={inboxCount > 0 ? 'default' : 'outline'}>
-          <RiInboxLine data-icon="inline-start" /> Open Inbox
+        <Button render={<Link to="/review" />} variant={inboxCount > 0 ? 'default' : 'outline'}>
+          <RiInboxLine data-icon="inline-start" /> Open Review
           {inboxCount > 0 && <Badge variant="secondary" className="ml-1 h-4 px-1">{inboxCount}</Badge>}
         </Button>
       </CardContent>
@@ -298,7 +298,7 @@ export default function AddMedia() {
     <div className="mx-auto max-w-4xl space-y-4 p-4 md:p-6">
       <div>
         <PageHeader title="Add Media" />
-        <p className="text-xs text-muted-foreground">Upload files or import from a URL, then triage them in the Inbox.</p>
+        <p className="text-xs text-muted-foreground">Upload files or import from a URL, then check their tags under Review.</p>
       </div>
       <FileUpload onUploaded={refresh} />
       <UrlImport onImported={refresh} />

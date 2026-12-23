@@ -8,12 +8,15 @@ import { coverageRecord } from './catalogCoverage.js'
 import { runUsage, usageRecord, retryable, retryFailures, budgetStop } from './catalogUsage.js'
 import { proposeCatalogMoments, refreshCatalogMomentTags } from './catalogMoments.js'
 import { undoPlan } from './catalogUndo.js'
+import { applyRename, planRename } from './catalogRename.js'
+import { getConfig } from '../ai/config.js'
 import { momentsEnabled, requireMoments } from '../moments.js'
 import { actorFromAgent, recordEvent } from '../history.js'
 import { logActivity } from '../activity.js'
 import { applyFileUpdate } from '../fileMutations.js'
 import { mimeFor } from '../downloadLinks.js'
 import { sendFile } from '../rangeStream.js'
+import { spoken } from '../transcribe.js'
 
 const check = (ok, message, status = 400) => {
   if (!ok) throw new HttpError(status, message)
@@ -32,7 +35,7 @@ const runById = (db, id) => {
 }
 
 // Review rules for agent-made runs (NewRun.jsx sends the same). Callers can override require_coverage.
-const RUN_DEFAULTS = {
+export const RUN_DEFAULTS = {
   require_coverage: true,
   quality: {
     approve_new: true,
@@ -113,7 +116,7 @@ export function agentStart(db, options = {}, agent = {}) {
       if (run.state === 'active') return summary(db, run.id)
       check(
         run.state === 'paused' && run.pause_reason?.startsWith(DRAFT),
-        'Run #' + run.id + ' is ' + run.state + '. Only an administrator can resume it in AI Catalog.',
+        'Run #' + run.id + ' is ' + run.state + '. Only an administrator can resume it under To review.',
         409,
       )
       return control(db, run.id, 'resume', { label: agent.name || 'an agent' })
@@ -134,7 +137,7 @@ export function openRuns(db) {
       `SELECT r.id,r.name,r.state,r.pause_reason,
       (SELECT count(*) FROM catalog_items i WHERE i.run_id=r.id AND i.state IN ('pending','watching')) remaining,
       (SELECT count(*) FROM catalog_items i WHERE i.run_id=r.id) total
-      FROM catalog_runs r WHERE r.state IN ('active','paused') AND remaining>0 ORDER BY r.id`,
+      FROM catalog_runs r WHERE r.app=0 AND r.state IN ('active','paused') AND remaining>0 ORDER BY r.id`,
     )
     .all()
     .map((r) => ({ ...r, draft: r.state === 'paused' && !!r.pause_reason?.startsWith(DRAFT) }))
@@ -183,6 +186,7 @@ export function summary(db, id) {
   const created = db.prepare('SELECT count(*) n FROM tags WHERE catalog_run=?').get(id).n
   const { selection, snapshot, ...info } = run
   info.has_baseline = !!selection && !!snapshot
+  info.priority = db.prepare("SELECT max(priority) n FROM catalog_items WHERE run_id=? AND state='pending'").get(id).n ?? 0
   return {
     ...info,
     reconciliation: JSON.parse(run.reconciliation),
@@ -267,7 +271,7 @@ export function control(db, id, action, actor, options = {}) {
   })()
 }
 
-function currentVideo(db, item) {
+export function currentVideo(db, item) {
   const f = db
     .prepare("SELECT * FROM files WHERE id=? AND deleted_at IS NULL AND is_missing=0 AND file_type='video'")
     .get(item.file_id)
@@ -286,10 +290,17 @@ function currentVideo(db, item) {
   }
 }
 
+// The app's own queue goes to the worker container only while that is the chosen way to tag.
+export function workerMayTake(db) {
+  const { engine, paused } = getConfig(db)
+  return engine === 'worker' && !paused
+}
+
 export function claim(db, runId, agent, owner, base, recover = false, recoverFile = null) {
   return db.transaction(() => {
     const run = runById(db, runId)
     check(run.state === 'active', 'Run is ' + run.state, 409)
+    check(!run.app || agent.internal || workerMayTake(db), 'MotionBase is not handing out its own queue right now', 409)
     if (run.generate_moments) requireMoments(db)
     check(!owner || typeof owner === 'string', 'Invalid worker label')
     const now = Date.now()
@@ -312,7 +323,7 @@ export function claim(db, runId, agent, owner, base, recover = false, recoverFil
       item = db
         .prepare(
           `SELECT * FROM catalog_items WHERE run_id=? AND
-        (state='pending' OR (state='watching' AND expires<=?)) ORDER BY file_id LIMIT 1`,
+        (state='pending' OR (state='watching' AND expires<=?)) ORDER BY priority DESC,file_id LIMIT 1`,
         )
         .get(runId, now)
     }
@@ -362,9 +373,15 @@ export function claim(db, runId, agent, owner, base, recover = false, recoverFil
       JOIN tag_categories c ON t.category_id=c.id WHERE ft.file_id=?`,
       )
       .all(f.id)
+    const transcript = db.prepare('SELECT language,segments_json FROM transcripts WHERE file_id=? AND media_rev=?').get(f.id, item.revision)
+    const { rename, naming_rule, worker_ai } = getConfig(db)
     return {
       status: 'watch',
       lease,
+      sampling_allowed: !!run.app,
+      worker_ai: run.app ? worker_ai : undefined,
+      naming_rule: rename ? naming_rule : undefined,
+      transcript: transcript ? { language: transcript.language, segments: spoken(JSON.parse(transcript.segments_json)) } : undefined,
       expires,
       file_id: f.id,
       filename: f.filename,
@@ -420,6 +437,10 @@ export function deliver(db, req, res) {
     404,
   )
 }
+
+// The in-app tagger reads the original from disk instead of the download link.
+export const markDelivered = (db, lease) =>
+  db.prepare("UPDATE catalog_items SET delivered=? WHERE lease=? AND state='watching'").run(Date.now(), lease)
 
 export function leasedItem(db, lease, agent) {
   const item = db
@@ -546,7 +567,7 @@ function markCataloged(db, runId, fileId, result, by) {
 
 export function submit(db, body, agent) {
   const rollback = Symbol()
-  let result
+  let result, moveBack
   try {
     db.transaction(() => {
       const item = leasedItem(db, body.lease, agent)
@@ -554,9 +575,14 @@ export function submit(db, body, agent) {
       check(['done', 'review', 'failed'].includes(outcome), 'Choose done, review or failed')
       check(Array.isArray(tags), 'Expected tags array')
       check(typeof body.dry_run === 'boolean', 'Specify dry_run')
+      const run = runById(db, item.run_id)
+      const video = outcome !== 'failed' && currentVideo(db, item)
+      // Only the app's own queue accepts sampled frames, and they are recorded as sampled, never as a full viewing.
+      const sampled = !!run.app && body.coverage?.source === 'sampled'
       if (outcome !== 'failed') {
-        check(currentVideo(db, item), 'Media changed. Report failed.', 409)
-        check(item.delivered && body.watched_full_video === true, 'Download and review the entire original first', 409)
+        check(video, 'Media changed. Report failed.', 409)
+        check(item.delivered && (sampled || body.watched_full_video === true), 'Download and review the entire original first', 409)
+        check(!sampled || body.watched_full_video === false, 'Sampled frames are not a full viewing')
       } else {
         check(!tags.length, 'Failed videos cannot receive tags')
         check(body.watched_full_video !== true, 'Failed videos cannot attest to full review')
@@ -567,10 +593,9 @@ export function submit(db, body, agent) {
         outcome !== 'failed' && body.ai_description != null && !blank
           ? clean(body.ai_description, 2000, 'ai_description')
           : null
-      const run = runById(db, item.run_id)
       const q = JSON.parse(run.quality)
       const failed = outcome === 'failed'
-      const coverage = coverageRecord(body.coverage, item.duration, failed, run.require_coverage)
+      const coverage = coverageRecord(body.coverage, item.duration, failed, run.require_coverage, !!run.app)
       const usage = usageRecord(body, item.started)
       const details = classify(db, item, tags)
       const analyzed = !failed && !!run.generate_moments
@@ -596,6 +621,9 @@ export function submit(db, body, agent) {
         moments,
         coverage_status: coverage?.status ?? 'unverifiable',
       }
+      check(body.filename == null || (typeof body.filename === 'string' && body.filename.length <= 500), 'Invalid filename')
+      const rename = video && planRename(db, video, body.filename)
+      if (rename) result.rename = { ...rename, applied: !requiresConfirmation(db) }
       const { dry_run, preview_hash, lease, ...decision } = body
       result.preview_hash = digest([item.run_id, item.revision, lease, decision, result])
       check(
@@ -604,11 +632,15 @@ export function submit(db, body, agent) {
         409,
       )
       result.dry_run = dry_run
+      if (result.rename?.applied && !dry_run) {
+        moveBack = applyRename(db, item.file_id, rename.to, actorFromAgent(agent))
+        if (!moveBack) result.rename = { ...rename, applied: false, error: 'The media folder did not allow the rename' }
+      }
       const optional = (v, max) => (v == null ? null : clean(v, max))
       db.prepare(
         `UPDATE catalog_items SET ai_description=?,elapsed_ms=?,tokens=?,cost_usd=?,state=?,model=?,evidence=?,
         proposals=?,result=?,expires=NULL,lease=NULL,moments_analyzed=?,coverage=?,usage=?,failure_code=?,
-        reasoning_effort=?,prompt_version=?,methodology=?,watched_full_video=? WHERE run_id=? AND file_id=?`,
+        reasoning_effort=?,prompt_version=?,methodology=?,watched_full_video=?,renamed=? WHERE run_id=? AND file_id=?`,
       ).run(
         description,
         usage.elapsed_ms ?? null,
@@ -626,7 +658,8 @@ export function submit(db, body, agent) {
         optional(body.reasoning_effort, 40),
         optional(body.prompt_version, 100),
         optional(body.methodology, 500),
-        +!failed,
+        +(!failed && !sampled),
+        moveBack ? JSON.stringify(rename) : null,
         item.run_id,
         item.file_id,
       )
@@ -644,13 +677,16 @@ export function submit(db, body, agent) {
       result.progress_bar = summary(db, item.run_id).progress_bar
     })()
   } catch (e) {
-    if (e !== rollback) throw e
+    if (e === rollback) return result
+    moveBack?.()
+    throw e
   }
   return result
 }
 
-export function resolveReview(db, runId, fileId, approve, actor, choices, description) {
-  return db.transaction(() => {
+export function resolveReview(db, runId, fileId, approve, actor, choices, description, keepName = false) {
+  let moveBack
+  const resolve = db.transaction(() => {
     check(db.prepare("SELECT 1 FROM catalog_runs WHERE id=? AND state!='undone'").get(runId), 'Run unavailable', 409)
     const item = db
       .prepare("SELECT * FROM catalog_items WHERE run_id=? AND file_id=? AND state='review'")
@@ -700,8 +736,22 @@ export function resolveReview(db, runId, fileId, approve, actor, choices, descri
     )
     recordEvent(db, fileId, actor, 'catalog_review', { run_id: runId, added: accepted.added })
     markCataloged(db, runId, fileId, result, actor)
+    // A name that was waiting for confirmation. Checked again: the old plan may be stale by now.
+    const waiting = approve && !keepName && result.rename && !result.rename.applied && !result.rename.error
+    const rename = waiting && planRename(db, currentVideo(db, item), result.rename.to)
+    if (rename) {
+      moveBack = applyRename(db, fileId, rename.to, actor)
+      if (moveBack)
+        db.prepare('UPDATE catalog_items SET renamed=? WHERE run_id=? AND file_id=?').run(JSON.stringify(rename), runId, fileId)
+    }
     return accepted
-  })()
+  })
+  try {
+    return resolve()
+  } catch (e) {
+    moveBack?.()
+    throw e
+  }
 }
 
 export function editDescription(db, id, fileId, { ai_description, previous }, actor) {

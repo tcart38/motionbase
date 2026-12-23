@@ -384,7 +384,7 @@ test('preflight warnings cover setup, locked vocabulary, disabled Moments and mi
     'Brand has no tags',
     'Style is locked and has no tags',
     'Style has no description',
-    'cataloging only token',
+    '“Tagging only” token',
     'Moments are off',
     'Missing duration for 1',
   ])

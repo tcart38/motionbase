@@ -69,3 +69,21 @@ test('an unpinned filter can be used from More filters and stays in the bar whil
   await page.getByRole('button', { name: 'Remove filter AI-tagged' }).click()
   await expectBar(page, DEFAULT)
 })
+
+test('with accounts on, the uploader is a default filter and is listed with the video tags', async ({ page }) => {
+  const ada = { id: 7, display_name: 'Ada Lovelace', username: 'ada' }
+  const file = { id: 1, filename: 'a.mp4', file_type: 'video', duration: 5, tags: [], uploader: ada }
+  await page.route('**/api/auth/status', (r) => r.fulfill({ json: { enabled: true, user: { id: 1, display_name: 'Me', role: 'user' } } }))
+  await page.route('**/api/auth/directory', (r) => r.fulfill({ json: { users: [ada] } }))
+  await page.route('**/api/files/1', (r) => r.fulfill({ json: file }))
+  await page.route(/\/api\/files\?/, (r) => r.fulfill({ json: { files: [file], total: 1, next_cursor: null, limit: 60 } }))
+  await page.goto('/library')
+  await expectBar(page, [...names.slice(0, 3), 'Duration', 'Uploaded by', 'Favorites'])
+
+  await page.goto('/player/1')
+  const request = page.waitForRequest((r) => /\/api\/files\?.*uploader=7/.test(r.url()))
+  await page.getByRole('region', { name: 'Uploaded by' }).getByRole('link', { name: 'Ada Lovelace' }).click()
+  await request
+  await expect(page.getByRole('button', { name: 'Remove filter Uploaded by: Ada Lovelace' })).toBeVisible()
+  await page.screenshot({ path: process.env.SHOT || test.info().outputPath('uploader.png') })
+})

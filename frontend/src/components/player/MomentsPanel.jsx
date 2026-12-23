@@ -125,7 +125,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
   const moments = (data?.moments ?? []).filter((m) => m.review_state === 'accepted') // drafts and rejected live in Suggestions
   const [editing, setEditing] = useState(null) // moment | { start_ms, end_ms } | null
   const durationMs = Math.round((file.duration || 0) * 1000)
-  useEffect(() => { if (draft) { setEditing({ start_ms: draft.start_ms, end_ms: draft.end_ms }); onDraftHandled?.() } }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (draft) { setEditing({ start_ms: draft.start_ms, end_ms: draft.end_ms, title: draft.title }); onDraftHandled?.() } }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = () => qc.invalidateQueries({ queryKey: key })
   const onError = (e) => {
@@ -173,7 +173,7 @@ export default function MomentsPanel({ file, controllerRef, draft, onDraftHandle
               <button type="button" className="flex min-w-0 flex-1 flex-col items-start text-left" onClick={() => onPlay(m)} aria-label={`Play moment ${m.title}`}>
                 <span className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{formatMs(m.start_ms)} – {formatMs(m.end_ms)}</span>
                 <span className="w-full truncate text-xs font-medium">{m.title}</span>
-                {m.catalog_run != null && <span className="text-[0.6875rem] text-muted-foreground">Catalog run #{m.catalog_run}</span>}
+                {m.catalog_run != null && <span className="text-[0.6875rem] text-muted-foreground">Added by AI</span>}
               </button>
               <div className="flex shrink-0 items-center">
                 <Button variant="ghost" size="icon-sm" aria-label="Play moment" onClick={() => onPlay(m)}><RiPlayCircleLine /></Button>

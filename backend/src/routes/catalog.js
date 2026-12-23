@@ -20,6 +20,8 @@ import {
   submit,
   leasedItem,
 } from '../services/catalog/catalog.js'
+import { heartbeat } from '../services/ai/workers.js'
+import { workerMayTake } from '../services/catalog/catalog.js'
 import { publicBaseWithHint } from '../services/publicUrl.js'
 import { getFrameAt } from '../services/frames.js'
 import { getPathMap } from '../services/folders.js'
@@ -90,9 +92,12 @@ agentCatalog.get('/', (req, res) => {
     db
       .prepare("SELECT id FROM catalog_runs WHERE state!='undone' ORDER BY id DESC")
       .all()
-      .map((r) => summary(db, r.id)),
+      .map((r) => summary(db, r.id))
+      // The app's own queue is only offered to the worker container, and only while that is switched on.
+      .map((r) => (r.app && r.state === 'active' && !workerMayTake(db) ? { ...r, state: 'paused', pause_reason: 'Handled by MotionBase' } : r)),
   )
 })
+agentCatalog.post('/heartbeat', (req, res) => res.json(heartbeat(getDb(), req.body, req.agent)))
 agentCatalog.get('/backlog', (req, res) => res.json(backlog(getDb())))
 agentCatalog.post('/draft', (req, res) => res.json(draftRun(getDb(), req.body, req.agent)))
 agentCatalog.post('/start', (req, res) => res.json(agentStart(getDb(), req.body, req.agent)))

@@ -5,7 +5,7 @@ import {
 } from '@/components/ui/alert-dialog.jsx'
 
 /**
- * Confirmation prompt built on AlertDialog. Pass `request` = { title, description, confirmLabel?, onConfirm }
+ * Confirmation prompt built on AlertDialog. Pass `request` = { title, description, confirmLabel?, variant?, onConfirm }
  * or null to close.
  */
 export default function ConfirmAction({ request, onClose }) {
@@ -19,7 +19,7 @@ export default function ConfirmAction({ request, onClose }) {
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            variant="destructive"
+            variant={request?.variant ?? 'destructive'}
             onClick={async () => { const r = request; onClose(); await r?.onConfirm?.() }}
           >
             {request?.confirmLabel ?? 'Delete'}

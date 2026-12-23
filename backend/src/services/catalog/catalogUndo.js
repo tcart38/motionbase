@@ -2,6 +2,7 @@ import { digest } from './catalogSelection.js'
 import { undoCatalogMoments } from './catalogMoments.js'
 import { HttpError } from '../errors.js'
 import { recordEvent } from '../history.js'
+import { applyRename, planNameUndo } from './catalogRename.js'
 
 // Reverse the review state this run set. A review made since then (different time or reviewer) is kept.
 // If another run also finished the file, it takes over the record, as it does for tag ownership.
@@ -50,6 +51,7 @@ function undoReviews(db, runId, by) {
 export function undoPlan(db, id, commit = false, hash, by) {
   const rollback = Symbol()
   let plan
+  const moved = []
   try {
     db.transaction(() => {
       const run = db.prepare('SELECT state FROM catalog_runs WHERE id=?').get(id)
@@ -93,13 +95,17 @@ export function undoPlan(db, id, commit = false, hash, by) {
         preserve_tags: candidates.filter((t) => !remove_tags.some((r) => r.id === t.id)),
         hide_descriptions: descriptions.filter((d) => !d.description_edited),
         preserve_descriptions: descriptions.filter((d) => d.description_edited),
+        restore_names: planNameUndo(db, id),
       }
       plan.undo_hash = digest(plan)
       if (!commit) throw rollback
       if (hash != null && hash !== plan.undo_hash) throw new HttpError(409, 'Undo plan changed. Preview again.')
+      for (const n of plan.restore_names) moved.push(applyRename(db, n.file_id, n.to, by))
     })()
   } catch (e) {
-    if (e !== rollback) throw e
+    if (e === rollback) return plan
+    for (const back of moved.reverse()) back?.()
+    throw e
   }
   return plan
 }

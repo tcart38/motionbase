@@ -21,7 +21,7 @@ router.get('/', (req, res) => {
     name: 'MotionBase Agent API',
     version,
     base_url: BASE,
-    auth: 'Authorization: Bearer mb_... (create a token in Settings > Agent API)',
+    auth: 'Authorization: Bearer mb_... (create a token in Settings > AI)',
     openapi: `${BASE}/openapi.json`,
     docs: 'docs/AGENT_API.md in the repository',
     endpoints: [

@@ -3,7 +3,7 @@ import { Router } from 'express'
 import { createReadStream, statSync, renameSync, lstatSync, rmSync } from 'fs'
 import path from 'path'
 import { getDb } from '../db/index.js'
-import { orderBy, sortKeys, keySelect, afterKeys, encodeCursor, decodeCursor, buildFileFilter, attachTags, getFileWithTags, collapsedSource } from '../services/fileQuery.js'
+import { orderBy, sortKeys, keySelect, afterKeys, encodeCursor, decodeCursor, buildFileFilter, attachTags, getFileWithTags, collapsedSource, AI_REVIEW_SQL, TO_REVIEW_SQL } from '../services/fileQuery.js'
 import { config } from '../config.js'
 import { HttpError } from '../services/errors.js'
 import { applyFileUpdate, renameTarget, validateChanges } from '../services/fileMutations.js'
@@ -15,10 +15,22 @@ import { audit, userActor } from '../services/auth.js'
 import { expandGroups, dissolveIfSmall } from '../services/groups.js'
 import { sendFile } from '../services/rangeStream.js'
 import { mimeFor } from '../services/downloadLinks.js'
+import { resolveReview } from '../services/catalog/catalog.js'
+import { fileState, setNeverTag } from '../services/ai/queue.js'
+import { engineState, stopCurrent } from '../services/ai/tagger.js'
+import { getCuts } from '../services/ai/background.js'
+import { getTranscript, peekTranscript } from '../services/transcribe.js'
 
 const truthy = (v) => v === true || v === 1 || ['1', 'true', 'yes'].includes(String(v).toLowerCase())
 
 const router = Router()
+
+const videoById = (db, id) => {
+  const file = db.prepare('SELECT * FROM files WHERE id = ?').get(id)
+  if (!file) throw new HttpError(404, 'Not found')
+  if (file.file_type !== 'video') throw new HttpError(422, 'Only videos have this')
+  return file
+}
 
 // GET /api/files?view=all|inbox&tags=1,2,3&sort=date_added&order=desc&page=1&limit=50
 router.get('/', (req, res) => {
@@ -53,6 +65,7 @@ router.get('/', (req, res) => {
   const ord = orderBy(sortName, order)
   const c = collapsed ? collapsedSource(db, where) : null
   const from = c ? c.from : `files f WHERE ${where}`
+  const extra = view === 'inbox' ? `, ${AI_REVIEW_SQL} AS ai_waiting` : ''
   const withSql = c ? `${c.with} ` : ''
 
   // keyset=1: cursor paging. The cursor is the previous page's last row, so a row that arrives, changes or
@@ -69,7 +82,7 @@ router.get('/', (req, res) => {
     } else {
       total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...allParams).total
     }
-    const sel = `${withSql}SELECT f.*, ${keySelect(sortName, order)} FROM ${from}${afterSql} ORDER BY ${ord} LIMIT ?`
+    const sel = `${withSql}SELECT f.*${extra}, ${keySelect(sortName, order)} FROM ${from}${afterSql} ORDER BY ${ord} LIMIT ?`
     rows = db.prepare(sel).all(...allParams, ...afterParams, limitVal + 1)
     const more = rows.length > limitVal
     rows = rows.slice(0, limitVal)
@@ -80,7 +93,7 @@ router.get('/', (req, res) => {
   } else {
     const offset = (Math.max(1, parseInt(page, 10) || 1) - 1) * limitVal
     total = db.prepare(`${withSql}SELECT COUNT(*) AS total FROM ${from}`).get(...allParams).total
-    rows = db.prepare(`${withSql}SELECT f.* FROM ${from} ORDER BY ${ord} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
+    rows = db.prepare(`${withSql}SELECT f.*${extra} FROM ${from} ORDER BY ${ord} LIMIT ? OFFSET ?`).all(...allParams, limitVal, offset)
   }
 
   const files = attachTags(db, rows)
@@ -94,7 +107,7 @@ router.get('/counts', (req, res) => {
   const db = getDb()
   const one = (where) => db.prepare(`SELECT COUNT(*) AS n FROM files f WHERE f.is_missing = 0 AND f.deleted_at IS NULL ${where}`).get().n
   res.json({
-    inbox: one('AND f.reviewed_at IS NULL'),
+    inbox: one('AND ' + TO_REVIEW_SQL),
     needs_review: one('AND f.reviewed_at IS NULL AND f.agent_reviewed_at IS NOT NULL'),
     total: one(''),
     trash: db.prepare('SELECT COUNT(*) AS n FROM files WHERE is_missing = 0 AND deleted_at IS NOT NULL').get().n,
@@ -225,6 +238,37 @@ router.get('/:id/history', (req, res) => {
   res.json(h)
 })
 
+// What AI did with this video, and what it still asks about.
+router.get('/:id/ai', (req, res) => res.json(fileState(getDb(), videoById(getDb(), req.params.id))))
+
+// Accept (some of) the suggestions, or decline them all. choices[i] is accept, skip or merge, in the order of `proposals`.
+router.post('/:id/ai-review', (req, res) => {
+  const db = getDb()
+  const file = videoById(db, req.params.id)
+  const { run_id, choices, ai_description, decline, keep_name } = req.body
+  if (choices !== undefined && !Array.isArray(choices)) throw new HttpError(400, 'choices must be a list')
+  const result = resolveReview(db, run_id, file.id, decline !== true, actorFromReq(req), choices, ai_description, keep_name === true)
+  res.json({ added: result.added, file: getFileWithTags(db, file.id) })
+})
+
+router.get('/:id/transcript', async (req, res, next) => {
+  try { res.json(await peekTranscript(getDb(), videoById(getDb(), req.params.id))) }
+  catch (error) { next(error) }
+})
+
+// Starts transcribing (again) and answers at once; the page polls the GET above.
+router.post('/:id/transcript', (req, res) => {
+  const db = getDb()
+  const file = videoById(db, req.params.id)
+  getTranscript(db, file, { refresh: true }).catch((err) => console.error(`Transcript for file ${file.id}:`, err.message))
+  res.status(202).json({ status: 'running' })
+})
+
+router.get('/:id/scenes', async (req, res, next) => {
+  try { res.json({ cuts: await getCuts(getDb(), videoById(getDb(), req.params.id)) }) }
+  catch (error) { next(error) }
+})
+
 router.post('/:id/similar', async (req,res,next) => {
   try { res.json(await similar(getDb(), Number(req.params.id), req.body.mode)) }
   catch (error) { next(error) }
@@ -245,6 +289,7 @@ router.get('/:id/next', (req, res) => {
   const { where, params } = buildFileFilter(db, { view, tags, search, favorites, untagged, folder, subfolders, status, source, trash, uploader, durationMin, durationMax })
   const collapsed = truthy(collapse)
   const c = collapsed ? collapsedSource(db, where) : null
+  const extra = view === 'inbox' ? `, ${AI_REVIEW_SQL} AS ai_waiting` : ''
   const withSql = c ? `${c.with} ` : ''
   const from = c ? c.from : `files f WHERE ${where}`
 
@@ -279,7 +324,8 @@ router.patch('/:id', (req, res) => {
   const file = db.prepare('SELECT * FROM files WHERE id = ?').get(req.params.id)
   if (!file) return res.status(404).json({ error: 'Not found' })
 
-  const { needs_tagging, tag_ids, filename, is_favorite, notes, folder_id, mark_reviewed } = req.body
+  const { needs_tagging, tag_ids, filename, is_favorite, notes, folder_id, mark_reviewed, no_ai } = req.body
+  if (no_ai !== undefined && typeof no_ai !== 'boolean') throw new HttpError(400, 'no_ai must be a boolean')
 
   const changes = { needs_tagging, tag_ids, is_favorite, notes, folder_id, mark_reviewed }
   validateChanges(db, changes)
@@ -288,6 +334,7 @@ router.patch('/:id', (req, res) => {
   let moved = false
   try {
     db.transaction(() => {
+      if (no_ai !== undefined) setNeverTag(db, file.id, no_ai)
       applyFileUpdate(db, file, changes, { by })
       if (!target || target.to === file.filepath) return
       renameSync(file.filepath, target.to)
@@ -299,6 +346,7 @@ router.patch('/:id', (req, res) => {
     if (moved) renameSync(target.to, file.filepath)
     throw err
   }
+  if (no_ai && engineState().current === file.id) stopCurrent()
 
   res.json(getFileWithTags(db, file.id))
 })

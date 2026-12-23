@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   RiPlayFill, RiPauseFill, RiVolumeUpFill, RiVolumeMuteFill, RiVolumeDownFill, RiFullscreenLine,
   RiFullscreenExitLine, RiSkipBackMiniFill, RiSkipForwardMiniFill, RiRepeatLine, RiSpeedLine,
-  RiBookmarkLine, RiPlayCircleLine, RiRepeatOneLine,
+  RiBookmarkLine, RiPlayCircleLine, RiRepeatOneLine, RiStackLine,
 } from '@remixicon/react'
 import { Button } from '@/components/ui/button.jsx'
 import { Slider } from '@/components/ui/slider.jsx'
@@ -10,7 +10,7 @@ import { Toggle } from '@/components/ui/toggle.jsx'
 import { Kbd } from '@/components/ui/kbd.jsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.jsx'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.jsx'
 import { cn } from '@/lib/utils.js'
 import { streamUrl } from '@/api/client.js'
@@ -26,6 +26,7 @@ function frameAt(time, duration, fps) {
 
 const VOLUME_KEY = 'player:volume'
 const MUTED_KEY = 'player:muted'
+const HIDDEN_ROWS_KEY = 'player:hidden-rows'
 
 function readStorage(key) { try { return localStorage.getItem(key) } catch { return null } }
 function writeStorage(key, v) { try { localStorage.setItem(key, v) } catch { /* ignore */ } }
@@ -48,6 +49,35 @@ function Tip({ label, keys, children }) {
   )
 }
 
+const span = (start, end, duration) => ({ left: `${start / duration / 10}%`, width: `${Math.max(0.4, (end - start) / duration / 10)}%` })
+
+// Pointer shortcuts only: the same places are reachable by keyboard in the Transcript and Moments tabs and with the seek bar.
+function Lanes({ lanes, duration, onSeek }) {
+  return (
+    <div className="space-y-1 pt-0.5" aria-hidden="true">
+      {lanes.map(({ label, cuts, ranges }) => {
+        const edges = cuts && [0, ...cuts.filter((c) => c > 0 && c < duration * 1000), duration * 1000]
+        const parts = edges ? edges.slice(0, -1).map((start, i) => ({ start, end: edges[i + 1], title: `Scene ${i + 1}` })) : ranges
+        return (
+          <div key={label} className="relative h-3">
+            {parts.map((p, i) => (
+              <div
+                key={i}
+                title={`${label}: ${p.title} (${formatTime(p.start / 1000)})`}
+                onClick={() => onSeek(p.start)}
+                className={cn('absolute h-full cursor-pointer rounded-[2px] border-l border-black transition-colors',
+                  { Scenes: 'bg-white/20 hover:bg-white/45', Speech: 'bg-success/70 hover:bg-success', Moments: 'bg-primary/70 hover:bg-primary' }[label])}
+                style={span(p.start, p.end, duration)}
+              />
+            ))}
+            <span className="pointer-events-none absolute left-1 top-0 text-[0.625rem] leading-3 text-white [text-shadow:0_0_2px_black,0_0_2px_black]">{label}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 /**
  * Video player. Fills its parent (give the parent a height) and letterboxes the clip.
  * Shortcuts (when no text field or menu has focus):
@@ -56,12 +86,13 @@ function Tip({ label, keys, children }) {
  * `reservedKeys` (lowercase) lists keys the host page binds itself, which the player then ignores.
  *
  * Moments (only when `moments` is given): I / O mark in / out, P plays the selection, Save moment hands it to the host.
- *   moments = { selection: {start, end}|null (ms), onSelect(sel), onSave(), markers: [{start, end}] (saved moments),
+ *   moments = { selection: {start, end}|null (ms), onSelect(sel), onSave(),
  *               startRange: {start, end|null} (deep link: seek there on load, play the range once) }
+ * `lanes` = [{ label: 'Scenes', cuts: [ms] } | { label: 'Speech' | 'Moments', ranges: [{ start, end, title }] }] draws rows under the seek bar.
  * `controllerRef` receives { currentMs(), seekMs(ms), playRange(startMs, endMs, { loop }) } for the host's moments panel.
  * A range stops at its out point (or loops back to its in point), at the current speed.
  */
-export default function VideoPlayer({ file, className, autoPlay = true, reservedKeys, moments, controllerRef }) {
+export default function VideoPlayer({ file, className, autoPlay = true, reservedKeys, moments, lanes, controllerRef }) {
   const containerRef = useRef(null)
   const videoRef = useRef(null)
   const [playing, setPlaying] = useState(false)
@@ -73,6 +104,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
     return Number.isFinite(saved) ? Math.max(0, Math.min(1, saved)) : 1
   })
   const [muted, setMuted] = useState(() => readStorage(MUTED_KEY) === '1')
+  const [hiddenRows, setHiddenRows] = useState(() => (readStorage(HIDDEN_ROWS_KEY) || '').split(',').filter(Boolean))
   const [rate, setRate] = useState(1)
   const [loop, setLoop] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -252,6 +284,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
   if (!file || file.file_type !== 'video') return null
 
   const shown = scrub ?? currentTime
+  const shownLanes = lanes?.filter((l) => !hiddenRows.includes(l.label))
   const VolIcon = muted || volume === 0 ? RiVolumeMuteFill : volume < 0.5 ? RiVolumeDownFill : RiVolumeUpFill
 
   return (
@@ -298,16 +331,11 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
         )}
       </div>
 
-      <div className="dark space-y-1.5 bg-black px-3 pb-2 pt-2.5">
+      <div className="dark @container space-y-1.5 bg-black px-3 pb-2 pt-2.5">
         <div className="relative">
-          {duration > 0 && moments && (
+          {duration > 0 && moments?.selection?.start != null && (
             <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2" aria-hidden="true">
-              {(moments.markers ?? []).map((m, i) => (
-                <div key={i} className="absolute h-full rounded-sm bg-primary/50" style={{ left: `${(m.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, ((m.end - m.start) / (duration * 1000)) * 100)}%` }} />
-              ))}
-              {moments.selection?.start != null && (
-                <div className="absolute h-full rounded-sm bg-warning/80" style={{ left: `${(moments.selection.start / (duration * 1000)) * 100}%`, width: `${Math.max(0.4, (((moments.selection.end ?? moments.selection.start) - moments.selection.start) / (duration * 1000)) * 100)}%` }} />
-              )}
+              <div className="absolute h-full rounded-sm bg-warning/80" style={span(moments.selection.start, moments.selection.end ?? moments.selection.start, duration)} />
             </div>
           )}
         <Slider
@@ -330,6 +358,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
           className="[&_[data-slot=slider-thumb]]:size-3"
         />
         </div>
+        {duration > 0 && shownLanes?.length > 0 && <Lanes lanes={shownLanes} duration={duration} onSeek={(ms) => { if (videoRef.current) { rangeRef.current = null; videoRef.current.currentTime = ms / 1000 } }} />}
 
         <div className="flex flex-wrap items-center gap-0.5 text-white">
           <Tip label="Previous frame" keys=", / PgUp">
@@ -383,6 +412,28 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
             </Toggle>
           </Tip>
 
+          {lanes?.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" title="Show or hide the rows under the seek bar" className="text-white hover:bg-white/15 hover:text-white aria-expanded:bg-white/15 aria-expanded:text-white" aria-label="Layers" />}>
+                <RiStackLine /> <span className="@max-3xl:hidden">Layers</span>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="top">
+                {lanes.map(({ label }) => (
+                  <DropdownMenuCheckboxItem
+                    key={label}
+                    checked={!hiddenRows.includes(label)}
+                    onCheckedChange={(on) => {
+                      const next = on ? hiddenRows.filter((l) => l !== label) : [...hiddenRows, label]
+                      setHiddenRows(next); writeStorage(HIDDEN_ROWS_KEY, next.join(','))
+                    }}
+                  >
+                    {label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" className="min-w-12 text-white hover:bg-white/15 hover:text-white aria-expanded:bg-white/15 aria-expanded:text-white" aria-label={`Playback speed ${rate}x`} />}>
               <RiSpeedLine data-icon="inline-start" /> {rate}x
@@ -403,7 +454,7 @@ export default function VideoPlayer({ file, className, autoPlay = true, reserved
             max={1}
             step={0.05}
             aria-label="Volume"
-            className="mx-1 shrink-0 data-horizontal:w-20"
+            className="mx-1 shrink-0 data-horizontal:w-20 @max-lg:hidden"
             onValueChange={(v) => {
               const val = Array.isArray(v) ? v[0] : v
               const nowMuted = val === 0

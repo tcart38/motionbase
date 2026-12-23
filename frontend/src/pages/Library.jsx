@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui/spinner.jsx'
 import {
   Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle,
 } from '@/components/ui/empty.jsx'
+import ConfirmAction from '@/components/ConfirmAction.jsx'
 import MediaCard from '@/components/library/MediaCard.jsx'
 import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
 import MomentResults, { useMomentSearch } from '@/components/library/MomentResults.jsx'
@@ -28,6 +29,7 @@ import { useAuth } from '@/context/AuthContext.jsx'
 import { useTaxonomy } from '@/hooks/useTaxonomy.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
+import { useAiActions } from '@/hooks/useAi.js'
 import { useFileCounts } from '@/hooks/useInboxCount.js'
 import { setDragFiles } from '@/lib/dnd.js'
 import { folderPath } from '@/lib/folders.js'
@@ -48,13 +50,19 @@ export default function Library() {
   } = useLibraryFilters()
   const { enabled: loginOn, user: me, isAdmin } = useAuth()
 
-  const catalogSelection = (selection) => navigate('/catalog', { state: { selection } })
-  const catalogFiltered = () => {
+  const aiActions = useAiActions()
+  const [askAi, setAskAi] = useState(null)
+  const tagFiltered = () => {
     // Drop page ordering and group collapsing. The server snapshots every matching clip.
     const { tags, search, favorites, untagged, source, uploader, folder, subfolders } = queryParams
     const filters = { tags, search, favorites, untagged, source, uploader, folder, subfolders,
       durationMin: queryParams.duration_min, durationMax: queryParams.duration_max }
-    catalogSelection({ scope: 'filtered', filters })
+    setAskAi({
+      title: 'Tag these videos with AI?',
+      description: 'Every video in this view that AI has not looked at yet goes to the AI you set up, which may cost money.',
+      confirmLabel: 'Tag them', variant: 'default',
+      onConfirm: () => aiActions.tag({ filters }),
+    })
   }
 
   const query = useInfiniteQuery({
@@ -153,9 +161,9 @@ export default function Library() {
           total={total}
           subfolders={subfolders}
           onSubfolders={(v) => updateParams((p) => (v ? p.delete('subfolders') : p.set('subfolders', '0')))}
-          showCatalog={isAdmin && !momentView && (filtersActive || !!folder)}
-          catalogDisabled={!total || searchInput !== search}
-          onCatalog={catalogFiltered}
+          showAiTag={isAdmin && !momentView && (filtersActive || !!folder)}
+          aiTagDisabled={!total || searchInput !== search}
+          onAiTag={tagFiltered}
         />
 
         <LibraryToolbar
@@ -262,7 +270,7 @@ export default function Library() {
             total={files.length}
             groups={groups}
             onClear={clearSelection}
-            onCatalog={isAdmin ? () => catalogSelection({ scope: 'ids', file_ids: selectedFiles.map((f) => f.id) }) : undefined}
+            onAiTag={isAdmin ? () => aiActions.tag({ file_ids: selectedFiles.map((f) => f.id) }) : undefined}
             onSelectAll={() => setSelectedIds(new Set(files.map((f) => f.id)))}
             onAddTag={bulk.addTag}
             onRemoveTag={bulk.removeTag}
@@ -298,6 +306,7 @@ export default function Library() {
           } else if (await bulk.groupFiles(groupDialog.files, t)) clearSelection()
         }}
       />
+      <ConfirmAction request={askAi} onClose={() => setAskAi(null)} />
       <PlayerDialog file={playing} onOpenChange={(o) => !o && setPlaying(null)} />
     </div>
   )

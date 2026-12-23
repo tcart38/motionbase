@@ -1,4 +1,5 @@
 import catalogRouter from './routes/catalog.js'
+import aiRouter from './routes/ai.js'
 import express from 'express'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -47,6 +48,7 @@ export function createApp({ serveFrontend = config.isProd } = {}) {
   app.use('/thumbnails', express.static(config.thumbnailsDir))
 
   app.use('/api/catalog', catalogRouter)
+  app.use('/api/ai', aiRouter)
   app.use('/api/files', filesRouter)
   app.use('/api', momentsRouter)
   app.use('/api/groups', groupsRouter)

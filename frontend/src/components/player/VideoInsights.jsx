@@ -16,12 +16,6 @@ export default function VideoInsights({ file }) {
   const scored = file.tags?.filter((t) => t.confidence != null) || []
   return (
     <section className="mb-4 space-y-3 border-b pb-4 text-xs">
-      {file.ai_description && (
-        <div>
-          <h2 className="mb-1 font-semibold">AI description</h2>
-          <p className="leading-relaxed [overflow-wrap:anywhere]">{file.ai_description}</p>
-        </div>
-      )}
       {!!scored.length && (
         <details>
           <summary className="cursor-pointer font-medium">Tag confidence</summary>

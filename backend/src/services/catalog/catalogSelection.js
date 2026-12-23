@@ -162,7 +162,7 @@ export function backlog(db) {
       `SELECT f.id,f.filename,f.duration,EXISTS(SELECT 1 FROM catalog_items i
         JOIN catalog_runs r ON r.id=i.run_id WHERE i.file_id=f.id AND i.revision=f.media_rev
         AND r.state!='undone' AND ${outstanding}) queued
-      FROM files f WHERE f.file_type='video' AND f.is_missing=0 AND f.deleted_at IS NULL
+      FROM files f WHERE f.file_type='video' AND f.is_missing=0 AND f.deleted_at IS NULL AND f.no_ai=0
       AND f.id NOT IN (SELECT i.file_id ${completedAtRevision}) ORDER BY f.id`,
     )
     .all()
@@ -199,7 +199,7 @@ export function planSelection(db, o) {
   )
   const files = db
     .prepare(
-      `SELECT f.id,f.media_rev,f.filename,f.duration,f.file_size,f.width,f.height,f.aspect_ratio,f.source_url,f.upload_source,
+      `SELECT f.id,f.media_rev,f.no_ai,f.filename,f.duration,f.file_size,f.width,f.height,f.aspect_ratio,f.source_url,f.upload_source,
     (SELECT group_concat(DISTINCT t.category_id ORDER BY t.category_id) FROM file_tags ft JOIN tags t ON t.id=ft.tag_id
       JOIN tag_categories c ON c.id=t.category_id WHERE ft.file_id=f.id AND c.is_system=0) categories,
     EXISTS(SELECT 1 FROM current_descriptions WHERE file_id=f.id AND revision=f.media_rev) described
@@ -240,7 +240,8 @@ export function planSelection(db, o) {
       continue
     }
     if (prior.has(id)) previously_completed.push(id)
-    if (excludedIds.has(id)) exclude(id, 'Explicit exclusion')
+    if (f.no_ai) exclude(id, 'Marked never tag')
+    else if (excludedIds.has(id)) exclude(id, 'Explicit exclusion')
     else if (previous?.[id] === f.media_rev) exclude(id, 'Unchanged since run')
     else if (overlaps.has(id)) exclude(id, 'Outstanding in another run')
     else if (o.exclude_completed !== false && prior.has(id)) exclude(id, 'Already analyzed')
@@ -288,7 +289,7 @@ export function planSelection(db, o) {
       )
       .get()
   )
-    warnings.push('Create a Video cataloging only token in Settings → Agent API.')
+    warnings.push('Create a “Tagging only” token in Settings → AI.')
   if (o.generate_moments && !momentsEnabled(db))
     warnings.push('Moments are off. Enable them in Settings before creating this run.')
   const missing = selected.filter((f) => !(f.duration > 0)).length

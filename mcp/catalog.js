@@ -16,8 +16,12 @@ const window = z.object({
 const coverage = z.object({
   duration_ms: z.number().int().positive(),
   has_audio: z.boolean().nullable(),
-  audio_status: z.enum(['absent', 'reviewed', 'silent', 'unsupported', 'unknown', 'incomplete']),
-  source: z.enum(['cli', 'model']).describe('Use model for self-reports. CLI requires observed tool events.'),
+  audio_status: z.enum(['absent', 'reviewed', 'silent', 'unsupported', 'unknown', 'incomplete', 'transcript']),
+  source: z
+    .enum(['cli', 'model', 'sampled'])
+    .describe('Use model for self-reports. CLI requires observed tool events. sampled is accepted only when the claim said sampling_allowed.'),
+  method: z.enum(['frames', 'video']).optional(),
+  frame_count: count.optional(),
   status: z.enum(['complete', 'incomplete', 'unverifiable']),
   windows: z.array(window).max(5000),
   failures: z.array(z.string().max(250)).max(50).optional(),
@@ -67,6 +71,7 @@ export const submission = {
     .max(2000)
     .optional()
     .describe('Plain English for search, separate from the source caption. Blank means omitted.'),
+  filename: z.string().max(500).optional().describe('New file name without extension, following naming_rule from the claim. MotionBase cleans it and never replaces a name a person chose.'),
   tokens: count.optional(),
   cost_usd: cost.optional().describe('Reported cost only. Omit unknown metrics.'),
   usage: usage.optional(),

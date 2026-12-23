@@ -6,14 +6,14 @@ Base URL: `http://<host>:<port>/api/agent/v1`
 
 ## Safety model
 
-- **Tokens.** Create one per agent in the UI (Settings > Agent API) or via `POST /api/tokens`. The `mb_...` token is shown **once**; only its SHA-256 hash is stored. Revoke with `DELETE /api/tokens/{id}`. With [accounts](ACCOUNTS.md) turned on, a token belongs to the user who created it (users see and revoke their own, admins see everyone's) and stops working while that user is disabled. Alternatively set the `AGENT_API_TOKEN` environment variable for a single static token (reported as agent `env`).
+- **Tokens.** Create one per agent in the UI (Settings > AI) or via `POST /api/tokens`. The `mb_...` token is shown **once**; only its SHA-256 hash is stored. Revoke with `DELETE /api/tokens/{id}`. With [accounts](ACCOUNTS.md) turned on, a token belongs to the user who created it (users see and revoke their own, admins see everyone's) and stops working while that user is disabled. Alternatively set the `AGENT_API_TOKEN` environment variable for a single static token (reported as agent `env`).
 - **Login is optional.** With it off (the default), `/api/tokens`, `/api/activity` and the web UI API have no authentication, so anyone who can reach the port can mint tokens. Run MotionBase on a trusted network, or turn on [accounts](ACCOUNTS.md) and use an HTTPS reverse proxy. The Agent API itself always needs a bearer token and is not affected by browser logins.
 - **Attribution.** Agent changes appear in each file's History as `<token name> (agent)` and are attributed to the token's owner (the env token `AGENT_API_TOKEN` has no owner). Files added by people show an `uploader`.
 - **Agents cannot touch system categories** (currently "Aspect Ratio"); such tags are preserved and any attempt to add/remove them is rejected.
 - **Atomic bulk writes.** Up to 500 updates per request. Every item is validated first; if any fails, nothing is applied and the response is `422` with per-item errors. `dry_run: true` returns exactly what would change and writes nothing.
 - **Undo.** Legacy batch changes are recorded in the activity log with before/after snapshots. Revert from the UI or `POST /api/activity/{id}/revert`. Reverting restores the affected files to their earlier state (tags, notes, folder, favorite, review state); a stale snapshot returns 409 to preserve later edits. Catalog runs use their own selective undo.
 - **Provenance.** Tags added through the API are stored with `source: "agent"` (UI tags are `"user"`, automatic aspect-ratio tags `"system"`), so the UI can show an AI badge and filter by it.
-- **Confirmation mode.** The setting `agent_requires_confirmation` (default `false`; `PUT /api/settings {"agent_requires_confirmation": true}`) controls what `mark_reviewed` does. Off: the file is marked reviewed and leaves the Inbox. On: only `agent_reviewed_at` is stamped; the file has status `needs_review` and stays in the Inbox until a person confirms it. A catalog decision that finishes as `done` with tags applied (at submit, or after approval in AI Catalog) is marked the same way, without `mark_reviewed`. Flagged and already reviewed files are left alone.
+- **Confirmation mode.** The setting `agent_requires_confirmation` (default `false`; `PUT /api/settings {"agent_requires_confirmation": true}`) controls what `mark_reviewed` does. Off: the file is marked reviewed and leaves the Inbox. On: only `agent_reviewed_at` is stamped; the file has status `needs_review` and stays in the Inbox until a person confirms it. A catalog decision that finishes as `done` with tags applied (at submit, or after approval under Review) is marked the same way, without `mark_reviewed`. Flagged and already reviewed files are left alone.
 
 ## Conventions
 
@@ -27,7 +27,7 @@ Base URL: `http://<host>:<port>/api/agent/v1`
 
 ```bash
 export MB=http://localhost:3001/api/agent/v1
-export TOKEN=mb_xxxxxxxx        # from Settings > Agent API
+export TOKEN=mb_xxxxxxxx        # from Settings > AI
 AUTH="Authorization: Bearer $TOKEN"
 ```
 
@@ -194,7 +194,7 @@ All of these take `dry_run` and return `{action, applied, dry_run, needs_confirm
 | `POST /folders/edit` | `{action: rename\|move\|delete, folder, new_name?, to?, position?}` | `folder`/`to` are a path or an id (`to` null = top level). Delete moves contents up one level and needs `confirm`. |
 | `GET` / `PUT /style-guide` | `{text, mode?: replace\|append}` | Conventions the agent reads; also in `GET /taxonomy` and `/queue/next-batch`. |
 
-**Flag for human review**: any update takes `"flag": {"reason": "...", "confidence": 0.4}` (not together with `mark_reviewed`); `"flag": null` clears it. A flagged file leaves the pending queue, shows as waiting for a human (Inbox, `status=flagged`, `flag` on the file object, `/health`), and a person marking it reviewed clears the flag.
+**Flag for human review**: any update takes `"flag": {"reason": "...", "confidence": 0.4}` (not together with `mark_reviewed`); `"flag": null` clears it. A flagged file leaves the pending queue, shows as waiting for a human (Review page, `status=flagged`, `flag` on the file object, `/health`), and a person marking it reviewed clears the flag.
 
 **Next batch**: `POST /queue/next-batch` (`limit` 8, `status`, `lease_seconds`, `owner`, `examples` 3) claims files like `/queue/claim` and also returns `taxonomy`, `style_guide`, `examples` (recently reviewed files), `remaining` and `workflow`.
 
@@ -257,14 +257,14 @@ When finished, report counts: reviewed, left pending (with reasons), tags create
 
 ## Moments (preview)
 
-Named time ranges inside a clip. Off by default: while an admin has not turned on Settings, General, "Moments", both endpoints answer `404 {"code": "moments_disabled"}`. Agents read moments and may propose new ones for review.
+Named time ranges inside a clip. Off by default: while an admin has not turned on Settings, AI, "Use moments", both endpoints answer `404 {"code": "moments_disabled"}`. Agents read moments and may propose new ones for review.
 
 - `GET /files/{id}/moments` returns the file's accepted moments (`start_ms`, `end_ms`, `title`, `description`, `sound_cue`, `tags`, `revision`) and the file's `media_rev`. `stale: true` means the file changed after the moment was marked.
 - `GET /moments/search?q=pill typography&moment_tags=3,9` returns files with their matching moments. Every word and tag condition must match the **same** moment. Other filters are the usual file filters and only narrow the files; `tags` there means whole-clip tags. Page with `next_cursor`.
 
-- `POST /files/{id}/analysis-proposals` proposes moments, tags, a description and measurements as drafts for a person to review in the Inbox (see `docs/MOMENTS.md`). Body: `idempotency_key` (required), `dry_run`, `media_rev`, `moments[]`, `fields[]`, `measurements[]`, `model`, `provider`, `prompt_version`, `input_modes`. Never marks the file reviewed. Identical proposals a person rejected come back as `skipped: previously_rejected`. `GET` on the same path lists proposals and decisions.
+- `POST /files/{id}/analysis-proposals` proposes moments, tags, a description and measurements as drafts for a person to review on the Review page (see `docs/MOMENTS.md`). Body: `idempotency_key` (required), `dry_run`, `media_rev`, `moments[]`, `fields[]`, `measurements[]`, `model`, `provider`, `prompt_version`, `input_modes`. Never marks the file reviewed. Identical proposals a person rejected come back as `skipped: previously_rejected`. `GET` on the same path lists proposals and decisions.
 
-MCP: `motionbase_get_moments`, `motionbase_search_moments`, `motionbase_propose_moments`, `motionbase_get_proposals`. To look at a moment use `motionbase_view_contact_sheet` with `start` / `end` in seconds.
+MCP: `motionbase_get_file` with `include: ["moments", "suggestions"]` and `motionbase_search_moments`. To look at a moment use `motionbase_view_video` with `start` / `end` in seconds.
 
 ## Catalog API
 
@@ -274,7 +274,7 @@ Use the [full-video workflow](MCP.md#full-video-cataloging) for library sweeps. 
 |---|---|
 | GET /catalog | List run IDs and progress |
 | GET /catalog/backlog | Read-only. Videos with no done or review item at their current media revision: `videos`, `total_duration` (seconds), `unknown_duration`, `queued` (already in an open run), `unqueued` and a `sample` of up to five `{file_id, filename}` |
-| POST /catalog/draft | Create a **draft** run for administrator approval. Body is optional: `name`, `scope` (`all`, `untagged`, `folder`, `ids`), `folder`, `file_ids`, `limit`, `exclude_completed` (default true), `min_duration`, `max_duration`, `max_bytes`, `generate_moments`, `require_coverage`, `token_budget`. Other keys get 400. A draft is a paused run whose `pause_reason` starts with `Draft: `. `POST /catalog/next` answers 409 until an administrator presses Resume in AI Catalog, so no inference or spend starts. One open draft at a time (409), and 400 when nothing is left to catalog |
+| POST /catalog/draft | Create a **draft** run for administrator approval. Body is optional: `name`, `scope` (`all`, `untagged`, `folder`, `ids`), `folder`, `file_ids`, `limit`, `exclude_completed` (default true), `min_duration`, `max_duration`, `max_bytes`, `generate_moments`, `require_coverage`, `token_budget`. Other keys get 400. A draft is a paused run whose `pause_reason` starts with `Draft: `. `POST /catalog/next` answers 409 until an administrator presses Resume under Review, Being tagged, so no inference or spend starts. One open draft at a time (409), and 400 when nothing is left to catalog |
 | POST /catalog/start | Only when the user asks. `run_id` approves that draft (an active run is returned unchanged; a paused one is refused), or send the draft options to create an active run. `exclude_completed` defaults to true and `generate_moments` to the Moments setting |
 | POST /catalog/next | `run_id`, optional `owner` and `recover` (reclaim that stopped worker’s open lease with the same token). With `recover: true`, set `recover_file_id` to restrict recovery to one assignment for that owner and token. A waiting response indicates open leases |
 | POST /catalog/renew | `lease` |

@@ -60,7 +60,7 @@ test('video catalog: full download, dry run, policy review and selective undo', 
   const call = async (name,args,fail=false) => {
     const r = (await rpc('tools/call',{name:'motionbase_catalog_'+name,arguments:args},headers)).data.result
     assert.equal(!!r.isError,fail,r.content[0].text)
-    if (!fail) return name==='sequence' ? r.content : JSON.parse(r.content[0].text)
+    if (!fail) return JSON.parse(r.content[0].text)
   }
   const run = (await ctx.post('/api/catalog',{scope:'folder',folder,name:'Test'})).data
   assert.equal(run.total,1)
@@ -76,8 +76,9 @@ test('video catalog: full download, dry run, policy review and selective undo', 
   await call('submit',args,true)
   assert.equal((await (await fetch(video.url)).arrayBuffer()).byteLength,video.bytes)
   if (hasFfmpeg) {
-    const frames = await call('sequence',{lease:video.lease,start:0,end:1,count:2})
-    assert.equal(frames.filter(f=>f.type==='image' && Buffer.from(f.data,'base64')[0]===255).length,2)
+    const r = await ctx.post('/api/agent/v1/catalog/sequence',{lease:video.lease,start:0,end:1,count:2},headers)
+    assert.equal(r.status,200)
+    assert.equal(r.data.frames.length,2)
   }
   await call('submit',{...args,watched_full_video:false},true)
   assert.equal((await call('submit',args)).state,'review')
@@ -99,7 +100,7 @@ test('catalog-only report exposes the snapshot page without a lease or a claim',
   const t=(await ctx.post('/api/tokens',{name:'audit',catalog_only:true})).data
   const headers={...H,Authorization:'Bearer '+t.token}
   const audit=async()=>{
-    const response=await rpc('tools/call',{name:'motionbase_catalog_report',arguments:{run_id:run.id}},headers)
+    const response=await rpc('tools/call',{name:'motionbase_catalog_runs',arguments:{run_id:run.id}},headers)
     const result=response.data.result
     assert(!result.isError, result.content[0].text)
     return JSON.parse(result.content[0].text)
@@ -119,9 +120,9 @@ test('MCP links respect TRUST_PROXY and PUBLIC_URL', async () => {
   const { addFile } = await import('./helpers.js')
   const id = addFile(ctx, 'origin.mp4')
   const origin = async (host) => {
-    const r = await rpc('tools/call', { name: 'motionbase_get_file_url', arguments: { id } },
+    const r = await rpc('tools/call', { name: 'motionbase_get_file', arguments: { id, include: ['url'] } },
       { ...H, 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https' })
-    return new URL(r.data.result.content[0].uri).origin
+    return new URL(r.data.result.content[1].uri).origin
   }
   try {
     assert.equal(await origin('spoof.example'), ctx.baseUrl)

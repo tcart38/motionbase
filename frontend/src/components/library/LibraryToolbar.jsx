@@ -88,7 +88,7 @@ export default function LibraryToolbar({
             type="search"
             value={searchInput}
             onChange={(e) => onSearchInput(e.target.value)}
-            placeholder={mobile ? "Search…" : "Search filenames and notes…"}
+            placeholder={mobile ? "Search…" : "Search names, notes and what is said…"}
             aria-label="Search library"
             className="h-8 pl-7 pr-7 [&::-webkit-search-cancel-button]:hidden"
           />

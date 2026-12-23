@@ -14,7 +14,7 @@ export function relativeTime(s, now = Date.now()) {
   const units = [['minute', 60], ['hour', 3600], ['day', 86400], ['week', 604800], ['month', 2592000], ['year', 31536000]]
   let best = ['minute', 60]
   for (const u of units) if (secs >= u[1]) best = u
-  const n = Math.floor(secs / best[1])
+  const n = Math.max(1, Math.floor(secs / best[1]))
   return `${n} ${best[0]}${n === 1 ? '' : 's'} ago`
 }
 

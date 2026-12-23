@@ -38,6 +38,19 @@ def metadata(result):
     return data
 
 
+def unwrap(result):
+    """Codex logs a reply over about 1 MB as one text block with its middle cut out. The first inner block survives."""
+    blocks = result.get("content") or []
+    text = blocks[0].get("text") if len(blocks) == 1 else None
+    start = re.match(r'\s*\{\s*"content"\s*:\s*\[\s*', text) if isinstance(text, str) else None
+    if start:
+        try:
+            return dict(result, content=[json.JSONDecoder().raw_decode(text, start.end())[0]]), True
+        except ValueError:
+            pass
+    return result, False
+
+
 def token_usage(raw):
     keys = ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens", "total_tokens")
     usage = {k: raw[k] for k in keys if type(raw.get(k)) is int and raw[k] >= 0}
@@ -117,7 +130,7 @@ class Telemetry:
         self.sources = set()
         self.windows, self.cursors, self.audio_samples, self.requests, self.used = [], {}, [], [], {}
         self.failures, self.turns = [], []
-        self.viewed = self.opaque = self.invalid = False
+        self.viewed = self.opaque = self.invalid = self.shortened = False
         self.provider_error = self.reset_at = self.thread_id = None
 
     def error(self, message):
@@ -165,6 +178,7 @@ class Telemetry:
             self.error(item.get("error") or result.get("content", []))
             self.failures.append(tool + " failed")
             return
+        result, shortened = unwrap(result)
         args, meta = item.get("arguments") or {}, metadata(result)
         if tool == "get_metadata":
             if args.get("path") != self.clip:
@@ -215,13 +229,15 @@ class Telemetry:
                      pages=0, frame_count=0, pagination_complete=False, detail=detail)
             self.windows.append(w)
             self.requests.append(dict(w, frames="frames" in modes, audio="audio" in modes, pagination_complete=True))
+        if shortened:  # The pages can be followed, the delivered frames and sound cannot be counted.
+            self.opaque = self.shortened = True
         blocks = result.get("content") or []
         returned = meta.get("window_seconds")
         if returned and [milliseconds(x) for x in returned] != [start, end]:
             self.invalid = True
             self.failures.append("Returned window mismatch")
         count = sum(b.get("type") == "image" for b in blocks)
-        if "frame_count" in meta and meta["frame_count"] != count:
+        if not shortened and "frame_count" in meta and meta["frame_count"] != count:
             self.invalid = True
             self.failures.append("Frame delivery mismatch")
         w["pages"] += 1
@@ -288,7 +304,7 @@ class Telemetry:
             if 0 <= w["start_ms"] < w["end_ms"] <= duration and w["pages"] > 0 and w["fps"] > 0]
         missing = gaps(duration, windows, "frames")
         audio_missing = gaps(duration, windows, "audio") if has_audio else []
-        if required and self.audio_samples:
+        if required and self.audio_samples and not self.shortened:
             audio_missing = gaps(duration, self.audio_samples, "audio")
         incomplete = invalid or missing or (required and audio_missing) or not report
         verified = measured and audio != "unsupported"

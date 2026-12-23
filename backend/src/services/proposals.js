@@ -220,7 +220,7 @@ export function submitProposals(db, fileId, body, by, { dryRun = false, catalogR
   return { applied: true, run_id: result.run_id, activity_id: result.activity_id, media_rev: file.media_rev, added: counts, skipped: plan.skipped,
     note: auto && counts.moments
       ? 'Moments were accepted automatically and are searchable now; the file is NOT marked reviewed.'
-      : 'Recorded as drafts. A person reviews them in the Inbox; the file is NOT marked reviewed.' }
+      : 'Recorded as drafts. A person reviews them on the Review page; the file is NOT marked reviewed.' }
 }
 
 function describeRun(db, runId) {

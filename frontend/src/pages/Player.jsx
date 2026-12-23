@@ -21,10 +21,14 @@ import VideoPlayer from '@/components/player/VideoPlayer.jsx'
 import TagEditor from '@/components/tags/TagEditor.jsx'
 import NotesEditor, { SaveIndicator } from '@/components/player/NotesEditor.jsx'
 import HistoryPanel from '@/components/player/HistoryPanel.jsx'
+import TranscriptPanel from '@/components/player/TranscriptPanel.jsx'
+import AiSuggestions from '@/components/review/AiSuggestions.jsx'
+import AiDescription from '@/components/player/AiDescription.jsx'
 import MomentsPanel from '@/components/player/MomentsPanel.jsx'
 import { readRangeParams, withoutRange, formatMs } from '@/lib/moments.js'
 import MoveToFolderDialog from '@/components/library/MoveToFolderDialog.jsx'
 import { getNextFile, streamUrl, thumbnailUrl } from '@/api/client.js'
+import { cn } from '@/lib/utils.js'
 import { useFolders } from '@/hooks/useFolders.js'
 import { usePlayerData } from '@/hooks/usePlayerData.js'
 import { useBulkActions } from '@/hooks/useBulkActions.js'
@@ -37,7 +41,7 @@ export default function Player() {
   const [searchParams] = useSearchParams()
   const isMobile = useIsMobile()
   const bulk = useBulkActions()
-  const { file, isLoading, isError, momentsOn, momentData, suggestionCount, group, applyUpdate, groupActions } = usePlayerData(id)
+  const { file, isLoading, isError, momentsOn, momentData, transcript, scenes, suggestionCount, group, applyUpdate, groupActions } = usePlayerData(id)
   const { data: folderData } = useFolders()
   const [saveState, setSaveState] = useState('idle')
   const [tab, setTab] = useState('tags')
@@ -79,9 +83,15 @@ export default function Player() {
   }, [selection])
   const momentProps = useMemo(() => (momentsOn ? {
     selection, onSelect: setSelection, onSave: saveSelection,
-    markers: (momentData?.moments ?? []).filter((m) => m.review_state === 'accepted').map((m) => ({ start: m.start_ms, end: m.end_ms })),
     startRange: linkRange,
-  } : undefined), [momentsOn, selection, saveSelection, momentData, linkRange])
+  } : undefined), [momentsOn, selection, saveSelection, linkRange])
+
+  // Rows under the seek bar: where the picture cuts, where people talk, and the saved moments.
+  const lanes = useMemo(() => [
+    { label: 'Scenes', cuts: scenes?.cuts },
+    { label: 'Speech', ranges: transcript?.segments?.map((s) => ({ start: s.start * 1000, end: s.end * 1000, title: s.text })) },
+    { label: 'Moments', ranges: momentsOn ? momentData?.moments?.filter((m) => m.review_state === 'accepted').map((m) => ({ start: m.start_ms, end: m.end_ms, title: m.title })) : null },
+  ].filter((l) => l.cuts?.length || l.ranges?.length), [scenes, transcript, momentsOn, momentData])
 
   const goNext = useCallback(async () => {
     setNextLoading(true)
@@ -143,7 +153,7 @@ export default function Player() {
   const header = <PlayerHeader file={file} aiTagged={aiTagged} navParams={navParams} applyUpdate={applyUpdate} onDelete={deleteCurrent} />
 
   const media = file.file_type === 'video' ? (
-    <VideoPlayer file={file} moments={momentProps} controllerRef={controllerRef} />
+    <VideoPlayer file={file} moments={momentProps} lanes={lanes} controllerRef={controllerRef} />
   ) : (
     <div className="flex size-full items-center justify-center overflow-hidden rounded-xl bg-muted">
       {thumbnailUrl(file) ? (
@@ -187,19 +197,20 @@ export default function Player() {
 
   const sidePanel = (
     <Tabs value={tab} onValueChange={setTab} className="h-full min-h-0 gap-0">
-      <div className="flex items-center justify-between border-b px-3 py-2">
+      {file.file_type === 'video' && <AiDescription key={file.id} file={file} />}
+      <div className="flex items-center justify-between gap-2 overflow-x-auto border-b px-3 py-2">
         <TabsList>
           <TabsTrigger value="tags">Tags</TabsTrigger>
           {momentsOn && file.file_type === 'video' && <TabsTrigger value="moments">Moments{suggestionCount > 0 && <Badge className="ml-1 h-4 px-1" aria-label={`${suggestionCount} suggestions`}>{suggestionCount}</Badge>}</TabsTrigger>}
+          {file.file_type === 'video' && <TabsTrigger value="transcript">Transcript</TabsTrigger>}
           <TabsTrigger value="notes">Notes</TabsTrigger>
           <TabsTrigger value="info">Info</TabsTrigger>
-          <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
         {tab === 'tags' && <SaveIndicator state={saveState} />}
       </div>
       <TabsContent value="tags" className="min-h-0 flex-1">
         <ScrollArea className="h-full">
-          <div className="p-3"><TagEditor appliedOnly file={file} onSaved={applyUpdate} onSaveStateChange={setSaveState} /></div>
+          <div className="space-y-4 p-3"><AiSuggestions file={file} onDone={applyUpdate} /><TagEditor appliedOnly file={file} onSaved={applyUpdate} onSaveStateChange={setSaveState} /></div>
         </ScrollArea>
       </TabsContent>
       {momentsOn && file.file_type === 'video' && (
@@ -209,13 +220,18 @@ export default function Player() {
           </ScrollArea>
         </TabsContent>
       )}
+      {file.file_type === 'video' && (
+        <TabsContent value="transcript" className="min-h-0 flex-1">
+          <TranscriptPanel key={file.id} fileId={file.id} data={transcript} controllerRef={controllerRef}
+            onSave={momentsOn ? (s) => { setDraft({ start_ms: Math.round(s.start * 1000), end_ms: Math.round(s.end * 1000), title: s.text.trim().slice(0, 200) }); setTab('moments') } : undefined} />
+        </TabsContent>
+      )}
       <TabsContent value="notes" className="min-h-0 flex-1 p-3"><NotesEditor file={file} onSaved={applyUpdate} /></TabsContent>
       <TabsContent value="info" className="min-h-0 flex-1">
         <ScrollArea className="h-full"><div className="p-3">{file.file_type === "video" && <VideoInsights key={file.id} file={file} />}<InfoList file={file} folderLabel={folderLabel} onMove={() => setMoving(true)}
-          groupSection={file.group_id != null ? <GroupInfo file={file} group={group} onRename={groupActions.rename} onRemove={groupActions.remove} onUngroup={groupActions.ungroup} /> : null} /></div></ScrollArea>
-      </TabsContent>
-      <TabsContent value="history" className="min-h-0 flex-1">
-        <ScrollArea className="h-full"><HistoryPanel fileId={file.id} /></ScrollArea>
+          groupSection={file.group_id != null ? <GroupInfo file={file} group={group} onRename={groupActions.rename} onRemove={groupActions.remove} onUngroup={groupActions.ungroup} /> : null} />
+          <h2 className="mt-5 border-t pt-4 text-xs font-semibold">History</h2>
+          <HistoryPanel fileId={file.id} /></div></ScrollArea>
       </TabsContent>
     </Tabs>
   )
@@ -225,7 +241,7 @@ export default function Player() {
       {header}
       {isMobile ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="aspect-video w-full p-2">{media}</div>
+          <div className={cn('w-full p-2', file.file_type === 'video' ? 'aspect-square' : 'aspect-video')}>{media}</div>
           {file.group_id != null && clipsOf(group).length > 1 && <div className="px-2"><GroupStrip group={group} currentId={file.id} onOpen={openItem} /></div>}
           {actions}
           <div className="h-[28rem]">{sidePanel}</div>
